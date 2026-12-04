@@ -1,0 +1,12 @@
+; INVALID: a one-time queue copy whose source is the canvas.
+;
+; context-current-texture is the current frame's swapchain view; a copy from it
+; is per-frame work (and Slice 1 has no canvas-resize contract that could
+; re-run a one-time copy). The subresource route is used because that is the
+; endpoint shape the schema lets name the canvas.
+(texture :name src :size [4 4] :format rgba8unorm :usage [copy-src])
+(queue :name upload
+  (copy-texture-to-texture
+    (source :texture src)
+    (destination :texture context-current-texture :mip-level 0)))
+(frame :name main :init [upload] :perform [])

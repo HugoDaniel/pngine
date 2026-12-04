@@ -11,12 +11,21 @@
 ; The golden corpus traces this fixture at several times and control values
 ; (`frame_guards.t2/t9/scene1/t9s1.trace`): a single trace at time 0 can only
 ; show the default arms, which is why the lanes exist.
+;
+; Each pass clears to its arm's colour and then draws ONE white triangle, so a
+; frame shows which arm ran (the clear) and that its draw happened (the
+; triangle). The triangle sits in a corner on purpose: `fs` is opaque white,
+; and the full-screen (-1,-1)/(3,-1)/(-1,3) triangle covered the whole viewport
+; and hid every clear value — the document rendered plain white in all three
+; states, which a centre-pixel read cannot tell from a dropped frame
+; (tests/e2e/frame-guards.spec.js asserts that centre pixel). Keep the centre
+; showing the clear.
 
 (control :name scene)
 
 (shader-module :name code :code """
 @vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
-  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(0.5, -1.0), vec2f(-1.0, 0.5));
   return vec4f(p[i], 0.0, 1.0);
 }
 @fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }

@@ -4,10 +4,13 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
+const pngine = @import("pngine");
 const cmd_validator = @import("cmd_validator.zig");
 const symptom_diagnosis = @import("symptom_diagnosis.zig");
 const wgsl_reflect = @import("wgsl_reflect.zig");
 const control_args = @import("../control_args.zig");
+const arg_reader = @import("../arg_reader.zig");
+const target_verdicts = @import("../target_verdicts.zig");
 
 /// Maximum input file size (16 MiB).
 pub const max_file_size: u32 = 16 * 1024 * 1024;
@@ -29,6 +32,14 @@ pub const Symptom = enum {
     none, // No specific symptom
 };
 
+/// Which execution path produced a validation result (VGPU-03 evidence label).
+///
+/// `mock` is deliberately not an arm: the recording fake has its own human
+/// MockGPU summary, and the deep JSON report never runs it. A deep report is
+/// either the CPU/WAMR executor's (`wamr`) or a static-only run where nothing
+/// executed (`none`). Neither claims a GPU device or pixels.
+pub const Device = enum { none, wamr };
+
 /// Validate command options parsed from CLI arguments.
 pub const Options = struct {
     input_path: []const u8,
@@ -48,6 +59,10 @@ pub const Options = struct {
     /// into the executor's table after init() and before the first frame()
     /// (plan §6.6); empty when the flag was not used.
     controls: control_args.ResolvedList,
+    /// VGPU-02 R66: `--target` is repeatable; the report gains per-payload and
+    /// container verdicts only when at least one was requested.
+    targets: [arg_reader.max_args]target_verdicts.TargetRequest = undefined,
+    target_count: usize = 0,
 
     /// Default frame indices (just frame 0).
     pub const default_frames = [_]u32{0};
@@ -151,9 +166,64 @@ pub const FrameDiff = struct {
     summary: []const u8,
 };
 
+/// One authored device limit as the requirements envelope reports it.
+pub const LimitInfo = struct {
+    name: []const u8,
+    value: u64,
+};
+
+/// Two payloads demanding different values for one authored limit (R70). The
+/// aggregate keeps the larger value in `limits`; this record preserves both
+/// demands and which payloads made them, in first-seen payload order.
+pub const LimitConflict = struct {
+    limit: []const u8,
+    values: []const u64,
+    payloads: []const u32,
+};
+
+/// One registry requirement a payload reaches, in `validate --json`'s shape so
+/// the two commands cannot disagree. `features` and `limits` are attributed to
+/// the one row that owns them (`resource.shader`, `device.limits`), exactly as
+/// `validate`'s `attributionFor` does. Strings live in `ValidationResult`'s
+/// requirements arena except the row slices, which are static registry data.
+pub const RequirementInfo = struct {
+    id: []const u8,
+    features: []const []const u8 = &.{},
+    limits: []const LimitInfo = &.{},
+    /// Present only on the container aggregate's `device.limits` row when two
+    /// payloads demand different values for the same authored limit (R70).
+    conflicts: []const LimitConflict = &.{},
+    plugins: []const []const u8 = &.{},
+    abi: []const []const u8 = &.{},
+    /// Present only for the `document.empty` pseudo requirement: why no row
+    /// could be read (an undecodable payload). A decodable document that
+    /// reaches no row has an empty `requirements` array, exactly as
+    /// `validate --json` reports it.
+    reason: ?[]const u8 = null,
+};
+
+/// One payload a PNG carries. `requirements` is always an array — never null —
+/// and `reason` says why it is empty when the payload is not a PNGB document
+/// the compiler can decode. `unknown` is the fail-closed marker R65 adds: the
+/// payload's instruction stream hit an unnamed/reserved opcode or a malformed
+/// boundary, so its requirements contain only the readable prefix plus a
+/// `document.empty` row saying support cannot be established — never a clean
+/// short report.
+pub const PayloadInfo = struct {
+    kind: [4]u8,
+    version: u8,
+    requirements: []const RequirementInfo = &.{},
+    unknown: bool = false,
+    reason: ?[]const u8 = null,
+};
+
 /// Complete validation result.
 pub const ValidationResult = struct {
     status: enum { ok, warning, err },
+    /// The path that produced this result. The deep executor sets `.wamr` when
+    /// it runs; every static-only report keeps `.none`. The recording fake is
+    /// not representable here — it reports through the human MockGPU summary.
+    device: Device = .none,
     init_commands: []const CommandInfo,
     frame_commands: []const CommandInfo, // First frame (for backwards compat)
     frame_results: std.ArrayList(FrameResult), // All frames
@@ -161,6 +231,15 @@ pub const ValidationResult = struct {
     errors: std.ArrayList(ValidationIssue),
     warnings: std.ArrayList(ValidationIssue),
     module_info: ?ModuleInfo,
+    /// Null until requirements were computed; an empty slice is a real answer
+    /// (a decoded payload that reaches no row), so the two are distinct.
+    requirements: ?[]const RequirementInfo = null,
+    /// True when the main payload's instruction stream is not fully decodable
+    /// (R65). A container sets it when any payload is unknown, so a consumer
+    /// that only reads the top level cannot miss the taint.
+    unknown: bool = false,
+    /// Non-null only when the input was a PNG: every payload it carries.
+    payloads: ?[]const PayloadInfo = null,
     resource_counts: ?cmd_validator.Validator.ResourceCounts,
     draw_count: u32,
     dispatch_count: u32,
@@ -173,10 +252,14 @@ pub const ValidationResult = struct {
     /// inspect run is a one-shot CLI diagnostic, so one arena freed with the
     /// result is the whole lifetime story. Null until reflection runs.
     wgsl_arena: ?std.heap.ArenaAllocator = null,
+    /// Owns every requirement/payload slice and every copied string (features,
+    /// limit names, reasons). Null until requirements were computed.
+    requirements_arena: ?std.heap.ArenaAllocator = null,
 
     pub fn init() ValidationResult {
         return .{
             .status = .ok,
+            .device = .none,
             .init_commands = &[_]CommandInfo{},
             .frame_commands = &[_]CommandInfo{},
             .frame_results = .empty,
@@ -184,6 +267,8 @@ pub const ValidationResult = struct {
             .errors = .empty,
             .warnings = .empty,
             .module_info = null,
+            .requirements = null,
+            .payloads = null,
             .resource_counts = null,
             .draw_count = 0,
             .dispatch_count = 0,
@@ -240,5 +325,7 @@ pub const ValidationResult = struct {
         }
         // Releases every entry point / binding slice in one shot.
         if (self.wgsl_arena) |*arena| arena.deinit();
+        // Requirements and payload slices are arena-owned, deinit'd last.
+        if (self.requirements_arena) |*arena| arena.deinit();
     }
 };

@@ -1,0 +1,37 @@
+; VGPU-08 Slice B — the incompatible-layout-variant refusal.
+;
+; One layout-less `:auto-uniforms` group is bound by two pipelines, and the
+; same wire slot (@group(0) @binding(0)) is a 16-byte uniform struct to one
+; module and a 64-byte one to the other. The inferred buffer is ONE buffer
+; named from the slot identity, so it cannot carry both layouts. The ordinary
+; twin (examples/inferred_uniforms_conflict_hand.sjon) writes the two legal
+; groups; this inferred form must refuse with auto_uniforms_layout_conflict
+; rather than pick a size.
+
+(shader-module :name small :code """
+struct Small { x: vec4f }
+@group(0) @binding(0) var<uniform> s: Small;
+
+@compute @workgroup_size(1) fn main() {
+  let v = s;
+  if (v.x.x > 1000.0) { return; }
+}
+""")
+
+(shader-module :name large :code """
+struct Large { m: mat4x4f }
+@group(0) @binding(0) var<uniform> l: Large;
+
+@compute @workgroup_size(1) fn main() {
+  let v = l;
+  if (v.m[0][0] > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pSmall :layout auto (compute :module small :entry main))
+(compute-pipeline :name pLarge :layout auto (compute :module large :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name cSmall :pipeline pSmall :bind-groups [scene] (dispatch :workgroups [1]))
+(compute-pass :name cLarge :pipeline pLarge :bind-groups [scene] (dispatch :workgroups [1]))

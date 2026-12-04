@@ -1,0 +1,29 @@
+▶ known-count assertion
+  ✔ pins the live valid-corpus count (1.288137ms)
+  ✔ refuses a corpus whose count differs from the known count (19.513708ms)
+✔ known-count assertion (23.379797ms)
+▶ buildReport
+  ✔ measures each document by running the built CLI (2026.03779ms)
+  ✔ reads reflected controls, defaults and the (control …) declaration (1991.550098ms)
+  ✔ records the capability distribution over the nine named surfaces (1998.231132ms)
+✔ buildReport (6016.735048ms)
+▶ gap table
+  ✔ states one four-way decision per plan-15 surface and pins the measured split (1994.934476ms)
+  ✔ renders the four-way legend and all eight rows (1928.389153ms)
+✔ gap table (3923.930403ms)
+▶ checkArtifact
+  ✔ skips when the generated artifact is absent (release cut) (4.786867ms)
+  ✔ stale-fails on a mutated row and passes again when restored (7695.414589ms)
+✔ checkArtifact (7700.643686ms)
+▶ committed artifact
+  ✔ is the VGPU-15 fact document and records the known count (2.824908ms)
+  ✔ has one fact row per known document and only control documents in the controls table (2.993923ms)
+✔ committed artifact (6.032822ms)
+ℹ tests 11
+ℹ suites 5
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 17817.82173

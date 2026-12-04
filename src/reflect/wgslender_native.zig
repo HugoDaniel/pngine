@@ -838,15 +838,32 @@ fn typeInfoName(arena: Allocator, ti: *const wgslender.Reflect.TypeInfo) Allocat
 
 // --- R1 adapter widening: resource kind / workgroup_size / entry I/O ---
 
-// `resources` lists the buffer bindings an entry actually references.
+// `resources` lists the bindings an entry actually references.
 // Characterized 2026-07-01: through the public `wgslender.reflect` (legacy
 // Parser) path, **buffer** bindings (uniform/storage) used in expressions
 // reliably appear; texture/sampler bindings used only as sampling-builtin
-// arguments do NOT (the legacy parser leaves those arg-ident refs
-// unresolved). This is sufficient for R1: the "used but unbound" check
-// (Task 2) targets buffer bindings, and the bind resource-kind check
-// (Task 3) matches on `(group, binding)` directly — neither relies on
-// texture/sampler membership in `resources`.
+// arguments were recorded as NOT reliably appearing (the legacy parser left
+// those arg-ident refs unresolved). That characterization is why R1's
+// "used but unbound" check targets buffer bindings, and why `:auto-uniforms`
+// cross-checks handle declarations against the WGSL text instead of trusting
+// this list.
+//
+// Re-characterized 2026-11-28 (the handle test below): this wgslender DOES
+// resolve direct `textureSample(tex, samp, uv)` arguments and list both on the
+// entry, so the fixture refuses on the reflection path too. The Emitter keeps
+// the source-level cross-check because the guarantee is the whole point — a
+// reflection that silently drops one handle must become a named refusal, not an
+// incomplete bind group.
+
+// The handle half of the same characterization, and the fact
+// `Emitter.gatherAutoUniformStage` must not assume away: a texture/sampler
+// reached only through a sampling builtin's arguments may be absent from
+// `resources` (the legacy parser can leave those arg idents unresolved).
+// `:auto-uniforms` therefore cannot use `resources` alone to decide whether a
+// handle slot is reached; it cross-checks the declaration against the WGSL
+// source. This test pins the current behaviour so a future wgslender that
+// starts reporting handles is noticed rather than silently changing the
+// conservative refusal into a narrower one.
 
 // A struct-typed vertex parameter must flatten to one `IoVar` per attributed
 // member, so the R1 Task 4 vertex-attribute check sees the same `@location`s

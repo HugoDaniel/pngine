@@ -1,0 +1,74 @@
+# VGPU-12 Task 3 fail probes
+
+Each probe breaks one component in place, runs the focused vitest file, and
+restores the file from a `cp` backup; every restore was checked with `cmp -s`
+(exit 0, byte-identical) before the next probe. Commands were run from
+`npm/vite-plugin-pngine` with `ulimit -c 0`.
+
+| # | Component broken | Exact edit | Focused test | Result |
+|---|---|---|---|---|
+| 1 | cache hit invalid always | `inputsStillMatch` returns `false` at entry | `same content with a changed mtime is a hit` | **red**: expected `PNGDATA-1`, got `PNGDATA-2` |
+| 2 | content hashes ignored | `inputsStillMatch` returns `true` at entry | `changed content with a preserved mtime is a miss` | **red**: expected `PNGDATA-2`, got `PNGDATA-1` |
+| 3 | dependency content hash ignored | same `true` probe as #2 (same predicate covers every input) | `a dependency replaced with same length and same mtime is a miss` | **red**: expected `PNGDATA-2`, got `PNGDATA-1` |
+| 4 | compiler version ignored | `if (current === cached.compilerVersion)` → `if (current === current)` | `a compiler version change is a miss …` | **red**: expected `PNGDATA-2`, got `PNGDATA-1` |
+| 5 | option hash ignored | `cached.optionsHash === optionsHash` → `cached.optionsHash === cached.optionsHash` | `an option change with identical inputs misses …` | **red**: expected `PNGDATA-2`, got `PNGDATA-1` |
+| 6 | dependency index not populated | `rememberInputs` no longer calls `addDependencyRoot` | `registers every input kind …` | **red**: `document should invalidate its root: expected undefined to be truthy` |
+| 7 | unrelated-file filter removed | empty `roots` is filled from every cache entry | `editing an unrelated file … invalidates nothing` | **red**: got a module array where `undefined` was expected |
+| 8 | diagnostic attribution removed | `const located = locateDiagnostic(...)` → `const located = null` | `a fragment syntax error names the fragment …` | **red**: `failure.id` was `undefined`, expected the fragment path |
+| 9 | failure watch retention removed | `forgetRootDependencies(root)` after a located failure | `a fragment syntax error names the fragment …` | **red**: the fixed-file `handleHotUpdate` returned `undefined` |
+| 10 | cancellation + stale guard removed | no abort in `compilePngine`/`handleHotUpdate`; no post-await map/signal check | `a superseded compile never resurrects …` | **red**: the old compile resolved instead of `PngineCompileSupersededError` |
+| 11 | package fallback registration removed | delete the `ignoredWatcher.add(...)` arm for node_modules paths | `a package fragment under node_modules re-enters Vite's ignored watcher path` | **red**: no invalidation arrived within the 3 s timeout |
+
+Excerpts (one per probe):
+
+```text
+# 1
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > same content with a changed mtime is a hit: touching every input does not recompile
+AssertionError: expected 'PNGDATA-2' to be 'PNGDATA-1' // Object.is equality
+      Tests  1 failed | 5 skipped (6)
+
+# 2
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > changed content with a preserved mtime is a miss
+AssertionError: expected 'PNGDATA-1' to be 'PNGDATA-2' // Object.is equality
+
+# 3
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > a dependency replaced with same length and same mtime is a miss
+AssertionError: expected 'PNGDATA-1' to be 'PNGDATA-2' // Object.is equality
+
+# 4
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > a compiler version change is a miss even when every input is byte-identical
+AssertionError: expected 'PNGDATA-1' to be 'PNGDATA-2' // Object.is equality
+
+# 5
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > an option change with identical inputs misses; a repeat of the new options hits
+AssertionError: expected 'PNGDATA-1' to be 'PNGDATA-2' // Object.is equality
+
+# 6
+FAIL  __tests__/watch-graph.spec.ts > watch graph over the compile manifest > registers every input kind and recompiles after a real edit of each
+AssertionError: document should invalidate its root: expected undefined to be truthy
+
+# 7
+FAIL  __tests__/watch-graph.spec.ts > watch graph over the compile manifest > editing an unrelated file in the same directory invalidates nothing
+AssertionError: expected [ { …(2) }, …(1) ] to be undefined
+
+# 8
+FAIL  __tests__/failure-recovery.spec.ts > transitive failure and recovery with the real CLI > a fragment syntax error names the fragment, and fixing it produces the new artifact
+AssertionError: expected undefined to be '/home/agent/.hermes/cache/scratch/png…' // Object.is equality
+
+# 9
+FAIL  __tests__/failure-recovery.spec.ts > transitive failure and recovery with the real CLI > a fragment syntax error names the fragment, and fixing it produces the new artifact
+AssertionError: expected undefined to be truthy
+
+# 10
+FAIL  __tests__/cache-manifest.spec.ts > content-hash cache keys > a superseded compile never resurrects the older entry after two rapid edits
+AssertionError: expected 'export default "data:image/png;base64…' to be an instance of PngineCompileSupersededError
+      Tests  1 failed | 5 skipped (6)
+
+# 11
+FAIL  __tests__/watch-graph.spec.ts > watch graph over the compile manifest > a package fragment under node_modules re-enters Vite's ignored watcher path
+AssertionError: expected false to be true // Object.is equality
+      Tests  1 failed | 2 skipped (3)
+```
+
+All probes restored with `cmp -s` exit 0. The next probe started from the
+restored tree; a final full-file diff check (`git diff --check`) was clean.

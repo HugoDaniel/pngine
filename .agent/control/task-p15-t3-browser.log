@@ -1,0 +1,45 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [chromium] › tests/e2e/gallery.spec.js:80:1 › renders every index entry with its name, payload size and capability summary (3.6s)
+  ✓  2 [chromium] › tests/e2e/gallery.spec.js:124:1 › shows exactly the committed thumbnails, all served and decoded (7.5s)
+  ✓  3 [chromium] › tests/e2e/gallery.spec.js:166:1 › scrolling and navigation do not grow the DOM or accumulate listeners (7.6s)
+  ✓  4 [chromium] › tests/e2e/gallery.spec.js:218:1 › fetches no facts beyond gallery.json (493ms)
+  ✓  5 [chromium] › tests/e2e/gallery.spec.js:233:1 › a missing gallery.json shows a clear failure instead of a blank page (377ms)
+  ✘  6 [chromium] › tests/e2e/gallery.spec.js:248:1 › one malformed entry does not blank the whole list (5.3s)
+
+
+  1) [chromium] › tests/e2e/gallery.spec.js:248:1 › one malformed entry does not blank the whole list 
+
+    Error: expect(locator).toHaveCount(expected) failed
+
+    Locator:  locator('#entries article')
+    Expected: 228
+    Received: 0
+    Timeout:  5000ms
+
+    Call log:
+      - Expect "toHaveCount" locator('#entries article') with timeout 5000ms
+      - waiting for locator('#entries article')
+        14 × locator resolved to 0 elements
+           - unexpected value "0"
+
+
+      254 |     await page.goto('/gallery.html');
+      255 |
+    > 256 |     await expect(page.locator('#entries article')).toHaveCount(INDEX.documents.length);
+          |                                                    ^
+      257 |     const failed = page.locator('#entries article .entry-error');
+      258 |     await expect(failed).toHaveCount(1);
+      259 |     await expect(failed.locator('xpath=..').locator('.path')).toHaveText('examples/frame_guards.sjon');
+        at /home/agent/worktrees/pngine50/pngine/tests/e2e/gallery.spec.js:256:52
+
+    attachment #1: screenshot (image/png) ──────────────────────────────────────────────────────────
+    test-results/gallery-one-malformed-entry-does-not-blank-the-whole-list-chromium/test-failed-1.png
+    ────────────────────────────────────────────────────────────────────────────────────────────────
+
+    Error Context: test-results/gallery-one-malformed-entry-does-not-blank-the-whole-list-chromium/error-context.md
+
+  1 failed
+    [chromium] › tests/e2e/gallery.spec.js:248:1 › one malformed entry does not blank the whole list 
+  5 passed (26.1s)

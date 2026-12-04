@@ -1,0 +1,624 @@
+# PNGine
+
+> PNGine is declarative WebGPU in S-expressions. A `.sjon` document (SJON, an
+> S-expression language) describes buffers, pipelines and passes as forms
+> validated against a WebGPU schema; the compiler turns it into PNGB, a compact
+> bytecode that a 9 to 13 KB WASM runtime (the executor, sized per program;
+> measured 2026-08-16) plays in any browser with WebGPU. The bytecode is plain
+> data, so by default it is bundled inside a PNG, in a `pNGb` chunk, together
+> with the executor: one file that is both the image and the program that
+> draws it.
+
+## How to use this file
+
+You are probably an LLM agent asked to write or fix a `.sjon` program. This
+file is the compact reference: the syntax, every top-level form, the rules that
+are easy to get wrong, and two complete programs. It is deliberately short; the
+full reference (every form and every key, gated against the schema) is one
+fetch away in "Further reading" below.
+
+The loop that works:
+
+1. Write the program (start from the complete examples below).
+2. Run `npx pngine validate file.sjon --json` (no install needed). It reports
+   every diagnostic at once, each with a line and column, including WGSL
+   shader errors. `status: "ok"` with an empty `diagnostics` array is clean.
+3. Fix and repeat. `npx pngine file.sjon -o out.png` compiles and bundles;
+   `npx pngine inspect file.sjon --symptom black --json` diagnoses a black
+   canvas without a browser.
+
+Every ```sjon fence in this file is a complete program that the engine's own
+test suite runs through `pngine validate`; copy them as-is.
+
+## Quick facts
+
+- File extension: `.sjon`. Output: PNGB bytecode, embedded in a PNG `pNGb` chunk.
+- Every form is `(form-name :key value … (child …))`. Keywords are `:kebab-case`.
+- Bare identifiers are cross-references, resolved document-wide by name.
+- `schema/pngine.sjon` in the engine repo is the single source of truth.
+- SJON is the host language: https://hugodaniel.com/pages/sjon/
+- Shaders are WGSL, opaque to SJON. Uniforms are declared in WGSL and reflected.
+- A document may extend another: `(import :file "./base.sjon" …)` compiles it
+  first, rebinding its `(define …)` constants and `(wgsl …)` fragments (see
+  "Fragments and imports").
+
+## Syntax
+
+```text
+(buffer :name particles :size (* NUM 4 4) :usage [vertex storage] :pool 2)
+ └form   └cross-ref name  └expression      └symbol list         └keyword
+```
+
+Strings are `"…"` or `"""…multi-line…"""`. Vectors are `[a b c]`. Comments
+start with `;`.
+
+## Top-level forms
+
+**Constants & device**: `(define :name N :value 2048)`, `(limits …)`, `(canvas …)`
+
+**Shaders & data**
+- `(shader-module :name code :code """<wgsl>""")`; or `:file "./code.wgsl"`,
+  exactly one of the two
+- `(wgsl :name lib :code """<wgsl>""")`: a FRAGMENT, named WGSL that is not a
+  GPU object, assembled into whatever imports it (see "Fragments and imports")
+- `(data :name verts (cube :format [position4 color4 uv2]))`: shape generator
+- `(data :name v (wasm-data :file "cube.wasm" :func cube :returns "array<f32, 360>"))`:
+  bytes produced once at buffer-create time by a WASM export
+- `(data :name img :file "photo.png" :mime "image/png")` then
+  `(image-bitmap :name bmp :data img)`; upload via `(copy-external-image-to-texture …)`
+
+**Resources**
+- `(buffer :name b :size N :usage [vertex storage] :pool 2)`; `:pool 2` allocates
+  a ping-pong pair. `:size` is a byte count (literal, expression or constant
+  name); `(buffer :name vb :data verts :usage [vertex])` sizes and fills the
+  buffer from a `(data …)` instead.
+- `(texture :name t :size canvas :format depth24plus :usage [render-attachment])`;
+  `:size` is required: `canvas`, or `[w h]` / `[w h layers]`
+- `(texture-view :name v :texture t)`, `(sampler :name s :mag-filter linear)`
+- `(query-set :name q :type timestamp :count N)`
+
+Buffer usage flags: `vertex index uniform storage copy-src copy-dst indirect
+query-resolve map-read map-write`. Texture usage flags: `copy-src copy-dst
+texture-binding storage-binding render-attachment`. At least one is required.
+
+**Binding & pipelines**
+- `(bind-group :name g :layout pipe :group 0 (entry :binding 0 :buffer uniforms))`
+- `(bind-group :name g :group 0 (entry …))` with no `:layout` derives one bind
+  group per pipeline that binds it, pruned to what that pipeline reaches
+- `(bind-group-layout :name l (entry :binding 0 …))`, `(pipeline-layout :name pl …)`
+- `(render-pipeline :name pipe :layout auto (vertex :module code :entry vsMain) (fragment …))`
+- `(compute-pipeline :name cp :layout auto (compute :module code :entry main))`
+
+**Passes & frames**
+- `(render-pass :name draw (color-attachment …) :pipeline pipe :bind-groups [g] (draw :vertex-count 3))`
+- `(compute-pass :name step :pipeline cp :bind-groups [g] (dispatch :workgroups [(ceil (/ N 64))]))`
+- Draw variants: `(draw-indexed :index-count N)` needs the pass's `:index-buffer`;
+  `(draw-indirect :buffer b)`, `(draw-indexed-indirect :buffer b)` and
+  `(dispatch-indirect :buffer b)` read GPU-written counts from a buffer with
+  `indirect` usage (`:offset` defaults to 0)
+- `(render-bundle :name rb …)`
+- `(queue :name q (write-buffer :buffer u :offset 0 :data pngine-inputs))`
+- `(frame :name main :init [setup] :before [q] :perform [step draw])`
+
+**Frame programs**
+- `(control :name scene :default 0)`: a host-set f32, read by a guard and by a
+  shader through `control-inputs` (`time` is the built-in slot 0)
+- `(step-group :name g :when scene :above 0.5 :perform [draw] :else [other])`:
+  run the steps only when every comparison key holds; a bare `:when` means
+  nonzero
+- `(select :name show :on time (case :below 12 :perform [intro]) :else [rest])`:
+  first case whose comparison holds, lowered to guarded step-groups
+
+**Sugar** (lowered to the forms above before emission)
+- `(init :name setup :buffer particles :module initShader :workgroups [(ceil (/ N 64))])`:
+  one-shot compute on the first frame. Its `:module` must bind the target buffer
+  at `@binding(0)`, so give it its own module rather than reusing a per-frame one.
+- `(pass-graph (pass :name main :code """<wgsl>"""))`
+
+Queue children: `write-buffer`, `copy-buffer-to-buffer`, `copy-texture-to-texture`,
+`copy-external-image-to-texture`, `resolve-query-set`. `(wasm-call :name mvp
+:file "mvp.wasm" :func build :returns "mat4x4" :args [time-total])` is a
+top-level form that runs every frame; a `(write-buffer … :data mvp)` names it.
+
+Shape generators inside `(data …)`: `cube`, `plane`, `sphere`, `torus`,
+`truncated-cone`, `cylinder` (procedural, deindexed) and `teapot`, `dragon`
+(static indexed meshes; pair with `(buffer :name ib :index-of theMesh :usage [index])`).
+
+## Cross-references
+
+Bare identifiers resolve to whatever form declares that `:name`, document-wide.
+The schema types each slot, so `:pipeline nope` fails with the expected kind
+named. Reserved values, not cross-refs: `auto`, `context-current-texture`,
+`preferred-canvas-format`, load/store ops (`clear`, `load`, `store`, `discard`),
+topologies (`triangle-list`, …), and the built-in data sources below.
+
+## Expressions
+
+Numeric slots accept bounded expressions over `(define …)` constants, prefix
+form like everything else. The heads are SJON's core table: `+ - * /` and
+`mod`, `min max clamp abs sign`, `floor ceil round fract`, `sqrt pow`,
+`sin cos tan atan2 pi`, `lerp step smoothstep`, comparisons and `if`. An
+unknown head is `unknown_form`; `/` needs two arguments.
+
+```text
+:size (* NUM 4 4)
+:workgroups [(ceil (/ NUM 64))]
+```
+
+A bare `(define …)` name is a value in EVERY numeric slot and vector element:
+`:size NUM`, `:array-stride STRIDE`, `:workgroups [WG 1 1]`, a texture
+`:size [W W]`, `:clear-value [R G B 1]`. A misspelt name is a located
+`not_cross_ref`. The exceptions are the two slots whose symbol spelling is
+already a member set, `:write-mask` (`all`) and a `wasm-call`'s `:args`
+(`canvas-width` and friends): write `(* NAME 1)` there.
+
+A constant is a real: `(define :name HALF :value 0.5)`, `:value -1`, or another
+constant's name, declared before or after it (constants resolve document-wide;
+only a cycle is refused). The SLOT decides integrality: `0.5` is fine in
+`:clear-value` and a located refusal in `:vertex-count`. An expression that
+evaluates negative or fractional in an integer slot is refused with the value
+named, never clamped or truncated.
+
+## Built-in data sources
+
+Runtime-provided uniform data for `write-buffer`:
+
+| Identifier | Size | Layout (f32 unless noted) |
+|---|---|---|
+| `pngine-inputs` | 16B | time, width, height, aspect |
+| `scene-time-inputs` | 12B | time, width, height |
+| `pngine-frame-inputs` | 20B | time, width, height, aspect, frameIndex (u32) |
+| `pointer-inputs` | 48B | x, y, clickX, clickY, dx, dy, buttons, pressure, modifiers, scrollX, scrollY, pad |
+| `control-inputs` | 4B per control | each declared `(control …)`, in declaration order |
+
+The first three are windows on one payload, widest last, so a document that
+wants the frame index asks for the wider window and finds everything the
+narrower ones carry in the same places. `frameIndex` is the executor's frame
+counter, which is also the ping-pong pool phase: use it for anything that
+rotates through a fixed sequence, such as a jitter offset for temporal
+anti-aliasing, where deriving the step from `time` would drift whenever a frame
+is dropped.
+
+## Controls and guards
+
+A control is one named f32 the host sets; a guard compares it before a group
+runs, and a shader reads the same slot through `control-inputs`, so the branch
+and the draw cannot disagree. `time` is built in (slot 0); a document declares
+at most 64 controls, slot 1 onward, and each name must be a WGSL identifier.
+A comparison value may be a literal, a `(define …)` name, or a bounded
+expression such as `:below (* 8 BAR)`. The six keys are `:is`, `:is-not`,
+`:below`, `:above`, `:at-least` and `:at-most`; every key written must hold, so
+two keys make a window, and `:else` names the other arm. A bare `:when toggle`
+means nonzero. A `(select …)` is sugar for a chain of guarded groups: cases are
+tried in source order, the first match wins, overlap is legal, and 1 to 64
+cases are allowed.
+
+```sjon
+(control :name scene :default 1)
+
+(shader-module :name code :code """
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.1, 0.8, 0.2, 1.0); }
+""")
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+(render-pass :name draw :pipeline pipe
+  (color-attachment :view context-current-texture
+    :clear-value [0 0 0 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+(step-group :name drawWhenReady :when scene :perform [draw])
+(frame :name main :perform [drawWhenReady])
+```
+
+`pngine render demo.sjon --frame --control scene=1 -o scene1.png` and
+`pngine inspect demo.sjon --control scene=1` set a control by name. The flag is
+repeatable; an unknown name or a non-finite value is refused before any
+output. `play(p, { loop: 60 })` repeats a time-only `(select :on time …)`
+timeline in the stock player by wrapping the clock at 60 seconds.
+
+## Host-supplied per-draw values
+
+A document stays static while a host supplies values for each draw. Register a
+synchronous `beforeDraw` with `play()` and return `uniforms`, `buffers` and/or
+`textures` using the same names as `setUniform`/`draw`. A `(control …)` name
+addresses that control's slot, and the frame's own `control-inputs` write
+carries it to the shader. One draw carries the time and the merged patch, so no
+custom `requestAnimationFrame` loop is needed:
+
+```js
+play(p, {
+  fps: 30,
+  beforeDraw({ time }) {
+    return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+  },
+});
+```
+
+The hook is host-side JavaScript, never inside the payload. It cannot declare
+controls or forms, change the frame program, choose a frame through its return
+(`setFrame` does that), or read pixels. A Promise or thenable is refused with
+`PngineBeforeDrawError` (`source: "before-draw"`, code `before-draw-async`).
+`fps` targets draws, not display frames: skipped display frames run no hook, and
+`deltaTime` is elapsed playback time, unclamped across a hidden-tab gap and
+wrapped by `loop`. `beforeDraw: null` unregisters; omitting the key keeps the
+registration across pause/resume and `restart()`; a new payload instance starts
+with none and must be given the hook again.
+
+```sjon
+(control :name phase)
+
+(shader-module :name m :code """
+struct Controls {
+  phase : f32,
+}
+@group(0) @binding(0) var<uniform> controls : Controls;
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  let a = controls.phase * 6.28318530718;
+  let c = cos(a);
+  let s = sin(a);
+  return vec4f(p[i].x * c - p[i].y * s, p[i].x * s + p[i].y * c, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f {
+  return vec4f(0.5 + 0.5 * cos(controls.phase * 6.28318530718), 0.2, 0.8, 1.0);
+}
+""")
+
+(buffer :name controlBuf :size 16 :usage [uniform copy-dst])
+(queue :name writeControls
+  (write-buffer :buffer controlBuf :offset 0 :data control-inputs))
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module m :entry vs)
+  (fragment :module m :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name g :layout pipe :group 0
+  (entry :binding 0 :buffer controlBuf))
+
+(render-pass :name draw :pipeline pipe :bind-groups [g]
+  (color-attachment :view context-current-texture
+    :clear-value [0.02 0.02 0.04 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(frame :name main :before [writeControls] :perform [draw])
+```
+
+The full worked version with a guarded pair of arms is `examples/play-phase.sjon`
+in the example corpus.
+
+## `(pass …)` sugar
+
+A fullscreen shader with every resource auto-generated. Write passes inside one
+`(pass-graph …)` so cross-pass texture ids sequence coherently. The prelude
+injects `@binding(N)` declarations for whatever the WGSL actually references:
+`pngine` (uniforms), `pointer`, the sampler `samp`, prior-pass textures (by pass
+name), the `prev_<name>` feedback texture, `controls` (the document's declared
+controls, when it declares one and the pass names `controls`), and `D0`/`D1`/…
+storage buffers from `:file`.
+
+```sjon
+(pass-graph
+  (pass :name main :code """
+    @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+      let uv = pos.xy / vec2f(pngine.width, pngine.height);
+      return vec4f(uv, 0.5 + 0.5 * sin(pngine.time), 1);
+    }
+  """))
+```
+
+Optional keys: `:feedback true` (ping-pong texture; on an earlier pass, never
+the last one, which renders to the canvas), `:format rgba16float` (the texel
+format of the intermediate this pass renders into, default `rgba8unorm`; only on
+a pass that HAS an intermediate, so not on the one drawing to the canvas),
+`:reads [gDepth gColor]` (declared `(texture …)` forms the graph did not
+produce, bound by their own names and typed from each texture's `:format`, so a
+depth texture binds as `texture_depth_2d`; read a depth one with `textureLoad`,
+never `textureSample`), `:scale 0.5` (render the intermediate at a fraction of
+the canvas, for a half-resolution stage; the prelude then declares `const
+PASS_SCALE: f32`, and `pngine.width`/`height` still mean the canvas),
+`:file ["a.wasm"]`, `:init "<wgsl compute>"` (a one-shot seed run once per
+loaded payload, before the first frame, writing this pass's own target as
+`screen`, which is what gives a `:feedback true` chain a starting state. It may not name
+`pngine`, sit on a pass that draws to the canvas, or sit in a NAMED graph),
+`:imports [lib]` (fragments, see below).
+
+`:scale` is spelled the same way on the form it lowers to:
+`(texture :size canvas :scale 0.5 …)` is a canvas-tracking texture at half
+resolution, and follows the canvas on resize.
+
+The graph emits the document's `(frame …)`, so a document may not declare one
+of its own; steps that must run before the graph go in
+`(pass-graph :before [geo])`, which puts them at the head of that frame's
+`:perform`. That is how a `:reads` texture gets written.
+
+## `(draw-graph …)` sugar
+
+The other repetition: one geometry drawn in several stages, several geometries
+drawn in one stage. A `(stage …)` is the attachments a pass writes plus the
+pipeline state its geometries share; a `(geometry …)` is its buffers, its
+vertex layout, ONE draw command, and an `(in :stage …)` per stage it appears
+in. The hook emits the cross product: one `(render-pipeline …)`, one
+`(bind-group …)` per stage group and one `(render-pass …)` per (stage,
+geometry), named `<stage>__<geometry>` and run in stage-major order.
+
+```sjon
+(shader-module :name scene :code """
+@group(0) @binding(0) var<uniform> cam: vec4f;
+@vertex fn depthVs(@location(0) p: vec3f) -> @builtin(position) vec4f {
+  return vec4f(p, 1.0);
+}
+@vertex fn litVs(@location(0) p: vec3f) -> @builtin(position) vec4f {
+  return vec4f(p * cam.x, 1.0);
+}
+@fragment fn litFs() -> @location(0) vec4f { return cam; }
+""")
+(data :name mesh (cube :format [position3]))
+(buffer :name meshVB :usage [vertex] :data mesh)
+(buffer :name cam :size 16 :usage [uniform copy-dst])
+(texture :name shadowMap :size [512 512] :format depth32float
+  :usage [render-attachment texture-binding])
+(queue :name writeCam (write-buffer :buffer cam :offset 0 :data pngine-inputs))
+
+(draw-graph :before [writeCam]
+  (stage :name shadow
+    (depth-stencil-attachment :view shadowMap
+      :depth-clear-value 1.0 :depth-load-op clear :depth-store-op store)
+    (depth-stencil :format depth32float :depth-write-enabled true :depth-compare less))
+  (stage :name color
+    (color-attachment :view context-current-texture
+      :clear-value [0 0 0 1] :load-op clear :store-op store)
+    (bind-group :name sceneBG :group 0 (entry :binding 0 :buffer cam)))
+  (geometry :name mesh :vertex-buffers [meshVB]
+    (vertex-buffer :array-stride (* 4 3)
+      (attribute :shader-location 0 :offset 0 :format float32x3))
+    (draw :vertex-count 36)
+    (in :stage shadow (vertex :module scene :entry depthVs))
+    (in :stage color
+      (vertex :module scene :entry litVs)
+      (fragment :module scene :entry litFs))))
+```
+
+Every child is the ordinary form of that name, except three the graph fills a
+key of: an `(in …)`'s `(vertex …)` and `(fragment …)`, and a stage's
+`(color-target …)`, which carries blend state and a write mask but no `:format`. The
+graph fills in three things: each `(color-target :format …)`, taken from the stage's
+colour attachments, so an `(in …)` states none; the bind group's `:layout` per generated pipeline, with
+`:prune-unused` always on; and the load/store sequencing, meaning the stage's
+load ops and clear values on the FIRST pass of the stage and its store ops on
+the LAST. It emits the document's `(frame …)` too, with `:before` and `:after`
+as the way a hand-authored step composes when the graph has no `:name`.
+
+Give a graph a `:name` and it emits a `(step-group …)` instead of the frame, and
+the document writes the frame itself: that is how a `(draw-graph …)` and a
+`(pass-graph …)` run in one frame, in the order the frame states. A group is a
+compile-time name for a sequence of steps, inlined where it is named, so nothing
+about it reaches the wire. Without a `:name` a graph owns the document's only
+frame, and a second frame or a second graph beside it is refused. A `(color-attachment :view …)` takes a
+`(texture …)` name as readily as `context-current-texture`, and the derived
+target format follows whichever it is. A stage's `(color-target …)` children pair
+with its attachments by position, one each or none, so blending is a stage
+property: geometries that want different blending are different stages, which
+compose over one attachment through `:load-op load`.
+
+## Fragments and imports
+
+`(wgsl …)` is a named piece of WGSL that is not a GPU object. A
+`(shader-module …)` or `(pass …)` names fragments in `:imports`, and what
+reaches WebGPU is the ASSEMBLED module: the transitive imports in dependency
+order, each once, then the root's own text. Validation, `(constant …)`
+substitution, minification and reflection all run once over that whole text.
+
+A fragment may call something it does not define. WGSL does not care about
+module-scope declaration order, so the importing module supplies it, which is
+how one library serves several variants with no WGSL extension. `:requires`
+names those holes so a module that forgets one is told which fragment wanted it.
+
+```sjon
+(wgsl :name hash :code """
+fn hash2(p: vec2f) -> f32 { return fract(sin(dot(p, vec2f(127.1, 311.7))) * 43758.5453); }
+""")
+(wgsl :name fbm :imports [hash] :requires [noise] :code """
+fn fbm(p: vec2f) -> f32 {
+  var v = 0.0; var a = 0.5; var q = p;
+  for (var i = 0u; i < 5u; i++) { v += a * noise(q); q = q * 2.0; a *= 0.5; }
+  return v;
+}
+""")
+(wgsl :name valueNoise :imports [hash] :code """
+fn noise(p: vec2f) -> f32 {
+  let i = floor(p); let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash2(i), hash2(i + vec2f(1.0, 0.0)), u.x),
+             mix(hash2(i + vec2f(0.0, 1.0)), hash2(i + vec2f(1.0, 1.0)), u.x), u.y);
+}
+""")
+(pass-graph
+  (pass :name main :imports [valueNoise fbm] :code """
+    @fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+      let uv = pos.xy / vec2f(pngine.width, pngine.height);
+      return vec4f(vec3f(fbm(uv * 8.0 + pngine.time * 0.1)), 1.0);
+    }
+  """))
+```
+
+Rules: a fragment declares no entry point; a fragment imported by a `(pass …)`
+declares no `@group`/`@binding` variable (the prelude owns group 0); the import
+graph is acyclic; every `:requires` name must be declared by the importing
+module, reached or not, because validation runs before dead-code elimination.
+`pngine validate` also checks `:requires` against the fragment's own text and
+warns both ways: a listed name the fragment never uses as a hole, and a hole
+the fragment uses and does not list.
+`:file` on a `(wgsl …)` or `(shader-module …)` reads a plain `.wgsl` file
+relative to the document, with no pngine-specific syntax in it and nothing to
+translate.
+
+A whole document can be imported too. `(import :file "./base.sjon" …)`
+compiles the named document ahead of this one, and the import's children,
+`(define …)` and `(wgsl …)` forms, replace the base's forms of the same name.
+Only those two heads may be rebound: both lower to nothing, so the payload is
+the base's with the value or the fragment changed and nothing else moved. A
+name the base does not declare under that head is refused.
+
+## Complete example: triangle
+
+```sjon
+(shader-module :name code :code """
+  @vertex fn vsMain(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+    var pos = array<vec2f, 3>(vec2f(0, 0.5), vec2f(-0.5, -0.5), vec2f(0.5, -0.5));
+    return vec4f(pos[i], 0, 1);
+  }
+  @fragment fn fsMain() -> @location(0) vec4f { return vec4f(1, 0, 0, 1); }
+""")
+
+(render-pipeline :name pipe
+  :layout auto
+  (vertex :module code :entry vsMain)
+  (fragment :module code :entry fsMain
+    (color-target :format preferred-canvas-format)))
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture
+    :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])
+```
+
+## Complete example: compute over a storage buffer
+
+```sjon
+(define :name NUM :value 2048)
+
+(shader-module :name code :code """
+  struct Inputs { time: f32, width: f32, height: f32, aspect: f32 }
+  @group(0) @binding(0) var<uniform> pngine: Inputs;
+  @group(0) @binding(1) var<storage, read_write> particles: array<vec4f>;
+
+  @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) id: vec3u) {
+    let i = id.x;
+    if (i >= arrayLength(&particles)) { return; }
+    particles[i] += vec4f(0, 0.001 * pngine.time, 0, 0);
+  }
+""")
+
+(buffer :name particles :size (* NUM 4 4) :usage [storage])
+(buffer :name uniforms  :size 16 :usage [uniform copy-dst])
+
+(compute-pipeline :name sim :layout auto (compute :module code :entry main))
+
+(bind-group :name g :layout sim :group 0
+  (entry :binding 0 :buffer uniforms)
+  (entry :binding 1 :buffer particles))
+
+(compute-pass :name step :pipeline sim :bind-groups [g]
+  (dispatch :workgroups [(ceil (/ NUM 64))]))
+
+(queue :name writeInputs
+  (write-buffer :buffer uniforms :offset 0 :data pngine-inputs))
+
+(frame :name main :before [writeInputs] :perform [step])
+```
+
+Buffer usage is checked against how the WGSL actually binds it: a buffer bound
+as `var<uniform>` whose `:usage` lacks `uniform` is an error, not a warning.
+
+## Validation
+
+Diagnostics are collected, not fatal on first hit; you get them all at once,
+each with a line/column span. Real codes:
+
+| Code | Cause |
+|---|---|
+| `unknown_form` | No such form in the schema |
+| `missing_required_key` | A required `:keyword` was omitted |
+| `not_cross_ref` | Bare identifier names nothing, or the wrong kind of form |
+| `not_member` | Value outside an enum's allowed members |
+| `duplicate_cross_ref_target` | Two forms declare the same `:name` |
+
+`pngine validate file.sjon --json` emits them as structured JSON. WGSL is
+validated too; shader errors report the line and column inside the shader.
+Validation answers whether the source is sound; target support is separate:
+`pngine validate x.sjon --target mini` checks the generated capability
+registry, and a refusal does not make the document invalid. The same check is
+available before `compile` writes an artifact (`pngine compile x.sjon --target
+mini`, destination untouched on refusal) and on `inspect`, which reports a
+verdict per payload plus a container aggregate for a PNG
+(`pngine inspect image.png --target html --json`).
+
+## Caps
+
+Compile-time rejections: ≤ 32 passes per document, ≤ 16 bundles per
+`:execute-bundles`, ≤ 32 args per `(wasm-call …)`, ≤ 8 color attachments per
+multiple-render-target pass, ≤ 64 controls and ≤ 64 cases per `(select …)`.
+CLI input ≤ 16 MiB. The in-browser compiler silently truncates source past
+256 KiB; native `pngine validate` accepting the same bytes is the tell.
+
+## Output
+
+PNGB bytecode in PNG ancillary chunks: `pNGb` (bytecode, executor embedded by
+default), `pNGm` (metadata), `pNGa` (audio WASM), `pNGf` (flat format for the
+minimal main-thread player, written by `--flat`, which omits `pNGb`), `pNGw`
+(compressed WGSL for `--html` output).
+
+## CLI
+
+```bash
+pngine shader.sjon                       # compile + embed → PNG
+pngine shader.sjon --frame -s 512x512    # render an actual frame
+pngine shader.sjon --frame --control scene=1 -o scene1.png   # steer a control guard
+pngine play shader.sjon -o player.html   # offline player (default -o <input>.html, --duration 10)
+pngine compile shader.sjon --minify      # → .pngb, minified WGSL
+pngine validate shader.sjon --json       # structured diagnostics
+pngine validate x.sjon --target mini     # can the mini surface execute it?
+pngine compile x.sjon --target mini      # check before writing the artifact
+pngine inspect image.png --target html --json   # per-payload/container verdicts
+pngine inspect shader.sjon --verbose     # GPU call trace
+pngine inspect shader.sjon --control scene=1   # set a declared control by name
+pngine inspect shader.sjon --symptom black --json   # diagnose a black canvas
+pngine types shader.sjon -o shader.types.ts   # typed host surface, no render
+pngine types shader.png --json           # counts + identity/ambiguity summary
+pngine extract image.png -o out.pngb     # pull bytecode back out
+pngine diff a.png b.png                  # pixel-compare
+```
+
+Browser runtime: `import { pngine, play } from "pngine"`, then `await pngine("shader.png", { canvas })`.
+
+## Further reading
+
+Plain-text URLs an agent can fetch directly, all from the public engine
+repository (https://github.com/HugoDaniel/pngine):
+
+- Full SJON reference, every form and every key, gated against the schema:
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/sjon-reference.md
+- The schema itself (what the validator enforces):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/schema/pngine.sjon
+- Architecture (compiler, bytecode, runtime pipeline, opcode sets, ID systems):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/architecture.md
+- TypeScript host declarations (`types`, `--json`, typed `setUniform`/`writeBuffer`,
+  capability errors, and the reflection limits):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/typescript.md
+- Plain-WGSL packages (manifest, resolution, traversal refusals, byte twin):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/wgsl-packages.md
+- Debugging by symptom (black frames, missing uniforms, fragment origins, doctor,
+  collisions, one-time steps):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/debugging.md
+- Guide for coding agents (proof ladder, the five gates, installed docs, adding an
+  example):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/agents.md
+- The example corpus, over a hundred working programs, indexed:
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/examples/README.md
+- The worked host-phase example (`beforeDraw` writing a `control-inputs` slot):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/examples/play-phase.sjon
+- The engine README (install, quick start, browser runtime profiles):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/README.md
+- The SJON language (reader, validator, syntax) that PNGine hosts:
+  https://hugodaniel.com/pages/sjon/
+
+This file: https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/llms.txt
+(also served by the docs site as `/pages/pngine/llms.txt`).

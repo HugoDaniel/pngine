@@ -15,6 +15,11 @@ PNGine ships six browser-facing profiles:
 | Mini | `pngine/mini` | Tiny main-thread player for flat (pNGf) payloads |
 | Mini (no audio) | `pngine/mini-no-audio` | Same as Mini with audio support stripped |
 
+**Node:** the Node package refuses real rendering in this build with
+`PngineCapabilityError` (`code: "headless-backend-unavailable"`); the checked-in
+evidence, whose Node half is `unavailable` with `pixels: null` for every row, is
+[tests/e2e/fixtures/evidence/headless-parity-20261127.json](https://github.com/HugoDaniel/pngine/blob/main/tests/e2e/fixtures/evidence/headless-parity-20261127.json).
+
 ## Self-Contained Playback
 
 Every profile is designed to minimize external dependencies at runtime:
@@ -88,6 +93,15 @@ Notes:
   `setUniforms` (`{ redraw: false }` stores for the next draw instead of drawing now) and `getUniforms`,
   which describes every reflected field by name: its type as WGSL spells it (`vec4f`), the
   `(buffer :name …)` it lives in, its offset, size and array length.
+  A field can also be addressed by its qualified `<buffer>:<path>` spelling
+  (`setUniform(p, "cameraBuffer:viewPos", …)`, `draw(p, { uniforms: { "cameraBuffer:viewPos": … } })`).
+  A bare name carried by two destinations is refused through `onError` (source `"set-uniform"`) with the
+  qualified spellings; a payload compiled before the identity block keeps its documented last-parsed
+  routing and reports the ambiguity instead. A control keeps the bare name when a field shares it.
+  A qualified pooled field takes `poolIndex` (`k`, `"active"`, or omitted for every member, the
+  `writeBuffer` vocabulary) in `setUniform`'s trailing options; `setUniforms` and `draw({ uniforms })`
+  take the per-entry `{ value, poolIndex }` long form. A bare pooled name keeps its base member and
+  refuses a selector.
   Every verb has one contract: it returns `p`; an argument of the wrong kind is a `TypeError` before
   anything posts; on a destroyed instance it returns `p` and posts nothing.
 - A document with several `(frame :name …)` forms renders its first by default; `setFrame(p, name)` pins
@@ -121,6 +135,104 @@ const canvas = document.getElementById('canvas');
 const p = await pngine('/assets/triangle.png', { canvas });
 play(p);
 ```
+
+### Playback: `loop`, `fps`, and `beforeDraw`
+
+`play(p, { loop, fps, beforeDraw })` starts or resumes the stock player. All
+three options are optional; an absent option keeps the registration already on
+the instance, and `null` clears `loop` (unbounded clock), `fps` (no target rate)
+or `beforeDraw` (no hook).
+
+```js
+import { pngine, play } from 'pngine';
+
+const p = await pngine('/assets/play-phase.png', { canvas });
+play(p, {
+  loop: 60,        // seconds, or null for the unbounded clock
+  fps: 30,         // target draw rate, or null for every display frame
+  beforeDraw({ time, deltaTime, frameIndex }) {
+    return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+  },
+});
+```
+
+`beforeDraw` runs synchronously once per draw the player intends. It receives
+exactly `{ time, deltaTime, frameIndex }`: the reduced playback clock, its
+forward advance since the previous driver draw, and the zero-based draw index.
+It returns a patch with any of `uniforms`, `buffers` and `textures`, using the
+same names and shapes as `setUniform`/`draw`, or `undefined`/`null` for no
+patch. The patch merges over writes deferred with `{ redraw: false }` (the hook
+wins a shared name), and one draw message carries the time and the merged
+inputs. A control named in the patch addresses its control slot; the frame's
+own `control-inputs` write carries the same value to its guard and shader.
+
+**Target rate, not a display rate.** `fps` is a schedule over the monotonic
+`play()` start, not a rebase of the playback clock. A display frame before the
+next `1/fps` slot draws nothing and runs no hook, so 30 fps on a 60 Hz or 120 Hz
+display draws 30 times a second; a fractional rate accumulates its remainder
+instead of truncating each display frame. Missed slots after a gap are skipped,
+not replayed one per following frame. The hook's `deltaTime` is elapsed
+playback time, not display time: it is unclamped across a hidden-tab gap (a
+30-second gap reports 30 seconds) and bounded only by `loop` (59.9 s to 0.1 s
+across a 60-second loop reports 0.2 s, never a negative value).
+
+**Refusals.** A Promise or any thenable is a type error and, from JavaScript,
+the named `PngineBeforeDrawError` (`source: "before-draw"`, code
+`before-draw-async`) delivered to `options.onError`. A throwing hook
+(`before-draw-threw`) or a malformed top-level patch (`before-draw-invalid`)
+stops playback the same way. No draw is posted for the failed tick, pending
+writes stay for the next draw, and the frame index does not advance. Entry-level
+mistakes inside a patch keep the existing `setUniform`/`writeBuffer`/
+`writeTexture` refusals; a malformed texture or buffer record still refuses
+before its frame renders.
+
+**Scope and lifetime.** The hook is host-side JavaScript; it is never
+serialized into the PNG, and the document's frame program stays static. It
+cannot add controls or forms, choose a frame through its return
+(`setFrame(p, name)` owns that), or read pixels or GPU results. The registration
+lives on the playback instance: `beforeDraw: null` unregisters it, pause and
+resume keep it, and `restart()` keeps it while the worker rebuilds its GPU
+stack. A new payload loaded through a new `pngine()` instance starts with no
+hook, so call `play(p, { beforeDraw })` again if the host still needs it.
+
+**Cost.** Measured on the final tree: `viewer.mjs` grew 6,049 B raw (41.4 to
+43.3 KB gzip) and `dev.mjs` 6,050 B (43.2 to 45.2 KB gzip) for the playback
+driver, the pacing schedule and their `anim.js` wiring. Core and the other
+profiles are unchanged. A host that already owns its loop and never registers
+`fps`/`beforeDraw` is still paying that size for the stock player; a custom loop
+that only calls `draw(p, { time })` needs none of it.
+
+### Migration: a custom RAF loop to `beforeDraw`
+
+The old shape owned a clock and raced the frame with a deferred write:
+
+```js
+let id;
+let started = performance.now();
+function frame(now) {
+  const time = (now - started) / 1000;
+  setUniform(p, 'phase', 0.5 + 0.5 * Math.sin(time * Math.PI), { redraw: false });
+  draw(p, { time });
+  id = requestAnimationFrame(frame);
+}
+id = requestAnimationFrame(frame);
+```
+
+The stock player now does the same work atomically: the hook supplies the value,
+the reducer supplies the time, and one draw carries both. There is no separate
+`setUniform` that can trail the draw or survive a stall on its own, and the
+long-gap/loop rules above replace the custom clamp.
+
+```js
+play(p, {
+  beforeDraw({ time }) {
+    return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+  },
+});
+```
+
+`examples/play-phase.sjon` is the matching static document: one `phase` control,
+a `control-inputs` write, and no custom RAF code in the payload.
 
 ## Dev API
 
@@ -232,15 +344,19 @@ this table against the bundler's budgets.
 
 <!-- BUNDLE-TABLE: bundle set checked against scripts/bundle.cjs by `zig build drift` -->
 
+<!-- METRICS:runtimes -->
 | File | Raw | Gzip |
 | --- | --- | --- |
-| `viewer.mjs` | 102.8 KB | 31.9 KB |
-| `dev.mjs` | 108.6 KB | 33.9 KB |
-| `core.mjs` | 66.6 KB | 19.8 KB |
-| `executor.mjs` | 2.8 KB | 1.3 KB |
-| `mini.mjs` | 7.1 KB | 3.3 KB |
-| `mini-no-audio.mjs` | 6.4 KB | 3.0 KB |
-| `index.cjs` (Node stub) | 3.0 KB | - |
+| `viewer.mjs` | 136,282 B | 41.4 KB |
+| `dev.mjs` | 142,187 B | 43.2 KB |
+| `core.mjs` | 96,615 B | 28.4 KB |
+| `executor.mjs` | 2,861 B | 1.3 KB |
+| `mini.mjs` | 7,264 B | 3.3 KB |
+| `mini-no-audio.mjs` | 6,576 B | 3.0 KB |
+<!-- /METRICS:runtimes -->
+
+`index.mjs` / `index.cjs` are generated Node stubs, emitted and exported
+alongside the bundles but not size-budgeted.
 
 ## Build Commands
 

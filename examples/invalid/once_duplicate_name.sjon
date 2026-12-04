@@ -1,0 +1,26 @@
+; INVALID: one name declared twice, by two forms a one-time step can name.
+;
+; A :name is one namespace across every named form. The :init step slot can
+; name a queue or a render-pass, so `shared` resolves to two declarations at
+; once; the schema refuses the second declaration, exactly as it does for any
+; other shared cross-ref bucket.
+(data :name zeros :float32 [0 0 0 0])
+(buffer :name b :size 16 :usage [copy-dst])
+(queue :name shared
+  (write-buffer :buffer b :offset 0 :data zeros))
+(shader-module :name code :code """
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+""")
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs
+    (color-target :format preferred-canvas-format)))
+(render-pass :name shared :pipeline pipe
+  (color-attachment :view context-current-texture
+    :clear-value [0 0 0 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+(frame :name main :init [shared] :perform [])

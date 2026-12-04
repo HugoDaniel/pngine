@@ -1,0 +1,18 @@
+{
+  "label": "after",
+  "pluginImplementation": "asynchronous spawn",
+  "cli": "/home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine",
+  "loadReturnsPromise": true,
+  "loadMs": 123,
+  "maxTimerGapMs": 10,
+  "ticksDuringCompile": 19,
+  "totalTicks": 24,
+  "artifact": {
+    "sha256": "16f24b80618ee49d9cbcad3952c95445b12b371f2d49639a0d3607165535da7f",
+    "size": 4946,
+    "png": "89504e470d0a1a0a"
+  },
+  "rootMtimeUnchanged": true,
+  "leakedTempPngs": [],
+  "tmpRoot": "/home/agent/.hermes/cache/scratch/pngine-p12-t2-stall-eKr2dk"
+}

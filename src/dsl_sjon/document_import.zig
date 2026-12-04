@@ -153,6 +153,12 @@ pub const Composed = struct {
 pub const Options = struct {
     diag: ?*Diag = null,
     needs: ?*Needs = null,
+    /// Optional caller-owned list of the documents this composition read. Each
+    /// successful import is recorded through the same `(kind, path)` sink the
+    /// Emitter uses for WGSL/data reads, so `validate --json` reports one
+    /// dependency list for the whole compile. Null on every caller that does
+    /// not ask.
+    dependencies: ?*file_resolver.DependencyList = null,
     /// The root document's own path RELATIVE TO THE RESOLVER'S ROOT, when the
     /// caller knows it. Supplying it is what lets a document that imports
     /// ITSELF, directly or through a chain, be reported as the cycle it is;
@@ -490,6 +496,15 @@ fn resolveImport(b: *Builder, importer: u32, tree: *const Tree, imp: ImportForm)
         reportRead(b, importer, tree, imp.file_node, imp.file, err);
         return error.ImportError;
     };
+    // Record AFTER the read succeeded: a failed import is a source error and
+    // must not leave a half-recorded dependency behind. On the (rare) OOM the
+    // bytes have not reached `docs` yet, so this path frees them itself.
+    if (b.options.dependencies) |deps| {
+        deps.add(b.gpa, .import, imp.file, bytes) catch {
+            b.gpa.free(bytes);
+            return error.OutOfMemory;
+        };
+    }
     // From here the bytes belong to `docs`, which frees them.
     b.docs.appendAssumeCapacity(.{
         .path_off = stored.off,

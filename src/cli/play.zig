@@ -39,6 +39,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const pngine = @import("pngine");
+const capabilities = pngine.capabilities;
 const render = @import("render.zig");
 const play_html = @import("play_html.zig");
 const arg_reader = @import("arg_reader.zig");
@@ -246,9 +247,28 @@ fn preparePage(
         .png => {
             const inspected = inspectPng(gpa, in.bytes) catch |err| {
                 if (err == error.OutOfMemory) return error.OutOfMemory;
-                std.debug.print("Error: '{s}' is not a playable PNG: {s}\n", .{
-                    stdio.displayName(input), @errorName(err),
-                });
+                // `MultiplePnginePayloads` is a container fact, not a document
+                // requirement: both payloads decoded and each has real registry
+                // rows, so `document.empty` (the payload reaches no row) would
+                // be false. It stays suffix-free; the golden marks it
+                // `container`. Every other cause that reaches this print is a
+                // container/payload decode failure (missing, unknown version,
+                // corrupt body). None of them yields a decodable document, so
+                // no registry row can be read; `document.empty` is the stable
+                // pseudo id for exactly that state. A usage error (bad flags,
+                // wrong input kind) stays suffix-free too: it rejected the
+                // command before any document existed.
+                if (err == error.MultiplePnginePayloads) {
+                    // no-requirement: a container fact, not a document requirement —
+                    // both payloads decoded and each has real registry rows.
+                    std.debug.print("Error: '{s}' is not a playable PNG: {s}\n", .{
+                        stdio.displayName(input), @errorName(err),
+                    });
+                } else {
+                    std.debug.print("Error: '{s}' is not a playable PNG: {s} (requirement: {s})\n", .{
+                        stdio.displayName(input), @errorName(err), capabilities.EMPTY_REQUIREMENT_ID,
+                    });
+                }
                 return error.BadPayload;
             };
             return .{ .page = .{
@@ -259,6 +279,8 @@ fn preparePage(
             } };
         },
         else => {
+            // no-requirement: a usage error — the input kind was rejected before
+            // any document (and therefore any requirement) existed.
             std.debug.print("Error: play expects SJON source or a PNG, got {t} ({s})\n", .{
                 in.kind, stdio.displayName(input),
             });

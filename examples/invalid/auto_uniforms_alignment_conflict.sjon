@@ -1,0 +1,35 @@
+; VGPU-08 Slice B — same byte size, different alignment must refuse.
+;
+; `Wide` is one vec4f: 16 bytes at alignment 16. `Narrow` is two vec2f: also
+; 16 bytes, but its struct alignment is 8. The inferred buffer is one buffer
+; named from the slot identity, and the uniform table describes one layout, so
+; the two variants cannot share it. The conflict is invisible to a size-only
+; comparison; `auto_uniforms_layout_conflict` names both pipelines, both
+; alignments and the member layout.
+
+(shader-module :name wide :code """
+struct Wide { v: vec4f }
+@group(0) @binding(0) var<uniform> w: Wide;
+
+@compute @workgroup_size(1) fn main() {
+  if (w.v.x > 1000.0) { return; }
+}
+""")
+
+(shader-module :name narrow :code """
+struct Narrow { a: vec2f, b: vec2f }
+@group(0) @binding(0) var<uniform> n: Narrow;
+
+@compute @workgroup_size(1) fn main() {
+  let v = n.a + n.b;
+  if (v.x > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pWide :layout auto (compute :module wide :entry main))
+(compute-pipeline :name pNarrow :layout auto (compute :module narrow :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name cWide :pipeline pWide :bind-groups [scene] (dispatch :workgroups [1]))
+(compute-pass :name cNarrow :pipeline pNarrow :bind-groups [scene] (dispatch :workgroups [1]))

@@ -1,0 +1,28 @@
+▶ buildIndex entry contract
+  ✔ has one entry per document with every required field present (1831.616029ms)
+  ✔ says none with counts and empty lists, never by omitting the field (1795.394435ms)
+  ✔ carries reflected controls where they exist (1803.93163ms)
+  ✔ is deterministic and pins the thumbnail count when one is known (1810.809652ms)
+✔ buildIndex entry contract (7244.075814ms)
+▶ checkArtifact index and page gate
+  ✔ skips when the generated artifact is absent (release cut) (5.097083ms)
+  ✔ stale-fails on a mutated index row and passes again when restored (7061.489058ms)
+  ✔ fails when the corpus no longer matches the known count (6.347817ms)
+  ✔ fails when the page embeds a hand-typed coverage count (5250.739769ms)
+✔ checkArtifact index and page gate (12324.371031ms)
+▶ committed gallery index
+  ✔ is the VGPU-15 index with a known shape (6.362064ms)
+  ✔ states one thumbnail state per document and points committed ones at a real PNG (85.180083ms)
+  ✔ keeps the seven control documents and the 221 explicit 'none' entries (5.658055ms)
+✔ committed gallery index (97.57232ms)
+▶ committed gallery page
+  ✔ reads the index at runtime and is installed by build.zig (2.96522ms)
+✔ committed gallery page (3.107978ms)
+ℹ tests 12
+ℹ suites 4
+ℹ pass 12
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 19797.477814

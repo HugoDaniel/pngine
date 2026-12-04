@@ -4,8 +4,10 @@
  * Drift gate: every ```sjon fence in the engine's own prose, run through the
  * built CLI.
  *
- * README.md, docs/sjon-reference.md, docs/architecture.md, CONTRIBUTING.md and
- * CLAUDE.md quote a lot of SJON, and quoted SJON rots the moment the schema
+ * README.md, docs/sjon-reference.md, docs/architecture.md, docs/typescript.md,
+ * docs/wgsl-packages.md, docs/debugging.md, docs/agents.md,
+ * docs/adaptive-quality.md, CONTRIBUTING.md and CLAUDE.md quote a lot of SJON,
+ * and quoted SJON rots the moment the schema
  * moves. The
  * 3.0.0 overhaul renamed keys, retired forms and made members required, and
  * each of those cuts left a fence somewhere that still read fine and no
@@ -51,7 +53,8 @@
  * Deliberately strict about its own inputs: zero ```sjon fences across the
  * files that are present is an ERROR, not a pass (pitfall 43). A named file
  * that is absent is skipped and said so — CONTRIBUTING.md and CLAUDE.md are
- * held back from the release cut (.mirrorignore); the other three ship.
+ * held back from the release cut (.mirrorignore); the reference docs and the
+ * four guides ship.
  *
  * CLAUDE.md joined the list in §376. Its quick skeleton had been missing
  * `(texture … :size)` and a compute pipeline's `:layout` — two members 3.0.0
@@ -75,7 +78,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const DEFAULT_FILES = ["README.md", "docs/sjon-reference.md", "docs/architecture.md", "CONTRIBUTING.md", "CLAUDE.md"];
+const DEFAULT_FILES = [
+  "README.md",
+  "docs/sjon-reference.md",
+  "docs/architecture.md",
+  "docs/typescript.md",
+  "docs/wgsl-packages.md",
+  "docs/debugging.md",
+  "docs/agents.md",
+  "docs/adaptive-quality.md",
+  "CONTRIBUTING.md",
+  "CLAUDE.md",
+];
 
 // The four fragment classes (the docs site's list, verbatim). Each names a
 // thing a FRAGMENT does that a document must not; anything else is the page

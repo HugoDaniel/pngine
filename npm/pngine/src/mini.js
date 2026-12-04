@@ -4,6 +4,7 @@
 import { walkChunks } from "./png-chunks.js";
 import { inflateRaw } from "./inflate.js";
 import { deinterleaveStereo } from "./audio.js";
+import { PngineGPUError } from "./errors.js";
 
 // Build flag — esbuild replaces AUDIO per profile (--define:AUDIO=false builds
 // mini-no-audio). Same typeof-guard fallback gpu.js gives DEBUG and loader.js
@@ -196,12 +197,7 @@ export async function miniPngine(canvas, source, opts) {
     if (typeof opts?.onError === 'function') opts.onError(e);
     else console.error('[pngine/mini]', e);
   };
-  const gpuError = (message, origin) => {
-    const e = /** @type {Error & {source?: string}} */ (new Error(message));
-    e.name = 'PngineGPUError';
-    e.source = origin;
-    return e;
-  };
+  const gpuError = (message, origin) => new PngineGPUError(message, { source: origin });
 
   const adapter = await navigator.gpu?.requestAdapter();
   if (!adapter) throw new Error('pngine/mini: WebGPU unavailable — requestAdapter() returned no adapter');

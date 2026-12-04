@@ -1,0 +1,13 @@
+agent-smoke-eval: package /home/agent/worktrees/pngine50/pngine/npm/pngine
+agent-smoke-eval: cli     /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine
+PASS staged-docs — npm/pngine/llms.txt + npm/pngine/docs/sjon-reference.md
+PASS guide-minimal-pass — 8 lines from the guide's (pass …) sugar section
+FAIL reference-pass-sugar: the uniform-buffer rule names `pngine` at binding 0
+PASS doc-program-validates — exit 0, status ok, 0 diagnostics
+PASS doc-program-compiles — minimal_pass.pngb written
+PASS payload-size — 1374 bytes, matches the compiler's own report
+PASS validate-inspect-agree — 11 requirements agree
+PASS inspect-payload — device wamr, bytecode 76 B, pixelEvidence false
+PASS wgsl-prelude — 1 shader, PngineInputs/group 0 binding 0, @fragment fs, pngine.time/width/height
+PASS no-pixels — both inspect forms say pixelEvidence:false; no render is claimed
+agent-smoke-eval: 9 passed, 1 failed

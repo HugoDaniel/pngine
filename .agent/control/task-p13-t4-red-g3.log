@@ -1,0 +1,78 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✖ file_fragment_first: line 1 is the authored line, named as file './lib/first.wgsl' (244.537363ms)
+  ✖ file_fragment_last: line 2 is the authored line, named as file './lib/last.wgsl' (234.126441ms)
+  ✖ package_origin_first: line 1 is the authored line, named as file 'node_modules/@example/broken/wgsl/first.wgsl' (212.27401ms)
+  ✖ package_origin_last: line 2 is the authored line, named as file 'node_modules/@example/broken/wgsl/last.wgsl' (220.8073ms)
+✖ VGPU-13 origin edges: first and last line of every source kind (952.40738ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1063.548282
+
+✖ failing tests:
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ file_fragment_first: line 1 is the authored line, named as file './lib/first.wgsl' (244.537363ms)
+  AssertionError [ERR_ASSERTION]: the error is a structured diagnostic
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:307:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Promise.all (index 4)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ file_fragment_last: line 2 is the authored line, named as file './lib/last.wgsl' (234.126441ms)
+  AssertionError [ERR_ASSERTION]: the error is a structured diagnostic
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:307:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ package_origin_first: line 1 is the authored line, named as file 'node_modules/@example/broken/wgsl/first.wgsl' (212.27401ms)
+  AssertionError [ERR_ASSERTION]: the error is a structured diagnostic
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:307:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ package_origin_last: line 2 is the authored line, named as file 'node_modules/@example/broken/wgsl/last.wgsl' (220.8073ms)
+  AssertionError [ERR_ASSERTION]: the error is a structured diagnostic
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:307:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

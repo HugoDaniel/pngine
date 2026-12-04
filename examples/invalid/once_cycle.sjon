@@ -1,0 +1,8 @@
+; INVALID: a one-time step whose group graph closes a cycle.
+;
+; A named group is inlined where it is named. `a` performs `b`, `b` performs
+; `a`, so the :init expansion has no end; the refusal names the whole chain so
+; the author can see every member, not only the edge that was walked last.
+(step-group :name a :perform [b])
+(step-group :name b :perform [a])
+(frame :name main :init [a] :perform [])

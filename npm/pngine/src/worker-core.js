@@ -36,8 +36,11 @@
 //                  gated — both profiles react to a canvas resize.)
 
 import { createCommandDispatcher, parseUniformTable, parseDeviceLimits, requiredFeaturesFor, canvasAlphaMode, payloadHasGuards } from "./gpu.js";
+import { addUniformIdentities, parseUniformIdentities } from "./uniform-identities.js";
+import { createUniformLayouts } from "./layout-runtime.js";
 import { describeUniforms } from "./uniform-convert.js";
 import { parsePayload, preflightPayload, getExecutorImports } from "./loader.js";
+import { PngineInitError } from "./errors.js";
 
 // Build flag — read below to gate the wasmUrl fallback branch. The value
 // normally arrives from loader.js's module-scope guard, which ESM guarantees has
@@ -128,6 +131,12 @@ export function createWorkerHandlers(env, opts = {}) {
   let canvas, device, context, gpu, wasm, memory;
   let initialized = false;
   let moduleLoaded = false;
+  // True from the first statement of handleInit to its READY post. A device
+  // loss in that window is an INIT failure, not the loss of a loaded
+  // instance; watchDeviceLost records it in `initLost` so handleInit can
+  // refuse to report ready. Recovery's loadBytecode runs with this false.
+  let initializing = false;
+  let initLost = false;
   // True once the current dispatcher has executed a command stream — the
   // reset key for loadBytecode (a FAILED init leaves it dirty too).
   let gpuDirty = false;
@@ -165,6 +174,16 @@ export function createWorkerHandlers(env, opts = {}) {
   // The payload's buffer-name block, kept beside the uniform table so
   // getUniforms can name each field's buffer the way writeBuffer speaks it.
   let bufferNames = new Map();
+  // The payload's canonical identity view (VGPU-05 Task 2b): a retained
+  // section view plus a name → row-offset (or conflicting pair) map.
+  // IDENTITY_ABSENT for a payload minted before the block — the getUniforms
+  // reply then gains no keys. A malformed state survives the message boundary
+  // as the string `malformed`, never collapsing to `absent`. Rebuilt on load.
+  let uniformIdentities = { state: 0 };
+  // The payload's parsed general layout block (VGPU-06 Task 4). ABSENT for a
+  // pre-block payload; a malformed/unsupported block survives as its typed
+  // state, so the dispatcher refuses rather than falling back to legacy.
+  let uniformLayouts = { state: 0 };
   // The payload's frames by name → index in define order, read out of the
   // executor at load (getFrameCount / getFrameNameId through the string
   // table). Empty on an executor that predates those exports.
@@ -409,6 +428,7 @@ export function createWorkerHandlers(env, opts = {}) {
         if (dev !== device) return; // superseded by a newer device (already recovered)
         if (info.reason === "destroyed") return; // intentional teardown
         deviceLost = true;
+        if (initializing) initLost = true;
         console.error("[Worker] WebGPU device lost:", info.message);
         post({ type: MSG.DEVICE_LOST, message: info.message || "GPU device lost", reason: info.reason });
         if (selfRecover) {
@@ -464,88 +484,166 @@ export function createWorkerHandlers(env, opts = {}) {
     return true;
   }
 
+  /**
+   * An Error raised inside the worker may carry the typed halves the host
+   * contract promises across the worker boundary. `source` names the phase or
+   * seam (an INIT failure is "init", a dispatcher fault "validation" or
+   * "set-uniform"), `code` the underlying operation's stable refusal (a
+   * decoder's "malformed-image", a loss marker, …), and `operation` the
+   * operation that refused (e.g. "createImageBitmap"). Errors reach the worker
+   * as plain Error, so these are optional and set only by the code that
+   * refines the error; a reader narrows on the field rather than assuming
+   * every Error carries it.
+   *
+   * @typedef {Error & {source?: string, code?: string, operation?: string}} WorkerFailure
+   */
+
+  // Turn a failure during INIT into the typed error the host contract carries:
+  // the phase is `init`, and the underlying typed code (a decoder's
+  // `malformed-image`, a loss marker, …) survives the worker boundary. The
+  // wire carries no authored step names, so the message names the failing
+  // operation/resource — never the SJON spelling, which the runtime does not
+  // receive.
+  function initFailure(err) {
+    /** @type {WorkerFailure} */
+    const cause = err instanceof Error ? err : new Error(String(err));
+    return new PngineInitError(cause.message, {
+      code: cause.code,
+      operation: cause.operation,
+    });
+  }
+
+  // Release everything a failed INIT half-built, leaving `initialized` false
+  // and no dispatcher/device/executor behind. The canvas and the prefetch
+  // capability are kept: a later INIT on the same worker re-acquires the stack
+  // on the host's canvas. Task 2 found a rejected init stream latched
+  // `initialized = true` before `loadBytecode` ran, so that later INIT answered
+  // "Already initialized" for an instance that was never initialised; this
+  // unwind is what lets it try again instead.
+  function releaseFailedInit() {
+    moduleLoaded = false;
+    initialized = false;
+    gpuDirty = false;
+    uniformMap = null;
+    bufferNames = new Map();
+    uniformIdentities = { state: 0 };
+    uniformLayouts = { state: 0 };
+    frameNames = new Map();
+    appliedFrame = null;
+    frameCount = 0;
+    lastFrameTime = null;
+    lastBytecode = null;
+    executorBytes = null;
+    abiVersion = 1;
+    controlTable = null;
+    gpu?.destroy();
+    gpu = null;
+    if (device) {
+      device.destroy();
+      device = null;
+    }
+    wasm = null;
+    memory = null;
+    prefetch?.reset();
+  }
+
   async function handleInit(data) {
     if (initialized) throw new Error("Already initialized");
 
     canvas = data.canvas;
     debugMode = data.debug;
-
-    // Parse, then instantiate the executor the payload will run on and
-    // preflight against ITS OWN capacities — all before acquiring a GPU
-    // device, building a dispatcher, or binding any closure state. A refusal
-    // therefore leaves the worker uninitialized, with no half-built stack.
-    let payloadInfo = null;
-    let hasEmbeddedExecutor = false;
-    if (data.bytecode) {
-      try {
-        payloadInfo = parsePayload(new Uint8Array(data.bytecode));
-        hasEmbeddedExecutor = payloadInfo.hasEmbeddedExecutor;
-      } catch (e) {
-        // Viewer refuses anything but a valid embedded payload; dev falls back.
-        const why = e instanceof Error ? e.message : String(e);
-        if (!allowWasmUrl) throw new Error(`Invalid payload for viewer: ${why}`);
-        if (data.debug) console.log("[Worker] Bytecode parse failed, using shared executor:", why);
+    initializing = true;
+    initLost = false;
+    try {
+      // Parse, then instantiate the executor the payload will run on and
+      // preflight against ITS OWN capacities — all before acquiring a GPU
+      // device, building a dispatcher, or binding any closure state. A refusal
+      // therefore leaves the worker uninitialized, with no half-built stack.
+      let payloadInfo = null;
+      let hasEmbeddedExecutor = false;
+      if (data.bytecode) {
+        try {
+          payloadInfo = parsePayload(new Uint8Array(data.bytecode));
+          hasEmbeddedExecutor = payloadInfo.hasEmbeddedExecutor;
+        } catch (e) {
+          // Viewer refuses anything but a valid embedded payload; dev falls back.
+          const why = e instanceof Error ? e.message : String(e);
+          if (!allowWasmUrl) throw new Error(`Invalid payload for viewer: ${why}`);
+          if (data.debug) console.log("[Worker] Bytecode parse failed, using shared executor:", why);
+        }
+      } else if (!allowWasmUrl) {
+        throw new Error("No payload data provided");
       }
-    } else if (!allowWasmUrl) {
-      throw new Error("No payload data provided");
-    }
 
-    let prepared = null;
-    if (hasEmbeddedExecutor && payloadInfo.executor) {
-      // Use embedded executor from PNG payload
-      prepared = await prepareExecutor(payloadInfo.executor, data.debug);
-      preflightBytecode(payloadInfo.payload, prepared.exports);
-    } else if (!EMBEDDED_ONLY && allowWasmUrl) {
-      // Use shared executor from wasmUrl fallback (dev only). The EMBEDDED_ONLY
-      // guard lets esbuild drop this whole branch (and getWasmImports) from the
-      // viewer worker bundle, which is built --define:EMBEDDED_ONLY=true — the
-      // same per-profile define loader.js already uses. `allowWasmUrl` still
-      // gates it at runtime for the raw (un-defined) module path.
-      if (!data.wasmUrl) throw new Error("wasmUrl required (no embedded executor)");
+      let prepared = null;
+      if (hasEmbeddedExecutor && payloadInfo.executor) {
+        // Use embedded executor from PNG payload
+        prepared = await prepareExecutor(payloadInfo.executor, data.debug);
+        preflightBytecode(payloadInfo.payload, prepared.exports);
+      } else if (!EMBEDDED_ONLY && allowWasmUrl) {
+        // Use shared executor from wasmUrl fallback (dev only). The EMBEDDED_ONLY
+        // guard lets esbuild drop this whole branch (and getWasmImports) from the
+        // viewer worker bundle, which is built --define:EMBEDDED_ONLY=true — the
+        // same per-profile define loader.js already uses. `allowWasmUrl` still
+        // gates it at runtime for the raw (un-defined) module path.
+        if (!data.wasmUrl) throw new Error("wasmUrl required (no embedded executor)");
 
-      const resp = await env.fetchWasm(data.wasmUrl);
-      if (!resp.ok) throw new Error(`Failed to fetch WASM: ${resp.status}`);
+        const resp = await env.fetchWasm(data.wasmUrl);
+        if (!resp.ok) throw new Error(`Failed to fetch WASM: ${resp.status}`);
 
-      const { instance } = await env.instantiateStreaming(resp, getWasmImports());
-      if (data.bytecode) preflightBytecode(toU8(data.bytecode), instance.exports);
-      const exports = instance.exports;
-      prepared = {
-        bytes: null, // a shared executor is not this worker's embedded one
-        exports,
-        memory: exports.memory,
-        abiVersion: exports.getAbiVersion?.() ?? 1,
-        // Same view the embedded path builds: the shared executor's own table,
-        // handed to the dispatcher for setUniform routing.
-        controlTable: typeof exports.getControlPtr === "function"
-          ? new Float32Array(exports.memory.buffer, exports.getControlPtr(), 65)
-          : null,
-      };
-    } else {
-      throw new Error(NO_EMBEDDED_EXECUTOR_ERROR);
-    }
+        const { instance } = await env.instantiateStreaming(resp, getWasmImports());
+        if (data.bytecode) preflightBytecode(toU8(data.bytecode), instance.exports);
+        const exports = instance.exports;
+        prepared = {
+          bytes: null, // a shared executor is not this worker's embedded one
+          exports,
+          memory: exports.memory,
+          abiVersion: exports.getAbiVersion?.() ?? 1,
+          // Same view the embedded path builds: the shared executor's own table,
+          // handed to the dispatcher for setUniform routing.
+          controlTable: typeof exports.getControlPtr === "function"
+            ? new Float32Array(exports.memory.buffer, exports.getControlPtr(), 65)
+            : null,
+        };
+      } else {
+        throw new Error(NO_EMBEDDED_EXECUTOR_ERROR);
+      }
 
-    // The executor is instantiated and proven loadable; only now acquire the
-    // GPU device + contexts + dispatcher (shared with device-loss recovery).
-    // Memory isn't bound yet — the commits below do that. The raw PNGB carries
-    // any authored requiredLimits, applied at device creation.
-    await setupGpuStack(data.bytecode);
+      // The executor is instantiated and proven loadable; only now acquire the
+      // GPU device + contexts + dispatcher (shared with device-loss recovery).
+      // Memory isn't bound yet — the commits below do that. The raw PNGB carries
+      // any authored requiredLimits, applied at device creation.
+      await setupGpuStack(data.bytecode);
+      if (initLost) throw new Error("GPU device lost during init");
 
-    if (prepared.bytes) {
-      if (data.debug) console.log("[Worker] Using embedded executor from payload");
-      commitExecutor(prepared);
+      if (prepared.bytes) {
+        if (data.debug) console.log("[Worker] Using embedded executor from payload");
+        commitExecutor(prepared);
+        await loadBytecode(payloadInfo.payload);
+      } else {
+        wasm = prepared.exports;
+        memory = prepared.memory;
+        abiVersion = prepared.abiVersion;
+        controlTable = prepared.controlTable;
+        if (data.debug) console.log("[Worker] Executor ABI version:", abiVersion);
+        gpu.setMemory(memory);
+        gpu.setControlTable?.(controlTable);
+
+        if (data.bytecode) await loadBytecode(data.bytecode);
+      }
+
+      // A loss that resolved while the first frame's stream was in flight is
+      // still an INIT failure: the device the instance would draw on is dead.
+      if (initLost) throw new Error("GPU device lost during init");
+
+      // Only now is the instance initialised. The old code set this before
+      // loadBytecode, which is exactly the partial state Task 2 found.
       initialized = true;
-      await loadBytecode(payloadInfo.payload);
-    } else {
-      wasm = prepared.exports;
-      memory = prepared.memory;
-      abiVersion = prepared.abiVersion;
-      controlTable = prepared.controlTable;
-      if (data.debug) console.log("[Worker] Executor ABI version:", abiVersion);
-      gpu.setMemory(memory);
-      gpu.setControlTable?.(controlTable);
-      initialized = true;
-
-      if (data.bytecode) await loadBytecode(data.bytecode);
+    } catch (err) {
+      releaseFailedInit();
+      throw initFailure(err);
+    } finally {
+      initializing = false;
     }
 
     post({ type: MSG.READY, width: canvas.width, height: canvas.height, frameCount, abiVersion });
@@ -643,6 +741,8 @@ export function createWorkerHandlers(env, opts = {}) {
     moduleLoaded = false;
     uniformMap = null;
     bufferNames = new Map();
+    uniformIdentities = { state: 0 };
+    uniformLayouts = { state: 0 };
 
     // Split PNGB: bytecode (small) → bytecodePtr, data section (large) → dataPtr
     lastBytecode = bytecodeArray; // retain so device-loss recovery can rebuild resources
@@ -666,9 +766,11 @@ export function createWorkerHandlers(env, opts = {}) {
     // The same section carries the buffer- and texture-name blocks, when the
     // payload has them; a payload without one names nothing, and every host
     // write by that kind of name is refused as unknown rather than guessed.
-    const { uniforms, buffers, textures, strings } = parseUniformTable(bytecodeArray);
+    const { uniforms, buffers, textures, strings, identity, duplicates, layout } = parseUniformTable(bytecodeArray);
     uniformMap = uniforms;
     bufferNames = buffers ?? new Map();
+    uniformIdentities = parseUniformIdentities(bytecodeArray, identity, strings);
+    uniformLayouts = createUniformLayouts(bytecodeArray, layout);
     const textureNames = textures ?? new Map();
     if (debugMode && uniforms.size > 0) {
       console.log(`[Worker] Parsed ${uniforms.size} uniform fields:`, [...uniforms.keys()]);
@@ -687,10 +789,16 @@ export function createWorkerHandlers(env, opts = {}) {
     if (initPtr && initLen > 0) {
       gpuDirty = true;
       await gpu.execute(initPtr);
+      // The loss handler resolves during an async init command (a bitmap
+      // decode, a wasm compile). Stop before the first frame runs the one-time
+      // list on a dead device; handleInit reports the init failure, not ready.
+      if (initLost) throw new Error("GPU device lost during init");
     }
 
     // Set uniform table after resources are created (buffers/textures exist now)
-    gpu.setUniformTable(uniformMap);
+    gpu.setUniformTable(uniformMap, duplicates);
+    gpu.setUniformIdentities?.(uniformIdentities);
+    gpu.setUniformLayouts?.(uniformLayouts);
     gpu.setBufferNames(bufferNames);
     gpu.setTextureNames(textureNames);
 
@@ -789,7 +897,14 @@ export function createWorkerHandlers(env, opts = {}) {
       // the interleave. A control rides this same `uniforms` map (§6.1), so
       // it inherits the ordering for free.
       if (data.uniforms && typeof data.uniforms === "object") {
-        const count = gpu.setUniforms(data.uniforms);
+        // The counter is read inside the lock and BEFORE frame(), the same
+        // render() read the buffer writes use: a `poolIndex: "active"` uniform
+        // must select the member this frame's pooled bindings read, and a
+        // preview moves/restores the counter under this same lock. Passing it
+        // out-of-band keeps "active" off the main thread and out of PNID;
+        // undefined on an executor that predates the export, which the
+        // resolver refuses rather than guessing member zero.
+        const count = gpu.setUniforms(data.uniforms, wasm.getFrameCounter?.());
         if (debugMode && count > 0) {
           console.log(`[Worker] Set ${count} uniforms`);
         }
@@ -819,9 +934,9 @@ export function createWorkerHandlers(env, opts = {}) {
         if (debugMode && n > 0) console.log(`[Worker] Wrote ${n} host textures`);
       }
       // The frame this draw renders: a name, or null for the executor's own
-      // choice (its first frame, or the animation table's scene). Applied
-      // only when it differs from what the executor already holds; a draw
-      // from a main thread that never sends `frame` reads as null.
+      // choice (its first frame; the animation-table scheduler is retired).
+      // Applied only when it differs from what the executor already holds; a
+      // draw from a main thread that never sends `frame` reads as null.
       const frame = data.frame ?? null;
       if (frame !== appliedFrame) applyFrame(frame);
       await render(t, canvas.width, canvas.height);
@@ -874,6 +989,8 @@ export function createWorkerHandlers(env, opts = {}) {
     uniformMap = null;
     controlTable = null;
     bufferNames = new Map();
+    uniformIdentities = { state: 0 };
+    uniformLayouts = { state: 0 };
     frameNames = new Map();
     appliedFrame = null;
     prefetch?.destroy();
@@ -905,7 +1022,16 @@ export function createWorkerHandlers(env, opts = {}) {
   // message of their own: they ride DRAW's `uniforms`, and the `setUniform`
   // message that once sat here had no sender anywhere — audit finding 3.)
   function handleGetUniforms() {
-    post({ type: MSG.UNIFORMS, uniforms: uniformMap ? describeUniforms(uniformMap, bufferNames) : {} });
+    const uniforms = uniformMap ? describeUniforms(uniformMap, bufferNames) : {};
+    // VGPU-05 Task 2b: additive canonical identities, keyed by
+    // `<buffer>:<path>`. An old payload's view is absent, so the reply gains
+    // no keys. Qualified keys cannot collide with a reflected field name
+    // (WGSL paths have no colon). The identity STATE crosses the message
+    // boundary beside `uniforms`: a flagged-but-malformed payload stays
+    // `malformed`, never `absent`, so a host-side resolver cannot fall back
+    // to last-parsed-wins for it.
+    if (uniformMap) addUniformIdentities(uniforms, uniformIdentities);
+    post({ type: MSG.UNIFORMS, uniforms, identity: { state: ["absent", "valid"][uniformIdentities.state] || "malformed" } });
   }
 
   // Report the payload's named buffers — what a host may write, by name, and
@@ -1038,7 +1164,16 @@ export function createWorkerHandlers(env, opts = {}) {
           throw new Error(`Unknown message: ${type}`);
       }
     } catch (err) {
-      post({ type: MSG.ERROR, message: err instanceof Error ? err.message : String(err) });
+      /** @type {WorkerFailure} */
+      const cause = err instanceof Error ? err : new Error(String(err));
+      /** @type {import("./worker-errors.js").WorkerErrorMessage} */
+      const failure = { type: MSG.ERROR, message: cause.message };
+      // Preserve the typed halves across the worker boundary: `source` names
+      // the phase (an INIT failure carries "init"), `code` the refusal the
+      // underlying operation raised (e.g. a decoder's "malformed-image").
+      if (cause.source !== undefined) failure.source = cause.source;
+      if (cause.code !== undefined) failure.code = cause.code;
+      post(failure);
     }
   }
 
@@ -1072,10 +1207,19 @@ export function createWorkerHandlers(env, opts = {}) {
   // will see. A draw carrying `uniforms`, `buffers` or `textures` is NEVER
   // dropped — that state is host-supplied (anim.js draw(p, {uniforms,
   // buffers, textures})) and the next frame does not re-send it, so collapsing
-  // it would silently lose a write.
+  // it would silently lose a write. The same holds for a `pointer` array: the
+  // host posts the live lanes and then drains the delta/scroll accumulators
+  // (lanes 4, 5, 9, 10) in place, so a later draw carries zeros where the
+  // dropped message held the only copy. A bare draw with no pointer is the only
+  // reconstructible shape.
   let queuedDraws = 0;
   function dispatch(message) {
-    const supersedable = message.type === MSG.DRAW && !message.uniforms && !message.buffers && !message.textures;
+    const supersedable =
+      message.type === MSG.DRAW &&
+      !message.uniforms &&
+      !message.buffers &&
+      !message.textures &&
+      !message.pointer;
     if (supersedable) queuedDraws++;
     const run = () => {
       if (supersedable && --queuedDraws > 0) return;

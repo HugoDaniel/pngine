@@ -1,0 +1,56 @@
+[
+  {
+    "field": "sourceBytes",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (4.357186ms)"
+  },
+  {
+    "field": "payloadBytes",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (5.859866ms)"
+  },
+  {
+    "field": "payloadSha256",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (5.151968ms)"
+  },
+  {
+    "field": "capabilities",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches validate --target supported/refused verdicts and refusal messages (2.324001ms)"
+  },
+  {
+    "field": "entryPoints",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches inspect --json entry points, pipeline count and shader count (2.513967ms)"
+  },
+  {
+    "field": "pipelineCount",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches inspect --json entry points, pipeline count and shader count (1.342049ms)"
+  },
+  {
+    "field": "shaderCount",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches inspect --json entry points, pipeline count and shader count (1.350989ms)"
+  },
+  {
+    "field": "controls",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches types --json controls, inspect defaults and the generated .types.ts uniforms (2.245223ms)"
+  },
+  {
+    "field": "uniforms",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ matches types --json controls, inspect defaults and the generated .types.ts uniforms (2.35194ms)"
+  }
+]

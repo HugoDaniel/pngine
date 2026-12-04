@@ -1,0 +1,7 @@
+$ printf "\\nThis guide describes pngine 4.3.0.\\n" >> docs/llms.txt
+$ node scripts/check-llms-txt.mjs --check --cli zig-out/bin/pngine
+check-llms-txt: OK — 7 sjon fence(s) validate clean, 11 fence(s) tagged, 7 raw-GitHub URL(s) name shipped files, no em-dashes.
+exit=0
+$ node npm/pngine/scripts/sync-versions.mjs --check
+all 7 npm packages in sync at 4.4.0
+exit=0

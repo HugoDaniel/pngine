@@ -99,7 +99,7 @@ export function describeUniforms(uniforms, buffers) {
  * are 16-byte multiples, so elements are padded, not packed). Accepts flat
  * ([1,2,3,4,5,6]) or nested ([[1,2,3],[4,5,6]]) input; missing trailing
  * elements stay zero. Exported for tests/npm/gpu-uniform-arrays.test.js.
- * @param {number|number[]|number[][]} value
+ * @param {unknown} value - a number, flat/nested numbers, or any value the public API may carry (the caller owns shape validation)
  * @param {number} uniformType - UniformType enum value (the ELEMENT type for arrays)
  * @param {number} size - Expected byte size (TOTAL array bytes for arrays)
  * @param {number} [elemCount] - Array element count; 0/undefined = not an array

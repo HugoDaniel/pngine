@@ -1,0 +1,21 @@
+; INVALID: a one-time compute pass writing a canvas-sized storage texture.
+;
+; `:size canvas` is recreated when the canvas resizes. A compute pass that
+; writes it once would leave stale contents after the first resize, and Slice 1
+; has no resize contract that re-runs init work. Compute passes do not carry
+; attachments, so the bound texture arrives through the pass's bind group; the
+; refusal names the pass, the binding and the texture.
+(shader-module :name cs :code """
+@group(0) @binding(0) var sink: texture_storage_2d<rgba8unorm, write>;
+@compute @workgroup_size(1) fn main() {
+  textureStore(sink, vec2i(0, 0), vec4f(1.0));
+}
+""")
+(texture :name canvasSink :size canvas :format rgba8unorm
+  :usage [storage-binding])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :texture canvasSink))
+(compute-pass :name bake :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(frame :name main :init [bake] :perform [])

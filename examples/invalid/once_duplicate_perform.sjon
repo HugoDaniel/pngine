@@ -1,0 +1,16 @@
+; INVALID: a one-time step that the same frame also performs every frame.
+;
+; One step, one name, two lifecycle slots: once per load through :init and
+; once per frame through :perform. The first frame would run it twice and every
+; later frame once more, so "one-time" is not what this document says.
+(shader-module :name cs :code """
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+@compute @workgroup_size(1) fn main() { buf[0] = 1.0; }
+""")
+(buffer :name buf :size 4 :usage [storage])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :buffer buf))
+(compute-pass :name seed :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(frame :name main :init [seed] :perform [seed])

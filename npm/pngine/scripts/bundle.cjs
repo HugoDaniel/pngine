@@ -17,6 +17,7 @@
 const fs = require('fs');
 const path = require('path');
 const { execSync } = require('child_process');
+const { gzipSync } = require('zlib');
 
 const SRC_DIR = path.join(__dirname, '../src');
 // PNGINE_BUNDLE_DIST_DIR is an opt-in redirect used by
@@ -146,10 +147,12 @@ function runEsbuild(entry, outfile, opts = {}) {
 }
 
 function sizeInfo(filepath) {
-  const stat = fs.statSync(filepath);
-  const raw = stat.size;
-  const gzipped = parseInt(execSync(`gzip -c "${filepath}" | wc -c`).toString().trim(), 10);
-  return { raw, gzipped };
+  // One gzip definition with the metrics report (scripts/report-pngine-metrics.mjs
+  // and docs/measuring.md): Node's zlib at its default level. The old external
+  // `gzip -c` produced a different number for the same bytes (31.9 vs 32.1 KB
+  // for viewer.mjs), so a reader who built saw a size the docs denied.
+  const bytes = fs.readFileSync(filepath);
+  return { raw: bytes.length, gzipped: gzipSync(bytes).length };
 }
 
 function stripImports(code) {
@@ -251,7 +254,10 @@ function buildInlinedProfileBundle(config) {
   const inflateCode = fs.readFileSync(path.join(SRC_DIR, 'inflate.js'), 'utf-8');
   const detectCode = fs.readFileSync(path.join(SRC_DIR, 'detect.js'), 'utf-8');
   const extractCode = fs.readFileSync(path.join(SRC_DIR, 'extract.js'), 'utf-8');
+  const errorsCode = fs.readFileSync(path.join(SRC_DIR, 'errors.js'), 'utf-8');
   const playbackCode = fs.readFileSync(path.join(SRC_DIR, 'playback-state.js'), 'utf-8');
+  const pacingCode = fs.readFileSync(path.join(SRC_DIR, 'playback-pacing.js'), 'utf-8');
+  const driverCode = fs.readFileSync(path.join(SRC_DIR, 'playback-driver.js'), 'utf-8');
   const animCode = fs.readFileSync(path.join(SRC_DIR, 'anim.js'), 'utf-8');
   const audioCode = fs.readFileSync(path.join(SRC_DIR, 'audio.js'), 'utf-8');
   const workerErrorsCode = fs.readFileSync(path.join(SRC_DIR, 'worker-errors.js'), 'utf-8');
@@ -268,7 +274,10 @@ function buildInlinedProfileBundle(config) {
     'inflate.js': inflateCode,
     'detect.js': detectCode,
     'extract.js': extractCode,
+    'errors.js': errorsCode,
     'playback-state.js': playbackCode,
+    'playback-pacing.js': pacingCode,
+    'playback-driver.js': driverCode,
     'anim.js': animCode,
     'audio.js': audioCode,
     'worker-errors.js': workerErrorsCode,
@@ -316,8 +325,17 @@ ${stripImports(stripExports(detectCode))}
 ${stripImports(stripExports(extractCode))}
 
 ${includeLoader ? `// === loader.js ===\n${stripImports(stripExports(loaderCode))}\n` : ''}
+// === errors.js ===
+${stripImports(stripExports(errorsCode))}
+
 // === playback-state.js ===
 ${stripImports(stripExports(playbackCode))}
+
+// === playback-pacing.js ===
+${stripImports(stripExports(pacingCode))}
+
+// === playback-driver.js ===
+${stripImports(stripExports(driverCode))}
 
 // === anim.js ===
 ${stripImports(stripExports(animCode))}
@@ -358,16 +376,54 @@ function writeNodeStubs() {
   // can't drift from extract.js the way the old hand-copied checks did.
   const detectSource = fs.readFileSync(path.join(SRC_DIR, 'detect.js'), 'utf-8');
   const detectCjs = stripExports(detectSource);
+  // The error family is single-sourced from src/errors.js the same way: the
+  // Node stubs inline the real classes instead of a second hand-written copy,
+  // so `instanceof` and every field agree with the browser bundles.
+  const errorsSource = fs.readFileSync(path.join(SRC_DIR, 'errors.js'), 'utf-8');
+  const errorsCjs = stripExports(errorsSource);
 
   const nodeStub = `
 ${detectCjs}
 
+${errorsCjs}
+
+// The refusal surface of the Node entry points that mean REAL headless
+// rendering (VGPU-03, the decider's ruling §4). A missing backend is a named
+// host-capability failure, not an "unsupported media" hint and not a fake
+// success; the exact fields are the public contract, so keep them here rather
+// than in each verb.
+const HEADLESS_REFUSAL_MESSAGE =
+  'No installed, runnable headless WebGPU backend is available; no frame was submitted and no pixels were read.';
+
+const headlessRefusal = (operation) => () =>
+  Promise.reject(new PngineCapabilityError({
+    code: 'headless-backend-unavailable',
+    operation,
+    message: HEADLESS_REFUSAL_MESSAGE,
+  }));
+
 const browserOnly = () => { throw new Error('PNGine requires browser with WebGPU'); };
 
+// close() is cleanup, not rendering: it settles even though no instance was
+// ever created. A successful close is not a successful render (ruling §4).
+const close = () => Promise.resolve();
+
 module.exports = {
-  pngine: browserOnly,
+  PngineError,
+  PngineCapabilityError,
+  PngineReadbackError,
+  PngineBackpressureError,
+  PngineBeforeDrawError,
+  PngineGPUError,
+  PngineInitError,
+  PngineRestartError,
+  PngineShaderError,
+  pngine: headlessRefusal('load'),
+  load: headlessRefusal('load'),
   destroy: browserOnly,
-  draw: browserOnly,
+  draw: headlessRefusal('draw'),
+  readTexture: headlessRefusal('readTexture'),
+  close,
   play: browserOnly,
   pause: browserOnly,
   stop: browserOnly,
@@ -394,10 +450,27 @@ module.exports = {
 
   const nodeStubEsm = `
 ${detectSource}
+
+${errorsSource}
+
+const HEADLESS_REFUSAL_MESSAGE =
+  'No installed, runnable headless WebGPU backend is available; no frame was submitted and no pixels were read.';
+
+const headlessRefusal = (operation) => () =>
+  Promise.reject(new PngineCapabilityError({
+    code: 'headless-backend-unavailable',
+    operation,
+    message: HEADLESS_REFUSAL_MESSAGE,
+  }));
+
 const browserOnly = () => { throw new Error('PNGine requires browser with WebGPU'); };
-export const pngine = browserOnly;
+
+export const load = headlessRefusal('load');
+export const pngine = load;
 export const destroy = browserOnly;
-export const draw = browserOnly;
+export const draw = headlessRefusal('draw');
+export const readTexture = headlessRefusal('readTexture');
+export const close = () => Promise.resolve();
 export const play = browserOnly;
 export const pause = browserOnly;
 export const stop = browserOnly;
@@ -452,6 +525,7 @@ const viewerOut = buildInlinedProfileBundle({
 export { pngine, destroy };
 export { draw, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
 export { extractBytecode, detectFormat, isPng, isZip, isPngb };
+export { PngineError, PngineCapabilityError, PngineReadbackError, PngineBackpressureError, PngineBeforeDrawError, PngineGPUError, PngineInitError, PngineRestartError, PngineShaderError };
 export { payloadsOf };`,
 });
 
@@ -468,6 +542,7 @@ export { pngine, destroy };
 export { draw, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
 export { extractBytecode, detectFormat, isPng, isZip, isPngb };
 export { parsePayload, preflightPayload, createExecutor, getExecutorImports, getExecutorVariantName };
+export { PngineError, PngineCapabilityError, PngineReadbackError, PngineBackpressureError, PngineBeforeDrawError, PngineGPUError, PngineInitError, PngineRestartError, PngineShaderError };
 export { payloadsOf };`,
 });
 
@@ -525,10 +600,13 @@ if (DEBUG) {
 }
 
 // Size gates (item 4.2 / A8): production bundles must stay under budget.
-// Budgets = measured reality (2026-07, minified) + ~10% headroom. A bundle
-// growing past its budget is either a regression or a deliberate feature cost —
-// both should be a conscious budget bump here, not a silent creep. Skipped for
-// --debug builds (source maps + no minify make the sizes meaningless as a gate).
+// A budget is the label's exact measured final raw size after a deliberate
+// runtime change — no rounding and no headroom. Only an implementer of that
+// change may propose the move, in the same reviewed change; the durable rule
+// is CONTRIBUTING.md §20. A bundle growing past its budget is either a
+// regression or a deliberate feature cost — both should be a conscious,
+// measured budget bump here, not a silent creep. Skipped for --debug builds
+// (source maps + no minify make the sizes meaningless as a gate).
 // Sibling to the executor budget guard in build.zig (item 4.2 / C7b).
 if (!DEBUG) {
   const SIZE_BUDGETS = {
@@ -834,12 +912,188 @@ if (!DEBUG) {
     // 2215→2861 executor (+646); viewer (no role in the export list) stayed
     // 105284 and core stayed 68161. Only the two breached labels move, by
     // exactly their measured delta: 110534→111186 and 2215→2861. No rounding.
-    'viewer.mjs': 105284,
-    'dev.mjs': 111186,
-    'core.mjs': 68316,
+    // 2026-11-26, VGPU-05 Task 2b's C pass. Before: viewer 107,666 / 33,663
+    // gzip, dev 113,568 / 35,601, core 68,161 / 20,330 (the Task 2a reader).
+    // The structural change moved the identity block into the uniform table's
+    // tail, turned its names into main-string ids interned after every legacy
+    // name, replaced the local name pool and stored/derived aliases with a
+    // 43-byte row carrying type + element count, and made the JS reader a
+    // retained section view with lazy public rows. Measured after: viewer
+    // 106,750 / 33,433 gzip, dev 112,652 / 35,364, core 68,269 / 20,385.
+    // Saving: 916 B on viewer and dev (core +108 because parseUniformTable
+    // returns the identity cursor). Residue over the old caps: viewer and dev
+    // 1,466 B each — the bytes buy the identity block's parser, its
+    // three-state view, and the qualified-name merge. Only those two labels
+    // move, to their exact final measured raw sizes; core stays 68,316 (47 B
+    // under) and every sibling is untouched. `play`'s mirrored MAX_BYTES in
+    // tests/npm/play-runtime.test.js moves to 112,652 because the committed
+    // asset is dev byte-for-byte.
+    // 2026-11-26, VGPU-05 Task 3's one resolver. Immediately before this change
+    // the tree measured viewer 106,934 / 33,547 gzip, dev 112,836 / 35,472,
+    // core 68,269 / 20,385 — viewer and dev were already 184 B over their
+    // Task-2b caps (the Task 2b fix-1 commit added the tagged facts and
+    // bare-path index without a cap move), so that residue is recorded here
+    // rather than hidden in this delta. The resolver adds the measured runtime
+    // bytes: uniform-resolver.js's resolution order, the typed refusals with
+    // both conflict sides and both qualified spellings, the absent-payload
+    // deprecation, and the destroyed/malformed guards — plus the dispatcher's
+    // duplicate evidence and identity install. After: viewer 112,101 /
+    // 35,178 gzip, dev 118,003 / 37,095, core 73,499 / 22,087. Deltas over the
+    // immediately-before tree: +5,167 viewer, +5,167 dev, +5,230 core. Only
+    // the three labels still over their old caps move, each to its exact final
+    // measured raw size: 106,750→112,101, 112,652→118,003, 68,316→73,499. No
+    // rounding, no sibling move. `play`'s mirrored MAX_BYTES moves to 118,003
+    // because the committed asset is dev byte-for-byte.
+    // 2026-11-26, VGPU-05 Task 3b's D1 pool vocabulary. D2 is Zig-only (the
+    // serializer carries the compiler's PNID bytes), so no bundle pays for it.
+    // Immediately before D1: viewer 112,101 / 35,178 gzip, dev 118,003 /
+    // 37,095, core 73,499 / 22,087 — the Task-3 caps above. After: viewer
+    // 113,640 / 35,523, dev 119,545 / 37,416, core 73,990 / 22,267. Deltas
+    // +1,539 / +1,542 / +491. What the bytes buy, by shadow build attribution:
+    // uniform-resolver.js's selector arm and four exact refusals +167; the
+    // dispatcher's one-pack-to-each-member write +314; the worker's
+    // out-of-band counter read +22; anim.js's per-entry long-form validation
+    // +1,039 (viewer/dev only); core pays only the resolver + dispatcher.
+    // Tried and not adopted: inlining uniform-resolver.js into gpu.js measured
+    // the same raw bundle (113,640) with worse gzip (+16 viewer / +32 dev) and
+    // pushed gpu.js source to 79,870 B. Only the three labels still over their
+    // old caps move, to their exact final measured raw sizes. `play`'s mirrored
+    // MAX_BYTES moves to 119,545 with a regenerated committed asset.
+    // 2026-11-27, VGPU-05 Task 3c's shared selector boundary and one conflict
+    // vocabulary. Immediately before: viewer 113,640 / 35,523 gzip, dev
+    // 119,545 / 37,416, core 73,990 / 22,267 — the Task-3b caps above. After:
+    // viewer 113,916 / 35,582, dev 119,821 / 37,465, core 74,364 / 22,329.
+    // Deltas +276 / +276 / +374. What the bytes buy: the dispatcher's
+    // `checkPoolIndex` call at both selector entry points and setUniforms'
+    // validating pre-pass (the helper itself lives in uniform-resolver.js), so
+    // a negative index can never reach the member arithmetic; the conflict
+    // ladder lost its different_size/provenance/slot/pool arms and gained the
+    // leaf-equal dedupe, so the identity reader got slightly smaller; and the
+    // leaf-equal pair's first-row offset is read for routing, so a payload
+    // compiled before the leaf-fact fix writes its first destination. Only the
+    // three labels over their old caps move, to their exact final measured raw
+    // sizes. `play`'s mirrored MAX_BYTES and committed asset follow dev.
+    // 2026-11-27, VGPU-05 Task 3d's all-rows identity fold. Immediately
+    // before: viewer 113,916 / 35,582 gzip, dev 119,821 / 37,465, core 74,364
+    // / 22,329. After: viewer 113,929 / 35,599, dev 119,834 / 37,473, core
+    // 74,357 / 22,337. Deltas +13 / +13 / −7 raw. What the bytes buy: every
+    // later identity row is folded against the retained row, so a legacy
+    // payload's third row can no longer hide a genuine conflict behind a
+    // provenance repeat (the compile-time ladder's exact rule); the reader's
+    // pair check and the shorter `conflictKind` signature net the core −7.
+    // `play`'s mirrored MAX_BYTES and committed asset follow dev.
+    // 2026-11-27, VGPU-06 Task 4's runtime layout packing. Immediately before:
+    // viewer 113,929 / 35,599 gzip, dev 119,834 / 37,473, core 74,357 / 22,337,
+    // executor 2,861, mini 7,264 / mini-no-audio 6,576 (the last two already
+    // 36/24 B under their caps; this change does not reach them). After:
+    // viewer 141,935 / 43,752 gzip, dev 147,841 / 45,650, core 102,247 / 30,475.
+    // Deltas +28,006 / +28,007 / +27,890 raw. What the bytes buy: the general
+    // layout decoder (`layout-block.js`), the plain layout model with its
+    // bounds/natural-shape validation (`layout-model.js`), the scalar/vector/
+    // matrix/array/struct packer with the hand-derived f16 encoder
+    // (`layout-pack.js`), and the host bridge (`layout-runtime.js`) that maps a
+    // resolved name to its binding, packs through the block's type node,
+    // refuses unsupported/torn metadata, and routes layout-only paths (a
+    // binding root, a leaf past the legacy 64 KiB table). Core pays the whole
+    // decoder as well: it now exports createUniformLayouts beside
+    // parseUniformTable, because a direct core host is a real runtime and must
+    // be able to read a block it receives rather than silently legacy-packing
+    // it. Old payloads pay the bytes but keep the legacy converter byte for
+    // byte; the cost is inherent to shipping the general representation in
+    // every runtime that can load a new payload. What was tried: the block
+    // reader and packer already live in
+    // their own modules (rather than gpu.js) so the minifier can drop the test-
+    // only serializer and the unused validation exports; extracting just the
+    // setUniform call sites into layout-runtime.js changed neither bundle total
+    // (the same code is still reachable) and was not adopted as a size move.
+    // These are the exact measured final raw sizes; `play`'s mirrored
+    // MAX_BYTES moves to 147,841 and the committed asset is regenerated from
+    // these final dev bytes.
+    // 2026-11-27, VGPU-06 Task 3 fix 2: the block reader reconstructs an
+    // element only for a KNOWN array kind and carries a visited-set/64-depth
+    // guard, so an unknown row's self-link yields a typed unsupported node
+    // instead of unbounded recursion. The guard costs +140 B on viewer/dev and
+    // +138 B on core (measured by the production bundler); these are the exact
+    // final raw sizes. `play`'s mirrored MAX_BYTES moves to 147,981 and the
+    // committed asset is regenerated from final dev bytes.
+    // 2026-11-27, VGPU-06 Task 4 shrink: one structural pass, no wire change.
+    // Immediately before: viewer 142,075 / 43,805 gzip, dev 147,981 / 45,711,
+    // core 102,385 / 30,532 (the fix-2 caps above). After: viewer 136,260 /
+    // 42,344 gzip, dev 142,165 / 44,236, core 96,593 / 29,047. Savings -5,815 /
+    // -5,816 / -5,792 raw and -1,461 / -1,475 / -1,485 gzip. What changed: the
+    // block parser now proves every layout-model invariant the packer reads
+    // once, at decode (natural scalar/vector/matrix/array shape, struct member
+    // order/alignment/extent and max alignment, attribute restatements, cycle
+    // and depth bounds). The runtime materialises a path lazily and packs it
+    // through the internal `packValidated` entry, which skips the redundant
+    // per-write `validateLayout` tree walk; the public `packValue` still
+    // validates any caller-built layout and is not reachable from a bundle
+    // entry, so the model validator is no longer shipped. Core attribution:
+    // layout-model.js 6,127 → 48 B, layout-pack.js 7,780 → 7,736, and
+    // layout-block.js 9,558 → 9,894 for the parse-time shape checks. The
+    // materialiser's visited-set/depth guard was removed because the graph
+    // validation already proves known links acyclic and ≤64 deep; unknown
+    // links are still never followed. Residue over the pre-Task-4 tree:
+    // +22,331 viewer/dev and +22,236 core raw, +6,745 / +6,763 / +6,710 gzip.
+    // A shadow alternative that cached one canonical plain layout per type
+    // node measured +84 B and was rejected. These are the exact final measured
+    // raw sizes; only the three labels over their old caps move, and they move
+    // down. `play`'s mirrored MAX_BYTES follows the final dev size.
+    // 2026-11-27, VGPU-07 Task 3's runtime/type agreement gate: +22 B on
+    // viewer/dev/core (136,260 → 136,282, 142,165 → 142,187, 96,593 → 96,615).
+    // What the bytes buy: the identity resolver's refusal is now authoritative
+    // over the layout fallback. Only an `unknown` name may fall through to the
+    // block (a nested destination, a binding root, a leaf the legacy 64 KiB
+    // table dropped); a conflicted pair, an ambiguous bare name, a torn
+    // identity block or a pool policy is not retried through the block, and
+    // the resolver's code now rides the refusal to onError. Before this, a
+    // qualified sliced conflict (`params:cube`) fell through and wrote one
+    // slice while the generated declarations refused the name — the table's
+    // one initial runtime/type disagreement. Exact final measured raw sizes;
+    // `play`'s mirrored MAX_BYTES follows the final dev size.
+    // 2026-11-28, VGPU-09 Task 6: +874 B on viewer, +873 on dev (136,282 →
+    // 137,156, 142,187 → 143,060; core untouched, because that tier has no
+    // worker/init handshake). What the bytes buy: a failed INIT now unwinds
+    // the half-built dispatcher/device/executor and leaves `initialized`
+    // false, so a later INIT re-runs the list instead of lying "Already
+    // initialized" (the partial state Task 2 found); a device loss between
+    // init commands is reported as an INIT failure instead of `ready`; and the
+    // worker's fatal error message keeps its typed `source`/`code`, which the
+    // host handshake now maps to PngineInitError. Exact final measured raw
+    // sizes; `play`'s mirrored MAX_BYTES follows the final dev size.
+    // 2026-11-28, VGPU-10 Task 3: +6,037 B on viewer, +6,038 on dev
+    // (137,156 → 143,193, 143,060 → 149,098; core untouched — it has no
+    // playback driver). What the bytes buy, measured on the final tree: the
+    // pure playback driver is now actually concatenated (`playback-driver.js`,
+    // previously a src-only module the bundle never needed), the fps pacing
+    // schedule (`playback-pacing.js`), and anim.js's wiring of both — the
+    // driver transition, hook registration/error path, pace gate, generation
+    // guard, and the seek/stop/setFrame paths. The bundle had been paying for
+    // none of the hook code it now runs. Gzip: 41.4 → 43.3 KB viewer,
+    // 43.2 → 45.2 KB dev (the same +1.9/+2.0 KB). Exact final measured raw
+    // sizes; the committed play runtime follows dev.
+    // 2026-11-28, VGPU-10 Task 3 fix 1: +12 B on viewer and dev
+    // (143,193 → 143,205, 149,098 → 149,110; core untouched). What the bytes
+    // buy: the worker's supersession exemption now also keeps a draw that
+    // carries `pointer`, because anim.js/playback-driver.js drain the one-shot
+    // delta/scroll lanes after the post — a superseded pointer message would be
+    // the only copy of those inputs. Exact final measured raw sizes; the
+    // committed play runtime follows dev.
+    // 2026-11-30, error-family export: viewer 143205 → 145385 (+2180), dev
+    // 149110 → 151293 (+2183), mini 7300 → 7766 (+466), mini-no-audio
+    // 6600 → 7071 (+471); core/executor untouched. What the bytes buy: one
+    // src/errors.js module (the PngineError base plus all eight constructible
+    // identities) is now actually concatenated into the viewer/dev bundles,
+    // and the mini bundle pays only the base + PngineGPUError it raises. A
+    // consumer can import and `instanceof` what the runtime has always named;
+    // the six former string-only identities keep their old name/code/source
+    // and extras. Exact final measured raw sizes.
+    'viewer.mjs': 145385,
+    'dev.mjs': 151293,
+    'core.mjs': 96615,
     'executor.mjs': 2861,
-    'mini.mjs': 7300,
-    'mini-no-audio.mjs': 6600,
+    'mini.mjs': 7766,
+    'mini-no-audio.mjs': 7071,
   };
   // src/gpu.js hand-authored source ceiling. Briefly raised to 42500 on
   // 2026-07-19 to record creep that had already crossed it (42120 B on a clean
@@ -924,7 +1178,39 @@ if (!DEBUG) {
   // accessors would cost more than the move); trimming the explanatory
   // comments (rejected, the same reason tranches A–C record). 64800 is the
   // measured size plus this file's ~3% headroom rule.
-  const GPU_SOURCE_BUDGET = 64800;
+  // 2026-11-26: 64800 → 68100 for VGPU-05 Task 3b's D1 pool vocabulary. The
+  // source grew 64,747 → 66,101 B (+1,354): the resolver call now carries
+  // `poolIndex` and the counter, the dispatcher's one-pack-to-each-member
+  // write, and the comments explaining the selector policy. The shipping cost
+  // is +314 B on viewer/dev/core (the resolver itself lives in its own module
+  // so this file pays only its call sites); 68100 was ~3% headroom over
+  // today's measured source, not a new cushion — a headroom CONTRIBUTING §20
+  // forbids; corrected below.
+  // 2026-11-27, VGPU-05 Task 3c: 68100 → 66760, the EXACT measured final
+  // source size (no rounding, no headroom). The source grew 66,101 → 66,760 B
+  // (+659): the shared `checkPoolIndex` call at setUniform and setUniforms
+  // (the helper, its one refusal message and the shape rule live in
+  // uniform-resolver.js) plus setUniforms' validating pre-pass, so a malformed
+  // selector can never follow a valid write in one map or reach the member
+  // arithmetic. The shipping cost is the +276/+276/+374 on viewer/dev/core
+  // recorded beside SIZE_BUDGETS.
+  // 2026-11-27, VGPU-06 Task 4: 66760 → 70573, the EXACT measured final source
+  // size. The source grew 66,760 → 70,573 B (+3,813): the layout-runtime import
+  // and the dispatcher's state/setter, the resolver-miss fallback for a
+  // qualified path the block describes, and the block-owned packing branch.
+  // The decoder/packer themselves live in layout-block.js/layout-pack.js, so
+  // this file pays only the routing. Shipping cost is the +28,006/+28,007/
+  // +27,890 on viewer/dev/core recorded beside SIZE_BUDGETS. What was tried:
+  // moving the routing body into layout-runtime.js (not adopted for size — the
+  // bundles were byte-identical because the code is still reachable; the only
+  // effect was a lower gpu.js count, which is bookkeeping, not bytes). The
+  // Task 4 shrink changed layout-block/layout-pack only; this source and its
+  // exact cap are unchanged.
+  // 2026-11-27, VGPU-07 Task 3: 70573 → 70501, the EXACT measured final source
+  // size. The layout fallback's guard and the forwarded refusal code cost the
+  // source a few bytes; the comment explaining the guard was tightened by
+  // more, so the cap moves down with it.
+  const GPU_SOURCE_BUDGET = 70501;
 
   const violations = [];
   for (const [label, file] of files) {

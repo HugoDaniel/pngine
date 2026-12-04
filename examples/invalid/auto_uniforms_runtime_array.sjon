@@ -1,0 +1,31 @@
+; Invalid: a runtime-sized array member in a uniform block.
+;
+; WGSL's uniform address space has no fixed size for `array<vec4f>`, so the
+; reflector reports the binding at layout size 0. `:auto-uniforms` cannot name
+; a buffer size from that fact and refuses at the slot with a named code:
+;
+;   bind-group 'scene': :auto-uniforms needs a fixed-size uniform, but
+;   @group(0) @binding(0) … reflects size 0 (a runtime-sized array) …
+;
+; This is the plan's "runtime-sized array member" shape: it is NOT covered by
+; a byte-identity pair because no ordinary fixed-size form of the same program
+; exists. (The ordinary explicit form would have to guess a size, which is the
+; thing the key refuses to do.)
+
+(shader-module :name code :code """
+struct Data { values: array<vec4f> }
+@group(0) @binding(0) var<uniform> data: Data;
+
+@compute @workgroup_size(1) fn main() {
+  let v = data.values[0].x;
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

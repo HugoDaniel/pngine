@@ -1,0 +1,22 @@
+; INVALID: one-time step-group nesting beyond the authored depth bound.
+;
+; A named group in :init is inlined, so a chain of groups is a chain of
+; expansions. Eight authored levels are the bound; the ninth is refused at the
+; reference that would add it, naming the group and the :perform list that
+; names it. The physical expansion stack is larger still and is a defensive
+; invariant, not a document-refusable limit.
+(shader-module :name cs :code """
+@compute @workgroup_size(1) fn main() {}
+""")
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(compute-pass :name seed :pipeline cp (dispatch :workgroups [1]))
+(step-group :name g9 :perform [seed])
+(step-group :name g8 :perform [g9])
+(step-group :name g7 :perform [g8])
+(step-group :name g6 :perform [g7])
+(step-group :name g5 :perform [g6])
+(step-group :name g4 :perform [g5])
+(step-group :name g3 :perform [g4])
+(step-group :name g2 :perform [g3])
+(step-group :name g1 :perform [g2])
+(frame :name main :init [g1] :perform [])

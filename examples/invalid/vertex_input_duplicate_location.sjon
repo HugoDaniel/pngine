@@ -1,0 +1,27 @@
+; Invalid: two vertex inputs declare the same `@location(0)`.
+;
+; WGSL's stage I/O rules allow one input per location; a duplicate is a
+; validation error. wgslender reports it with the source span, so the
+; compiler refuses at the shader module before any vertex-buffer pairing is
+; attempted. This is plan 08 step 5's "duplicate location" shape.
+
+(shader-module :name code :code """
+@vertex fn vs(@location(0) a: vec2f, @location(0) b: vec2f) -> @builtin(position) vec4f {
+  return vec4f(a + b, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+""")
+
+(buffer :name verts :size 256 :usage [vertex])
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs
+    (vertex-buffer :array-stride 8
+      (attribute :shader-location 0 :offset 0 :format float32x2)))
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+
+(render-pass :name draw :pipeline pipe :vertex-buffers [verts]
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

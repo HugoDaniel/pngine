@@ -1,0 +1,33 @@
+compile-inference table is current
+check-doc-fences: OK — 80 sjon fence(s) in 5 file(s) validate (66 fragment diagnostic(s) allowed, 3 negative(s) refused as marked).
+check-payload-kinds: 16 kinds agree between docs/payload-kinds.md and src/payload/envelope.zig
+check-cli-flags: ok (42 documented flags across 6 tables)
+check-bundle-doc: ok (6 bundles: budgets, 2 doc table(s), exports subpaths, 5 metrics block(s))
+upload-recurrence artifact is current (5 documents, frames 1/2/60, 60-frame totals).
+check-allocator-names: ok (1087 allocator bindings across 174 files)
+wgsl-packages measurement is current
+VGPU-13 hygiene measurement is current
+gen-js-fragments: ok (22 fragments, 4036 B)
+check-llms-txt: OK — 7 sjon fence(s) validate clean, 11 fence(s) tagged, 7 raw-GitHub URL(s) name shipped files, no em-dashes.
+gallery-facts table and gallery index are current; gallery page is attached
+discoverability facts are current
+[webgpu-enums] gpuweb spec absent — skipped drift check; searched ../gpuweb/spec/index.bs and external/gpuweb/spec/index.bs (schema-only conformance tests still run against the committed snapshot).
+all 7 npm packages in sync at 4.4.0
+check-wgpu-wrappers: 235 file(s), every wgpu reference goes through src/gpu/wgpu_c.zig
+check-npm-metadata: ok (8 packages: CC0-1.0, LICENSE text, repository url)
+  npm/pngine/wasm/pngine.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-core.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-full.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-wasm.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/bin/pngine-micro.wasm: no memory.grow, 17 page(s), bytecode 16384 B, data 32768 B
+check-executor-static: 10 executor module(s) cannot grow; capacities and initial pages match the configuration
+0 of 1237 file(s) would change
+check-sjon-reference: OK — 83 forms and 306 keys documented (36 keys exempt by rule).
+check-sugar-ledger: OK — 10 sugar form(s), 36 key(s), 25 with a hand-written twin and 11 still on the ledger.
+journal-toc: index current (479 sections, §16–§494)
+capabilities: 39 requirements, 72 opcodes, 83 forms, 6 plugins, 28 authoring-only forms, 5 not-emitted opcodes, 27 exporter refusal sites

@@ -1,0 +1,15 @@
+; INVALID: a one-time queue writes a runtime-provided input source.
+;
+; `scene-time-inputs` is [time, canvasWidth, canvasHeight] (f32) — a window the
+; runtime fills again every frame. A queue named in `:init` lowers to a
+; synthetic compute pass whose body is the queue's actions, so this write would
+; freeze the runtime's first frame. The shipping executor replays a pass body
+; through `executePassBody`, which skips `write_time_uniform`'s operands rather
+; than executing them, while the reference dispatcher executes the write — the
+; two runtimes would diverge. The source is per-frame by nature, so `:init`
+; refuses it instead of lowering it; the refusal names the queue, the key and
+; the source.
+(buffer :name scene :size 16 :usage [uniform copy-dst])
+(queue :name seedInputs
+  (write-buffer :buffer scene :offset 0 :data scene-time-inputs))
+(frame :name main :init [seedInputs] :perform [])

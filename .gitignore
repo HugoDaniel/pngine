@@ -54,3 +54,6 @@ tmp/
 # each name the clone they want when it is absent, and both regenerate
 # committed artifacts, so a bare clone never needs this directory.
 external/
+
+# Type-level tests generate their declarations from the real CLI
+tests/types/generated/

@@ -1,0 +1,85 @@
+VGPU-13 Task 3 — fail probes (each mutation reverted before the gates)
+
+## 1. Origin translation: one blank line added to inline_fragment_first's pad fragment
+Expected failure: assembled text moved from line 3 to line 4, so the exact-translation
+assertion fails rather than silently accepting an off-by-one.
+
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✖ inline_fragment_first: line 1 is the authored line, named as fragment 'a' (373.565637ms)
+✖ VGPU-13 origin edges: first and last line of every source kind (405.476076ms)
+ℹ tests 1
+ℹ suites 1
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 518.96174
+
+✖ failing tests:
+
+test at tests/npm/wgsl-hygiene-origins.test.js:253:5
+✖ inline_fragment_first: line 1 is the authored line, named as fragment 'a' (373.565637ms)
+  AssertionError [ERR_ASSERTION]: assembled text is the measured line
+  
+  4 !== 3
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:300:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Promise.all (index 2)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 4,
+    expected: 3,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+## 2. Twin tables: swap the twin's Uniforms field order (time <-> resolution)
+Expected failure: uniform/identity/layout table comparison; the command stream stays equal.
+
+  ✔ both assembled modules validate with the same diagnostics and warnings (3.154894ms)
+  ✔ the MockGPU command stream is identical; only the private WGSL text differs (1.590996ms)
+  ✖ the uniform, identity and layout tables are identical (11.994072ms)
+  ✖ has the same entry points, bindings and types, and routes setUniform writes identically (5.31105ms)
+✖ VGPU-13 semantic twin: mangled and hand-written are the same program downstream (1011.711561ms)
+✖ failing tests:
+✖ the uniform, identity and layout tables are identical (11.994072ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    actual: { uniforms: [ [Array], [Array] ], buffers: [ [Array] ], textures: [], duplicates: [], strings: [ 'main', 'resolution', 'time', 'inputs', 'uniforms', 'm' ] },
+    expected: { uniforms: [ [Array], [Array] ], buffers: [ [Array] ], textures: [], duplicates: [], strings: [ 'main', 'resolution', 'time', 'inputs', 'uniforms', 'm' ] },
+✖ has the same entry points, bindings and types, and routes setUniform writes identically (5.31105ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+    actual: [ { seq: 0, offset: 0, bytes: [Array] }, { seq: 0, offset: 8, bytes: [Array] } ],
+    expected: [ { seq: 0, offset: 8, bytes: [Array] }, { seq: 0, offset: 0, bytes: [Array] } ],
+
+## 3. Twin command stream: draw :vertex-count 3 -> 4 in the twin
+Expected failure: the MockGPU log shows pass#0.draw(3...) vs draw(4...); tables stay equal.
+
+  ✔ both assembled modules validate with the same diagnostics and warnings (2.845075ms)
+  ✖ the MockGPU command stream is identical; only the private WGSL text differs (2.688072ms)
+  ✔ the uniform, identity and layout tables are identical (12.844187ms)
+  ✔ has the same entry points, bindings and types, and routes setUniform writes identically (3.456052ms)
+✖ VGPU-13 semantic twin: mangled and hand-written are the same program downstream (1025.262535ms)
+✖ failing tests:
+✖ the MockGPU command stream is identical; only the private WGSL text differs (2.688072ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly deep-equal:
+  +   'pass#0.draw(3, 1, 0, 0)',
+  -   'pass#0.draw(4, 1, 0, 0)',
+    actual: [ 'createShaderModule(shader#0):', 'createBuffer({size: 16, usage: 72}) -> buffer#0', 'createRenderPipeline({fragment: {entryPoint: "fs", module: shader#0, targets: [{format: "bgra8unorm"}]}, layout: "auto", primitive: {topology: "triangle-list"}, vertex: {buffers: [], entryPoint: "vs", module: shader#0}}) -> pipeline#0', 'createBindGroup({entries: [{binding: 0, resource: {buffer: buffer#0}}], layout: bgl(pipeline#0,0)}) -> bindGroup#0', 'createCommandEncoder() -> encoder#0', 'canvasTexture.createView() -> view(canvasTexture)', 'encoder#0.beginRenderPass({colorAttachments: [{clearValue: {a: 1, b: 0, g: 0, r: 0}, loadOp: "clear", storeOp: "store", view: view(canvasTexture)}]}) -> pass#0', 'pass#0.setPipeline(pipeline#0)', 'pass#0.setBindGroup(0, bindGroup#0)', 'pass#0.draw(3, 1, 0, 0)', 'pass#0.end()', 'encoder#0.finish() -> commandBuffer#0', 'queue.submit([commandBuffer#0])' ],
+    expected: [ 'createShaderModule(shader#0):', 'createBuffer({size: 16, usage: 72}) -> buffer#0', 'createRenderPipeline({fragment: {entryPoint: "fs", module: shader#0, targets: [{format: "bgra8unorm"}]}, layout: "auto", primitive: {topology: "triangle-list"}, vertex: {buffers: [], entryPoint: "vs", module: shader#0}}) -> pipeline#0', 'createBindGroup({entries: [{binding: 0, resource: {buffer: buffer#0}}], layout: bgl(pipeline#0,0)}) -> bindGroup#0', 'createCommandEncoder() -> encoder#0', 'canvasTexture.createView() -> view(canvasTexture)', 'encoder#0.beginRenderPass({colorAttachments: [{clearValue: {a: 1, b: 0, g: 0, r: 0}, loadOp: "clear", storeOp: "store", view: view(canvasTexture)}]}) -> pass#0', 'pass#0.setPipeline(pipeline#0)', 'pass#0.setBindGroup(0, bindGroup#0)', 'pass#0.draw(4, 1, 0, 0)', 'pass#0.end()', 'encoder#0.finish() -> commandBuffer#0', 'queue.submit([commandBuffer#0])' ],
+
+## 4. Classification: replace examples/wgsl_hygiene.sjon with examples/mip_chain.sjon
+Expected failure: the named core test's source guard rejects the sugar document, and
+the corpus verdict counts the substituted file as sugar (53, not 52).
+
+error: 'sjon_core.test.shader hygiene is core compiler behaviour, not a lowering hook' failed:
+       test-core: 175 core / 53 sugar across 228 fixtures
+       expected 2, found 0
+       /home/agent/worktrees/pngine50/pngine/tests/zig/sjon_core.zig:240:5: 0x1470123 in test.shader hygiene is core compiler behaviour, not a lowering hook (sjon_core.zig)
+failed command: /var/tmp/zigcache-pngine/o/af66f6e5f9b85a7c7d323381d7ebf0e2/core --cache-dir=/var/tmp/zigcache-pngine --seed=0xadf0e21 --listen=-
+Build Summary: 5/7 steps succeeded (1 failed); 3/4 tests passed (1 failed)
+error: the following build command failed with exit code 1:

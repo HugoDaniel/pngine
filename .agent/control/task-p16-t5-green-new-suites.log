@@ -1,0 +1,25 @@
+▶ agent smoke eval
+  ✔ passes against the staged package docs with every assertion named (1202.831358ms)
+  ✔ goes red when the guide's documented program stops compiling (713.999438ms)
+  ✔ goes red when the reference's (pass …) uniform rule is broken (1336.667983ms)
+  ✔ goes red when a required staged document is missing (217.442328ms)
+✔ agent smoke eval (3478.234125ms)
+▶ CLI output snapshots
+  ✔ pins an empty host-map listing in both text and --json (415.764019ms)
+  ✔ pins the whole curated corpus listing by shape and counts (1812.196975ms)
+  ✔ pins the empty diagnostics listing in both text and --json (387.776164ms)
+  ✔ pins a malformed root document's diagnostics in text and --json (339.642975ms)
+  ✔ pins an imported-fragment diagnostic's file/line/column origin (364.77771ms)
+  ✔ pins inspect's device facts and WGSL list in text and --json (370.197607ms)
+  ✔ pins --extract-wgsl's assembled source shape without claiming pixels (373.228403ms)
+  ✔ pins a malformed discoverability manifest failing with a named finding (9.769ms)
+  ✔ pins a malformed compile manifest failing closed (178.682842ms)
+✔ CLI output snapshots (4261.0236ms)
+ℹ tests 13
+ℹ suites 2
+ℹ pass 13
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 4477.012688

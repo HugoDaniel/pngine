@@ -707,6 +707,154 @@ fn skipKindCodeAt(code: u8, bytecode: []const u8, pc: u32) u32 {
     };
 }
 
+/// One unnamed `WasmArgType` tag met by the checked walker, with its absolute
+/// byte offset and the raw tag byte. A named tag's `valueByteSize()` is the
+/// only thing that tells the walk where the next argument starts, so an
+/// unnamed tag makes the rest of the instruction boundary unknowable.
+pub const UnknownWasmArg = struct { offset: u32, tag: u8 };
+
+/// One skipped instruction's outcome for the fail-closed readers. `truncated`
+/// is true when the operand region ran past `bytecode.len` (the walk still
+/// clamps to the end, as the shipping scanners require); `inspect` reads it as
+/// a malformed instruction boundary. An unnamed opcode returns
+/// `end == pc, truncated == false`: the caller owns the "unnamed tag" decision.
+/// `unknown_wasm_arg` is non-null when a `call_wasm_func` argument list carried
+/// an unnamed `WasmArgType`; `end` then stops at that tag.
+pub const Skip = struct {
+    end: u32,
+    truncated: bool = false,
+    unknown_wasm_arg: ?UnknownWasmArg = null,
+};
+
+/// The strict walker's mutable outcome. One struct keeps the descriptor loops
+/// from threading two out-pointers through every level.
+const SkipState = struct {
+    truncated: bool = false,
+    unknown_wasm_arg: ?UnknownWasmArg = null,
+};
+
+/// `skipParams` with the truncation and malformed-tag facts, for readers that
+/// must fail closed.
+///
+/// Deliberately a SECOND walker over the same packed tables rather than a flag
+/// threaded through `skipLayoutDesc`: the lenient skipper is linked into all
+/// eight executor variants, whose byte budgets are frozen, and the flag
+/// machinery grew every one of them (21–55 B). This function is referenced only
+/// by the CLI's inspect path, so Zig's lazy analysis never emits it into a
+/// shipping executor. The bytecode test suite pins that `skipParamsChecked`
+/// agrees with `skipParams` on every well-formed shape.
+pub fn skipParamsChecked(bytecode: []const u8, pc: u32, op: OpCode) Skip {
+    // Pre-condition: pc is at or before an operand region.
+    assert(pc <= bytecode.len);
+
+    const row = skip_op_row[@intFromEnum(op)];
+    if (row == SKIP_NO_ROW) return .{ .end = pc }; // reserved / unknown opcode — skip nothing
+    const start: usize = skip_descriptors.starts[row];
+    var state: SkipState = .{};
+    const end = skipLayoutDescChecked(skip_descriptors.bytes[start..], bytecode, pc, &state);
+    return .{ .end = end, .truncated = state.truncated, .unknown_wasm_arg = state.unknown_wasm_arg };
+}
+
+/// The strict twin of `skipLayoutDesc`: same packed descriptor walk, reporting
+/// any field that did not fit the buffer instead of only clamping, and stopping
+/// at the first unnamed WASM argument tag.
+fn skipLayoutDescChecked(desc: []const u8, bytecode: []const u8, pc_in: u32, state: *SkipState) u32 {
+    var pc = pc_in;
+    var i: usize = SKIP_HEADER_LEN;
+    var k: usize = 0;
+    while (k < desc[0]) : (k += 1) {
+        pc = skipKindCodeAtChecked(desc[i], bytecode, pc, state);
+        if (state.unknown_wasm_arg != null) return pc;
+        i += 1;
+    }
+
+    const rep_kind = desc[1];
+    const rep_max: u32 = desc[2];
+    const rep_elem_len: usize = desc[3];
+    if (rep_kind != 0) {
+        var count: u32 = 0;
+        switch (rep_kind) {
+            1 => if (pc < bytecode.len) {
+                count = bytecode[pc];
+                pc += 1;
+            } else {
+                state.truncated = true;
+            },
+            2 => if (pc < bytecode.len) {
+                const r = opcodes.decode_varint_safe(bytecode[pc..]);
+                count = r.value;
+                pc += r.len;
+                if (r.len == 0) state.truncated = true;
+            } else {
+                state.truncated = true;
+            },
+            else => unreachable, // comptime-built table: only 0/1/2 exist
+        }
+        const elem_start = i;
+        var rep: u32 = 0;
+        while (rep < @min(count, rep_max)) : (rep += 1) {
+            k = 0;
+            while (k < rep_elem_len) : (k += 1) {
+                pc = skipKindCodeAtChecked(desc[elem_start + k], bytecode, pc, state);
+                if (state.unknown_wasm_arg != null) return pc;
+            }
+        }
+        i += rep_elem_len;
+    }
+
+    k = 0;
+    while (k < desc[4]) : (k += 1) {
+        pc = skipKindCodeAtChecked(desc[i], bytecode, pc, state);
+        if (state.unknown_wasm_arg != null) return pc;
+        i += 1;
+    }
+    return pc;
+}
+
+/// True iff `tag` is a NAMED `WasmArgType`. The enum is non-exhaustive, so
+/// `@enumFromInt` accepts every byte; only a named tag has a value width the
+/// strict walk can trust.
+fn isNamedWasmArgType(tag: u8) bool {
+    inline for (@typeInfo(WasmArgType).@"enum".fields) |field| {
+        if (field.value == tag) return true;
+    }
+    return false;
+}
+
+/// `skipKindCodeAt` + a truncation/malformed-tag report for the strict walker.
+fn skipKindCodeAtChecked(code: u8, bytecode: []const u8, pc: u32, state: *SkipState) u32 {
+    if (pc >= bytecode.len) {
+        state.truncated = true;
+        return pc;
+    }
+    return switch (code) {
+        SKIP_KIND_VARINT => blk: {
+            const r = opcodes.decode_varint_safe(bytecode[pc..]);
+            if (r.len == 0) state.truncated = true;
+            break :blk pc + @as(u32, r.len);
+        },
+        SKIP_KIND_BYTE => pc + 1,
+        SKIP_KIND_U32_LE => clampEndChecked(pc + 4, bytecode.len, &state.truncated),
+        SKIP_KIND_WASM_ARG => blk: {
+            const tag = bytecode[pc];
+            if (!isNamedWasmArgType(tag)) {
+                state.unknown_wasm_arg = .{ .offset = pc, .tag = tag };
+                break :blk pc; // no width to advance by; the caller stops here
+            }
+            break :blk clampEndChecked(pc + 1 + @as(u32, @as(WasmArgType, @enumFromInt(tag)).valueByteSize()), bytecode.len, &state.truncated);
+        },
+        else => unreachable, // comptime-built table: only the four codes exist
+    };
+}
+
+fn clampEndChecked(np: u32, len: usize, truncated: *bool) u32 {
+    if (np > len) {
+        truncated.* = true;
+        return @intCast(len);
+    }
+    return np;
+}
+
 /// Clamp a would-be end position to the buffer length.
 fn clampEnd(np: u32, len: usize) u32 {
     return if (np <= len) np else @intCast(len);

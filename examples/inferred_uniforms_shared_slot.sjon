@@ -1,0 +1,45 @@
+; VGPU-08 Slice B — ONE uniform slot shared by two pipelines.
+;
+; Both compute pipelines instantiate a module whose @group(0) @binding(0) is
+; the same 64-byte `Cam` uniform. The group is layout-less and both passes bind
+; it, so `:auto-uniforms` gathers the slot from both pipelines and synthesizes
+; ONE buffer:
+;
+;   (buffer :name auto_uniforms__g0_b0 :size 64 :usage [uniform copy-dst])
+;
+; and the derived-bind-group path emits one group instance per pipeline. The
+; hand twin (examples/inferred_uniforms_shared_slot_hand.sjon) declares that
+; one buffer and writes the same layout-less group with one entry. The two
+; documents compile to the same payload byte for byte: the join both pipelines
+; take resolves the same wire slot to the same single destination, and the
+; buffer is never duplicated per pipeline.
+
+(shader-module :name a :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+
+@compute @workgroup_size(1) fn main() {
+  let v = cam.m[0][0];
+  if (v > 1000.0) { return; }
+}
+""")
+
+(shader-module :name b :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+
+@compute @workgroup_size(1) fn main() {
+  let v = cam.m[0][0];
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pa :layout auto (compute :module a :entry main))
+(compute-pipeline :name pb :layout auto (compute :module b :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name stepA :pipeline pa :bind-groups [scene] (dispatch :workgroups [1]))
+(compute-pass :name stepB :pipeline pb :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [stepA stepB])

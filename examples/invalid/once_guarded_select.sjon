@@ -1,0 +1,20 @@
+; INVALID: a one-time select.
+;
+; A (select …) lowers to a chain of guarded (step-group …) forms: exactly one
+; arm runs, chosen by a control, and none of them is once-per-load. Naming the
+; select in :init asks a guarded construct to be one-time, so the refusal
+; names the select and the :on key it was authored with.
+(control :name scene)
+(shader-module :name cs :code """
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+@compute @workgroup_size(1) fn main() { buf[0] = 1.0; }
+""")
+(buffer :name buf :size 4 :usage [storage])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :buffer buf))
+(compute-pass :name seed :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(select :name choose :on scene
+  (case :is 0 :perform [seed]))
+(frame :name main :init [choose] :perform [])

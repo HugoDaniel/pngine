@@ -989,6 +989,17 @@ pub fn build(b: *std.Build) void {
     const types_test_mod = stdModule(b, target, optimize, "src/types/main.zig", &.{});
     addStandaloneTest(b, standalone_step, types_test_step, "types", types_test_mod);
 
+    // Surface capability registry (VGPU-02 item 1). Imports the shared `types`
+    // module (its opcodes and plugins) rather than relative copies, so the
+    // registry, the CLI and the bytecode emitter all read the same enums. The
+    // generated JSON/doc projections are gated separately by
+    // `capabilities-export` and `drift`.
+    const capabilities_test_step = b.step("test-capabilities", "Run the surface capability registry tests");
+    const capabilities_test_mod = stdModule(b, target, optimize, "src/capabilities.zig", &.{
+        .{ .name = "types", .module = types_module },
+    });
+    addStandaloneTest(b, standalone_step, capabilities_test_step, "capabilities", capabilities_test_mod);
+
     // PNG module (encoding/embedding). Imports the payload module: walkPng
     // feeds the frozen envelope, packPng writes it (02.C2).
     const png_test_step = b.step("test-png", "Run PNG module tests");
@@ -1017,6 +1028,11 @@ pub fn build(b: *std.Build) void {
         .{ .name = "bytecode", .module = bytecode_mod },
         .{ .name = "types", .module = types_module },
     });
+    // VGPU-05 Task 2a: a pinned pre-section payload must keep parsing with no
+    // identity metadata. The museum fixture is read-only evidence.
+    bytecode_dedicated_mod.addAnonymousImport("museum_payload", .{
+        .root_source_file = b.path("tests/npm/fixtures/abi/v5/payloads/uniform_access.pngb"),
+    });
     addStandaloneTest(b, standalone_step, bytecode_step, "bytecode-dedicated", bytecode_dedicated_mod);
 
     // Reflect module (WGSL shader reflection via native wgslender)
@@ -1028,6 +1044,45 @@ pub fn build(b: *std.Build) void {
     reflect_standalone_mod.link_libc = true;
 
     addStandaloneTest(b, standalone_step, reflect_step, "reflect", reflect_standalone_mod);
+
+    // VGPU-06 Task 1: the Zig half of the shared WGSL layout corpus. It reads
+    // `tests/fixtures/layout/cases/*.json` — the same files
+    // `tests/npm/layout-cases.test.js` reads — and holds the current reflection
+    // path to the corpus's expected layout and status. No production code is
+    // on this path: the step is an instrument, not a behaviour change.
+    const layout_cases_step = b.step("test-layout-cases", "Run the shared WGSL layout corpus (Zig runner)");
+    // The runner measures the compiler's wire view with the production
+    // flattening helpers (`uniforms.flattenFields` / `leafType`), the same
+    // functions `Emitter.flattenBinding` calls. This module has only the
+    // reflect + bytecode imports, so it fits the test graph without pulling
+    // the whole SJON host in.
+    const uniforms_mod = stdModule(b, target, optimize, "src/dsl_sjon/uniforms.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "reflect", .module = reflect_module },
+    });
+    // VGPU-06 Task 3: the reflection→layout-tree builder is the writer side the
+    // emitter calls. The corpus's wire column uses the same module, so the
+    // instrument and production cannot drift.
+    const layout_wire_mod = stdModule(b, target, optimize, "src/dsl_sjon/layout_wire.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "reflect", .module = reflect_module },
+    });
+    // The builder has its own unit tests (bare/shared shape facts), including
+    // the resolved-alias-to-array rule; run them rather than only compiling
+    // them through the corpus graph.
+    const layout_wire_step = b.step("test-layout-wire", "Run the reflection→layout-tree builder tests");
+    addStandaloneTest(b, standalone_step, layout_wire_step, "layout-wire", layout_wire_mod);
+    const layout_cases_mod = stdModule(b, target, optimize, "tests/zig/layout/layout_cases_test.zig", &.{
+        .{ .name = "reflect", .module = reflect_module },
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "uniforms", .module = uniforms_mod },
+        .{ .name = "layout_wire", .module = layout_wire_mod },
+    });
+    // Same libc clock_gettime dependency as `test-reflect` (wgslender's
+    // diagnostics path calls std's clock lazily; Zig does not link libc
+    // implicitly in a test graph).
+    layout_cases_mod.link_libc = true;
+    addStandaloneTest(b, standalone_step, layout_cases_step, "layout-cases", layout_cases_mod);
 
     // Executor module (dispatcher, mock_gpu, command_buffer) - uses bytecode module import
     const executor_step = b.step("test-executor", "Run executor module tests");
@@ -1047,6 +1102,29 @@ pub fn build(b: *std.Build) void {
         .{ .name = "zip", .module = zip_mod },
     });
     addStandaloneTest(b, standalone_step, zip_step, "zip-dedicated", zip_dedicated_mod);
+
+    // VGPU-04 Task 1: the pure verification-suite parser and the dry
+    // doctor/verify report. Std-only by construction: no GPU, no pngine module,
+    // no backend. The CLI's `doctor`/`verify` commands use the same files, so
+    // the parser tested here is the one the commands run.
+    const verify_step = b.step("test-verify", "Run verification-suite parser and dry-report tests");
+    const verify_mod = stdModule(b, target, optimize, "src/verify/main.zig", &.{});
+    addStandaloneTest(b, standalone_step, verify_step, "verify", verify_mod);
+    // VGPU-04 Task 2: the verification runner drives the REAL reference
+    // dispatcher over the deterministic fake, and the doctor fail probes are
+    // exercised through the same report code the CLI uses. Kept in a separate
+    // module because it imports executor/bytecode; the parser/report module
+    // above stays std-only by construction.
+    const verify_runner_lib = stdModule(b, target, optimize, "src/verify/runner.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "executor", .module = executor_mod },
+    });
+    const verify_runner_mod = stdModule(b, target, optimize, "tests/zig/verify/runner_test.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "executor", .module = executor_mod },
+        .{ .name = "verify_runner", .module = verify_runner_lib },
+    });
+    addStandaloneTest(b, standalone_step, verify_step, "verify-runner", verify_runner_mod);
 
     // (The legacy test-dsl-complete step + dsl_complete_mod were deleted in
     // Phase 5 B3; the SJON golden gate carries the emitter regression coverage.)
@@ -1102,6 +1180,34 @@ pub fn build(b: *std.Build) void {
     sjon_test_mod.addAnonymousImport("select_backdrop_hand_sjon", .{
         .root_source_file = b.path("examples/select_backdrop_hand.sjon"),
     });
+    // VGPU-05 Task 1's graph_compose identity fixture (the composition twin).
+    sjon_test_mod.addAnonymousImport("graph_compose_sjon", .{
+        .root_source_file = b.path("examples/graph_compose.sjon"),
+    });
+    // Bind-group buffer slices: two rows for one qualified name through two
+    // entries (two_cubes) and one row at the physical slice offset
+    // (test_bind_offset).
+    sjon_test_mod.addAnonymousImport("two_cubes_sjon", .{
+        .root_source_file = b.path("examples/two_cubes.sjon"),
+    });
+    sjon_test_mod.addAnonymousImport("test_bind_offset_sjon", .{
+        .root_source_file = b.path("examples/test_bind_offset.sjon"),
+    });
+    // two_cubes' shader fragment; the document tests inject it through a
+    // TableResolver so the compile needs no filesystem.
+    sjon_test_mod.addAnonymousImport("perspective_wgsl", .{
+        .root_source_file = b.path("examples/lib/perspective.wgsl"),
+    });
+    // VGPU-09 C1: the runtime-input agreement is ONE fixture file both suites
+    // import. The executor test roots reach `runtime_inputs_agreement.zig`
+    // relatively (same module); `Emitter_test.zig` lives in the `src` module
+    // and cannot, so it gets the file as a named module. That is what lets the
+    // compiler test compile the fixture's own `source` document and compare the
+    // lowering with the `build()` payload both executors actually run.
+    const runtime_inputs_agreement_mod = stdModule(b, target, optimize, "tests/zig/executor/runtime_inputs_agreement.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+    });
+    sjon_test_mod.addImport("runtime_inputs_agreement", runtime_inputs_agreement_mod);
     addStandaloneTest(b, standalone_step, sjon_step, "sjon", sjon_test_mod);
 
     // descriptor_encoder is a leaf module — imported by the SJON host but never the
@@ -1200,6 +1306,13 @@ pub fn build(b: *std.Build) void {
     const cli_utils_step = b.step("test-cli-utils", "Run CLI path-derivation unit tests");
     const cli_utils_mod = stdModule(b, target, optimize, "src/cli/utils.zig", &.{});
     addStandaloneTest(b, standalone_step, cli_utils_step, "cli-utils", cli_utils_mod);
+
+    // VGPU-12: the compile manifest. Pure std (paths, SHA-256, JSON, atomic
+    // replacement), like the three CLI modules above — so it gets a fast
+    // standalone lane rather than riding the ~7-minute `zig build test`.
+    const manifest_step = b.step("test-manifest", "Run compile-manifest unit tests");
+    const manifest_mod = stdModule(b, target, optimize, "src/cli/manifest.zig", &.{});
+    addStandaloneTest(b, standalone_step, manifest_step, "manifest", manifest_mod);
 
     // WAMR wrapper. It has always had inline tests and they have never RUN:
     // the module is a leaf, rooted only by the desktop-viewer executable, and a
@@ -1320,6 +1433,8 @@ pub fn build(b: *std.Build) void {
         .{ "frame_timeline", "t12" },
         .{ "frame_timeline", "t40" },
         .{ "frame_pass_control", "warp1" },
+        .{ "adaptive_quality", "quality0" },
+        .{ "adaptive_quality", "quality2" },
     }) |lane| {
         golden_test_mod.addAnonymousImport(
             b.fmt("{s}_{s}_golden", .{ lane[0], lane[1] }),
@@ -1345,7 +1460,7 @@ pub fn build(b: *std.Build) void {
     const sjon_invalid_mod = stdModule(b, target, optimize, "tests/zig/sjon_invalid.zig", &.{
         .{ .name = "dsl_sjon", .module = sjon_test_mod },
     });
-    inline for (.{ "bad_wgsl_syntax", "missing_entry_point", "buffer_too_small", "missing_bind_group", "unaligned_uniform", "bad_scissor_rect", "uniform_too_small_for_struct", "missing_uniform_bind", "address_space_mismatch", "workgroup_too_large", "bind_kind_mismatch", "vertex_location_unbound", "texture_sample_type_mismatch", "sampler_comparison_mismatch", "vertex_format_mismatch", "fragment_output_type_mismatch", "fragment_output_unbound", "pass_attachment_count_mismatch", "pass_attachment_format_mismatch", "pass_depth_missing_in_pipeline", "pass_depth_missing_in_pass", "pass_depth_format_mismatch", "pass_resolve_format_mismatch", "pass_sample_count_mismatch", "storage_texture_format_mismatch", "too_many_passes", "too_many_bundles", "sampler_anisotropy_out_of_range", "texture_dimension_numeric", "texture_view_dimension_not_a_member", "pipeline_layout_dangling_bgl", "primitive_strip_index_format", "workgroup_512_no_limits", "bind_offset_without_buffer", "bind_slice_past_end", "bind_offset_at_end", "bundle_ref_lowered", "too_many_wasm_args", "unknown_wasm_arg", "pass_mixed_stages", "pass_no_entry_point", "pass_graph_empty", "pass_too_many_entries", "init_workgroups_unresolved", "override_no_default", "override_no_default_compute", "constant_unknown_override", "constant_type_mismatch", "constant_conflict", "pool_overflow", "pool_expression_overflow", "shape_sphere_zero", "shape_cone_bomb", "define_overflow", "pass_shader_name_collision", "fragment_no_targets", "stage_no_module", "depth_stencil_no_format", "texture_no_size", "buffer_no_size", "pipeline_no_layout", "compute_stage_no_module", "bundle_no_color_formats", "attachment_no_load_op", "pipeline_two_vertex_stages", "blend_missing_alpha", "pipeline_name_shared_across_kinds", "define_ref_typo", "write_buffer_offset_unaligned", "bgl_entry_two_resources", "bgl_entry_no_resource", "data_two_generators", "dup_name_cross_kind", "reserved_name_builtin", "copy_no_destination", "compute_pass_no_dispatch", "dispatch_no_workgroups", "bundle_no_draw", "write_mask_not_a_member", "pipeline_two_primitive", "depth_stencil_two_stencil_front", "strip_index_format_on_list_topology", "strip_topology_indexed_draw", "clear_value_with_load_op", "depth_clear_without_value", "depth_attachment_no_store_op", "alpha_to_coverage_single_sample", "render_pass_no_attachments", "occlusion_query_no_set", "anisotropy_without_linear_filters", "map_read_extra_usage", "wasm_data_size_unaligned", "wasm_gen_memory_name", "wasm_data_missing_file", "data_file_missing", "data_bytes_and_float32", "data_bytes_both_sources", "data_bytes_bad_base64", "data_bytes_file_missing", "data_bytes_empty", "depth_stencil_colour_format", "depth_write_on_stencil_only_format", "stencil_state_on_depth_only_format", "depth_format_no_write_enabled", "depth_compare_missing_with_write", "depth_bias_on_line_topology", "blend_on_integer_target", "alpha_to_coverage_no_alpha_target", "alpha_to_coverage_no_fragment", "depth_ops_on_stencil_only_attachment", "stencil_ops_missing_on_combined_attachment", "stencil_ops_on_depth_only_attachment", "msaa_texture_mipped", "msaa_texture_not_attachment", "msaa_texture_sample_count_two", "volume_texture_multisampled", "attachment_texture_1d", "copy_source_without_copy_src", "copy_destination_without_copy_dst", "copy_past_end_of_buffer", "write_buffer_target_without_copy_dst", "copy_texture_source_without_copy_src", "bundle_color_format_is_depth", "bundle_depth_format_is_colour", "bundle_pipeline_format_mismatch", "bundle_pipeline_sample_count_mismatch", "bundle_pipeline_depth_mismatch", "bundle_pass_format_mismatch", "bundle_pass_attachment_count", "bundle_pass_depth_missing", "bundle_pass_sample_count_mismatch", "define_ref_fractional_in_count", "define_cycle", "expression_negative", "count_expression_overflow", "stray_command_at_root", "pass_outside_pass_graph", "bundle_no_pipeline", "pass_no_code", "pass_feedback_on_last", "pass_controls_undeclared", "pass_format_on_canvas_pass", "pass_format_depth", "pass_format_on_compute", "pass_format_unfilterable", "pass_reads_unused", "pass_reads_no_texture_binding", "pass_reads_multisampled", "pass_reads_volume", "pass_reads_array_layers", "pass_reads_stencil", "pass_reads_depth_sampled", "pass_reads_name_collision", "pass_scale_on_compute", "pass_scale_on_canvas_pass", "texture_scale_without_canvas", "texture_scale_narrows_to_zero", "pass_graph_second_frame", "render_pass_draw_no_pipeline", "draw_indirect_offset_unaligned", "query_set_count_over_max", "expression_unknown_constant", "define_unknown_constant", "pipeline_no_vertex", "bind_group_index_define_overflow", "binding_expression_overflow", "anisotropy_define_overflow", "limits_negative_expression", "texture_depth_define_zero", "mip_level_literal_overflow", "origin_define_overflow", "pool_offset_define_overflow", "query_count_define_overflow", "pool_offset_past_pool", "wgsl_cycle", "wgsl_entry_in_fragment", "wgsl_both_code_and_file", "wgsl_neither_code_nor_file", "wgsl_dangling_import", "wgsl_missing_hole", "wgsl_binding_in_pass_fragment", "wgsl_broken_fragment_located", "wgsl_missing_file", "wgsl_escapes_dir", "unbound_binding_reached_by_pipeline", "prune_unused_on_explicit_layout", "prune_unused_empties_group", "bind_kind_mismatch_scoped", "derived_group_prune_unused_redundant", "derived_group_explicit_pipeline_layout", "derived_group_empties_below_reach", "derived_group_omitted_in_bundle", "draw_graph_attachment_unknown_texture", "draw_graph_duplicate_stage", "draw_graph_fragment_without_color", "draw_graph_geometry_no_in", "draw_graph_group_index_gap", "draw_graph_group_layout", "draw_graph_group_prune_unused", "draw_graph_multisampled_attachment", "draw_graph_name_collision", "draw_graph_no_draw", "draw_graph_no_geometry", "draw_graph_no_stage", "draw_graph_second_frame", "draw_graph_stage_no_attachment", "draw_graph_target_count", "draw_graph_stage_unused", "draw_graph_two_draws", "graph_named_no_frame", "graph_named_before", "graph_two_unnamed", "step_group_cycle", "guard_cycle", "draw_graph_unknown_stage", "draw_graph_with_pass_graph", "draw_graph_sample_count_overflow", "draw_graph_group_define_ref", "bind_group_entries_over_255", "wgsl_entry_in_file_fragment", "wasm_data_length_over_budget", "write_buffer_frame_inputs_too_small", "bind_group_pool_over_native_cap", "render_pass_too_many_attachments", "pass_graph_expose_missing", "pass_expose_blit_collision", "control_when_unknown", "control_compare_unit", "control_compare_unknown_define", "control_key_without_when", "control_else_without_when", "control_dup_name", "control_name_wgsl_reserved", "select_no_cases", "select_sixty_five_cases", "select_on_unknown", "mip_chain_array", "mip_chain_dimension_1d", "mip_chain_dimension_3d", "mip_chain_format_compressed", "mip_chain_format_depth", "mip_chain_format_not_renderable", "mip_chain_format_unfilterable", "mip_chain_huge_mip", "mip_chain_msaa", "mip_chain_name_collision", "mip_chain_no_render_attachment", "mip_chain_no_texture_binding", "mip_chain_one_mip", "mip_chain_pooled", "mip_chain_zero_mip", "write_texture_no_copy_dst", "write_texture_msaa", "write_texture_1d", "write_texture_pooled", "write_texture_view_target", "write_texture_canvas_target", "write_texture_unknown_texture", "write_texture_unknown_data", "write_texture_image_data", "write_texture_short_data", "write_texture_row_too_small", "write_texture_missing_row_stride", "write_texture_missing_image_stride", "write_texture_zero_row_stride", "write_texture_zero_image_stride", "write_texture_mip_past_end", "write_texture_origin_past_end", "write_texture_extent_past_end", "write_texture_color_depth_aspect", "write_texture_color_stencil_aspect", "write_texture_overflow", "write_texture_bad_origin_type", "write_texture_bad_size_type", "write_texture_duplicate_key", "write_texture_depth_all", "write_texture_depth24", "write_texture_depth32float", "write_texture_depth_subregion", "write_texture_one_byte_short", "copy_buffer_to_texture_source_without_copy_src", "copy_buffer_to_texture_destination_without_copy_dst", "copy_texture_to_buffer_source_without_copy_src", "copy_texture_to_buffer_destination_without_copy_dst", "copy_buffer_to_texture_row_alignment", "copy_texture_to_buffer_offset_alignment", "copy_buffer_to_texture_byte_short", "copy_texture_to_buffer_byte_short", "copy_buffer_to_texture_extent_past_end", "copy_texture_subresource_source_without_copy_src", "copy_texture_subresource_destination_without_copy_dst", "copy_texture_subresource_format_mismatch", "copy_texture_subresource_mip_past_end", "copy_texture_subresource_origin_past_end", "copy_texture_subresource_extent_past_end", "copy_texture_subresource_depth_aspect", "copy_texture_subresource_overlap", "copy_texture_subresource_pooled", "copy_texture_subresource_canvas_destination", "copy_texture_subresource_sample_count_mismatch", "copy_texture_subresource_depth_stencil_partial", "copy_texture_subresource_msaa_partial" }) |name| {
+    inline for (.{ "bad_wgsl_syntax", "missing_entry_point", "buffer_too_small", "missing_bind_group", "unaligned_uniform", "bad_scissor_rect", "uniform_too_small_for_struct", "missing_uniform_bind", "address_space_mismatch", "workgroup_too_large", "bind_kind_mismatch", "vertex_location_unbound", "texture_sample_type_mismatch", "sampler_comparison_mismatch", "vertex_format_mismatch", "fragment_output_type_mismatch", "fragment_output_unbound", "pass_attachment_count_mismatch", "pass_attachment_format_mismatch", "pass_depth_missing_in_pipeline", "pass_depth_missing_in_pass", "pass_depth_format_mismatch", "pass_resolve_format_mismatch", "pass_sample_count_mismatch", "storage_texture_format_mismatch", "too_many_passes", "too_many_bundles", "sampler_anisotropy_out_of_range", "texture_dimension_numeric", "texture_view_dimension_not_a_member", "pipeline_layout_dangling_bgl", "primitive_strip_index_format", "workgroup_512_no_limits", "bind_offset_without_buffer", "bind_slice_past_end", "bind_offset_at_end", "bundle_ref_lowered", "too_many_wasm_args", "unknown_wasm_arg", "pass_mixed_stages", "pass_no_entry_point", "pass_graph_empty", "pass_too_many_entries", "init_workgroups_unresolved", "override_no_default", "override_no_default_compute", "constant_unknown_override", "constant_type_mismatch", "constant_conflict", "pool_overflow", "pool_expression_overflow", "shape_sphere_zero", "shape_cone_bomb", "define_overflow", "pass_shader_name_collision", "fragment_no_targets", "stage_no_module", "depth_stencil_no_format", "texture_no_size", "buffer_no_size", "pipeline_no_layout", "compute_stage_no_module", "bundle_no_color_formats", "attachment_no_load_op", "pipeline_two_vertex_stages", "blend_missing_alpha", "pipeline_name_shared_across_kinds", "define_ref_typo", "write_buffer_offset_unaligned", "bgl_entry_two_resources", "bgl_entry_no_resource", "data_two_generators", "dup_name_cross_kind", "reserved_name_builtin", "copy_no_destination", "compute_pass_no_dispatch", "dispatch_no_workgroups", "bundle_no_draw", "write_mask_not_a_member", "pipeline_two_primitive", "depth_stencil_two_stencil_front", "strip_index_format_on_list_topology", "strip_topology_indexed_draw", "clear_value_with_load_op", "depth_clear_without_value", "depth_attachment_no_store_op", "alpha_to_coverage_single_sample", "render_pass_no_attachments", "occlusion_query_no_set", "anisotropy_without_linear_filters", "map_read_extra_usage", "wasm_data_size_unaligned", "wasm_gen_memory_name", "wasm_data_missing_file", "data_file_missing", "data_bytes_and_float32", "data_bytes_both_sources", "data_bytes_bad_base64", "data_bytes_file_missing", "data_bytes_empty", "depth_stencil_colour_format", "depth_write_on_stencil_only_format", "stencil_state_on_depth_only_format", "depth_format_no_write_enabled", "depth_compare_missing_with_write", "depth_bias_on_line_topology", "blend_on_integer_target", "alpha_to_coverage_no_alpha_target", "alpha_to_coverage_no_fragment", "depth_ops_on_stencil_only_attachment", "stencil_ops_missing_on_combined_attachment", "stencil_ops_on_depth_only_attachment", "msaa_texture_mipped", "msaa_texture_not_attachment", "msaa_texture_sample_count_two", "volume_texture_multisampled", "attachment_texture_1d", "copy_source_without_copy_src", "copy_destination_without_copy_dst", "copy_past_end_of_buffer", "write_buffer_target_without_copy_dst", "copy_texture_source_without_copy_src", "bundle_color_format_is_depth", "bundle_depth_format_is_colour", "bundle_pipeline_format_mismatch", "bundle_pipeline_sample_count_mismatch", "bundle_pipeline_depth_mismatch", "bundle_pass_format_mismatch", "bundle_pass_attachment_count", "bundle_pass_depth_missing", "bundle_pass_sample_count_mismatch", "define_ref_fractional_in_count", "define_cycle", "expression_negative", "count_expression_overflow", "stray_command_at_root", "pass_outside_pass_graph", "bundle_no_pipeline", "pass_no_code", "pass_feedback_on_last", "pass_controls_undeclared", "pass_format_on_canvas_pass", "pass_format_depth", "pass_format_on_compute", "pass_format_unfilterable", "pass_reads_unused", "pass_reads_no_texture_binding", "pass_reads_multisampled", "pass_reads_volume", "pass_reads_array_layers", "pass_reads_stencil", "pass_reads_depth_sampled", "pass_reads_name_collision", "pass_scale_on_compute", "pass_scale_on_canvas_pass", "texture_scale_without_canvas", "texture_scale_narrows_to_zero", "pass_graph_second_frame", "render_pass_draw_no_pipeline", "draw_indirect_offset_unaligned", "query_set_count_over_max", "expression_unknown_constant", "define_unknown_constant", "pipeline_no_vertex", "bind_group_index_define_overflow", "binding_expression_overflow", "anisotropy_define_overflow", "limits_negative_expression", "texture_depth_define_zero", "mip_level_literal_overflow", "origin_define_overflow", "pool_offset_define_overflow", "query_count_define_overflow", "pool_offset_past_pool", "wgsl_cycle", "wgsl_entry_in_fragment", "wgsl_both_code_and_file", "wgsl_neither_code_nor_file", "wgsl_dangling_import", "wgsl_missing_hole", "wgsl_binding_in_pass_fragment", "wgsl_broken_fragment_located", "wgsl_missing_file", "wgsl_escapes_dir", "unbound_binding_reached_by_pipeline", "prune_unused_on_explicit_layout", "prune_unused_empties_group", "bind_kind_mismatch_scoped", "derived_group_prune_unused_redundant", "derived_group_explicit_pipeline_layout", "derived_group_empties_below_reach", "derived_group_omitted_in_bundle", "draw_graph_attachment_unknown_texture", "draw_graph_duplicate_stage", "draw_graph_fragment_without_color", "draw_graph_geometry_no_in", "draw_graph_group_index_gap", "draw_graph_group_layout", "draw_graph_group_prune_unused", "draw_graph_multisampled_attachment", "draw_graph_name_collision", "draw_graph_no_draw", "draw_graph_no_geometry", "draw_graph_no_stage", "draw_graph_second_frame", "draw_graph_stage_no_attachment", "draw_graph_target_count", "draw_graph_stage_unused", "draw_graph_two_draws", "graph_named_no_frame", "graph_named_before", "graph_two_unnamed", "step_group_cycle", "guard_cycle", "draw_graph_unknown_stage", "draw_graph_with_pass_graph", "draw_graph_sample_count_overflow", "draw_graph_group_define_ref", "bind_group_entries_over_255", "wgsl_entry_in_file_fragment", "wasm_data_length_over_budget", "write_buffer_frame_inputs_too_small", "bind_group_pool_over_native_cap", "render_pass_too_many_attachments", "pass_graph_expose_missing", "pass_expose_blit_collision", "control_when_unknown", "control_compare_unit", "control_compare_unknown_define", "control_key_without_when", "control_else_without_when", "control_dup_name", "control_name_wgsl_reserved", "select_no_cases", "select_sixty_five_cases", "select_on_unknown", "mip_chain_array", "mip_chain_dimension_1d", "mip_chain_dimension_3d", "mip_chain_format_compressed", "mip_chain_format_depth", "mip_chain_format_not_renderable", "mip_chain_format_unfilterable", "mip_chain_huge_mip", "mip_chain_msaa", "mip_chain_name_collision", "mip_chain_no_render_attachment", "mip_chain_no_texture_binding", "mip_chain_one_mip", "mip_chain_pooled", "mip_chain_zero_mip", "write_texture_no_copy_dst", "write_texture_msaa", "write_texture_1d", "write_texture_pooled", "write_texture_view_target", "write_texture_canvas_target", "write_texture_unknown_texture", "write_texture_unknown_data", "write_texture_image_data", "write_texture_short_data", "write_texture_row_too_small", "write_texture_missing_row_stride", "write_texture_missing_image_stride", "write_texture_zero_row_stride", "write_texture_zero_image_stride", "write_texture_mip_past_end", "write_texture_origin_past_end", "write_texture_extent_past_end", "write_texture_color_depth_aspect", "write_texture_color_stencil_aspect", "write_texture_overflow", "write_texture_bad_origin_type", "write_texture_bad_size_type", "write_texture_duplicate_key", "write_texture_depth_all", "write_texture_depth24", "write_texture_depth32float", "write_texture_depth_subregion", "write_texture_one_byte_short", "copy_buffer_to_texture_source_without_copy_src", "copy_buffer_to_texture_destination_without_copy_dst", "copy_texture_to_buffer_source_without_copy_src", "copy_texture_to_buffer_destination_without_copy_dst", "copy_buffer_to_texture_row_alignment", "copy_texture_to_buffer_offset_alignment", "copy_buffer_to_texture_byte_short", "copy_texture_to_buffer_byte_short", "copy_buffer_to_texture_extent_past_end", "copy_texture_subresource_source_without_copy_src", "copy_texture_subresource_destination_without_copy_dst", "copy_texture_subresource_format_mismatch", "copy_texture_subresource_mip_past_end", "copy_texture_subresource_origin_past_end", "copy_texture_subresource_extent_past_end", "copy_texture_subresource_depth_aspect", "copy_texture_subresource_overlap", "copy_texture_subresource_pooled", "copy_texture_subresource_canvas_destination", "copy_texture_subresource_sample_count_mismatch", "copy_texture_subresource_depth_stencil_partial", "copy_texture_subresource_msaa_partial", "auto_uniforms_join_cap", "auto_uniforms_layout_conflict", "auto_uniforms_sampled_handle", "auto_uniforms_alignment_conflict", "auto_uniforms_member_layout_conflict", "auto_uniforms_name_collision", "auto_uniforms_join_cap_repeat", "auto_uniforms_empty", "auto_uniforms_explicit_layout", "auto_uniforms_too_small", "auto_uniforms_too_large", "auto_uniforms_unsupported_binding", "auto_uniforms_runtime_array", "vertex_input_missing_location", "vertex_input_duplicate_location", "vertex_location_no_layout" }) |name| {
         sjon_invalid_mod.addAnonymousImport(name ++ "_invalid", .{ .root_source_file = b.path("examples/invalid/" ++ name ++ ".sjon") });
     }
     // Plan 09 slice 3 — the attachment-view refusals, in their own loop so the
@@ -1372,6 +1487,38 @@ pub fn build(b: *std.Build) void {
         "attachment_view_name_collision",
         "attachment_view_pooled",
         "attachment_view_not_renderable",
+    }) |name| {
+        sjon_invalid_mod.addAnonymousImport(name ++ "_invalid", .{ .root_source_file = b.path("examples/invalid/" ++ name ++ ".sjon") });
+    }
+    // VGPU-09 Task 3 — the widened `:init` refusals. Every signature the
+    // one-time slot must refuse (canvas, duplicates, cycles, guards, unresolved
+    // assets, generated names), one fixture each.
+    inline for (.{
+        "once_canvas_target",
+        "once_canvas_bound",
+        "once_compute_canvas_bound",
+        "once_render_pass_canvas_bound",
+        "once_bundle_canvas_bound",
+        "once_queue_canvas_target",
+        "once_duplicate_step",
+        "once_duplicate_perform",
+        "once_duplicate_group",
+        "once_duplicate_frames",
+        "once_cycle",
+        "once_guarded_group",
+        "once_guarded_select",
+        "once_guarded_use",
+        "once_generated_name",
+        "once_unresolved_asset",
+        "once_unresolved_asset_bytes",
+        "once_unresolved_asset_wasm_data",
+        "once_unresolved_asset_wasm_call",
+        "once_runtime_inputs",
+        "once_init_too_deep",
+        "once_init_too_many",
+        "once_init_exhausted",
+        "once_init_exhausted_recurring",
+        "once_duplicate_name",
     }) |name| {
         sjon_invalid_mod.addAnonymousImport(name ++ "_invalid", .{ .root_source_file = b.path("examples/invalid/" ++ name ++ ".sjon") });
     }
@@ -1518,6 +1665,7 @@ pub fn build(b: *std.Build) void {
     // ========================================================================
     const bytecode_identity_mod = stdModule(b, target, optimize, "tests/zig/bytecode_identity.zig", &.{
         .{ .name = "dsl_sjon", .module = sjon_test_mod },
+        .{ .name = "bytecode", .module = bytecode_mod },
     });
     bytecode_identity_mod.addAnonymousImport("fixture_list", .{ .root_source_file = fixture_list });
     bytecode_identity_mod.addAnonymousImport("bytecode_identity_manifest", .{ .root_source_file = b.path("tests/fixtures/bytecode-identity.manifest") });
@@ -1537,8 +1685,10 @@ pub fn build(b: *std.Build) void {
         .name = "gen-bytecode-identity",
         .root_module = bytecode_identity_mod,
     });
+    const run_gen_bytecode_identity = b.addRunArtifact(bytecode_identity_gen);
+    if (b.args) |fwd| run_gen_bytecode_identity.addArgs(fwd);
     const bytecode_identity_gen_step = b.step("gen-bytecode-identity", "Print the bytecode-identity manifest from PNGBs a base compiler emitted (-- --regen <dir> --base <sha>)");
-    bytecode_identity_gen_step.dependOn(&b.addRunArtifact(bytecode_identity_gen).step);
+    bytecode_identity_gen_step.dependOn(&run_gen_bytecode_identity.step);
 
     // ========================================================================
     // Native GPU render tests + snapshot/coverage gates (Phase 2 + 3 of the
@@ -1769,6 +1919,27 @@ pub fn build(b: *std.Build) void {
     schema_export_step.dependOn(&run_schema_export.step);
     standalone_step.dependOn(&run_schema_export.step);
 
+    // ========================================================================
+    // Surface capability export — project src/capabilities.zig into the
+    // machine-readable matrix and the generated doc. Same verify/regen split
+    // as schema-export: default mode diffs both committed artifacts (exit 1
+    // on drift) and `-- --regen` writes them. The registry is an anonymous
+    // import so this tool can never read a second, generated copy of itself.
+    const capabilities_export_mod = stdModule(b, target, optimize, "tools/capabilities_export.zig", &.{});
+    capabilities_export_mod.addAnonymousImport("pngine_capabilities", .{
+        .root_source_file = b.path("src/capabilities.zig"),
+        .imports = &.{.{ .name = "types", .module = types_module }},
+    });
+    const capabilities_export_exe = b.addExecutable(.{
+        .name = "pngine-capabilities-export",
+        .root_module = capabilities_export_mod,
+    });
+    const run_capabilities_export = b.addRunArtifact(capabilities_export_exe);
+    if (b.args) |fwd| run_capabilities_export.addArgs(fwd);
+    const capabilities_export_step = b.step("capabilities-export", "Verify schema/surface-capabilities.json and docs/capabilities.md match src/capabilities.zig (pass -- --regen to write)");
+    capabilities_export_step.dependOn(&run_capabilities_export.step);
+    standalone_step.dependOn(&run_capabilities_export.step);
+
     // Dedicated executor tests (moved to tests/zig/executor/)
     // Note: executor_test.zig needs DescriptorEncoder. Phase 5 B3 deleted the
     // legacy `dsl-complete` module, so it now imports the vendored encoder
@@ -1815,6 +1986,121 @@ pub fn build(b: *std.Build) void {
         .{ .name = "bytecode", .module = bytecode_mod },
     });
     addStandaloneTest(b, standalone_step, wasm_entry_step, "wasm-entry-core", wasm_entry_core_test_mod);
+
+    // ========================================================================
+    // VGPU-09 Task 4 — the one-time slot's wire budget. Task 3 widened :init
+    // with no wire change; these modules prove it rather than assert it.
+    //
+    //   • once-wire (compiler/bytecode): every opcode the widened fixture emits
+    //     is in the frozen 8051bca4 inventory; the synthetic pass's define_pass
+    //     record is well formed and a torn descriptor is refused; the
+    //     compute-init corpus is byte-identical to a checked-in SHA-256
+    //     manifest produced by the base commit's CLI; the once_generated_name
+    //     collision stays a compile refusal. `gen-once-wire-identity` is the
+    //     regen half (`-- --regen <pngb-dir> --base <sha>`).
+    //   • once-wire-reference / once-wire-shipping: the reference scanner walks
+    //     the synthetic-pass payload to its bytecode end; the shipping executor
+    //     refuses an unknown flag bit in that pass; ABI museum generation 2
+    //     (pinned 2026-11-20, before plan 09) replays the then-stream recorded
+    //     at pin time under both executors.
+    // ========================================================================
+    const once_wire_mod = stdModule(b, target, optimize, "tests/zig/once_wire.zig", &.{
+        .{ .name = "dsl_sjon", .module = sjon_test_mod },
+        .{ .name = "bytecode", .module = bytecode_mod },
+    });
+    once_wire_mod.addAnonymousImport("fixture_list", .{ .root_source_file = fixture_list });
+    for ([_]struct { dir: []const u8, names: []const []const u8 }{
+        .{ .dir = "examples", .names = sjon_root_fixtures },
+        .{ .dir = "examples/samples", .names = sjon_sample_fixtures },
+    }) |group| {
+        for (group.names) |name| {
+            const src = b.path(b.fmt("{s}/{s}.sjon", .{ group.dir, name }));
+            once_wire_mod.addAnonymousImport(b.fmt("{s}_sjon", .{name}), .{ .root_source_file = src });
+        }
+    }
+    once_wire_mod.addAnonymousImport("once_wire_sjon", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-once-wire/once-wire.sjon"),
+    });
+    once_wire_mod.addAnonymousImport("once_wire_pngb", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-once-wire/once-wire.pngb"),
+    });
+    once_wire_mod.addAnonymousImport("once_wire_identity_manifest", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-once-wire/byte-identity.manifest"),
+    });
+    once_wire_mod.addAnonymousImport("once_generated_name_sjon", .{
+        .root_source_file = b.path("examples/invalid/once_generated_name.sjon"),
+    });
+    const once_wire_step = b.step("test-once-wire", "Prove the VGPU-09 one-time :init adds no wire record and keeps compute-init payloads byte-identical");
+    addStandaloneTest(b, standalone_step, once_wire_step, "once-wire", once_wire_mod);
+
+    const once_wire_gen = b.addExecutable(.{
+        .name = "gen-once-wire-identity",
+        .root_module = once_wire_mod,
+    });
+    const run_gen_once_wire = b.addRunArtifact(once_wire_gen);
+    if (b.args) |fwd| run_gen_once_wire.addArgs(fwd);
+    const once_wire_gen_step = b.step("gen-once-wire-identity", "Print the VGPU-09 compute-init SHA-256 manifest from PNGBs a base compiler emitted (-- --regen <dir> --base <sha>)");
+    once_wire_gen_step.dependOn(&run_gen_once_wire.step);
+
+    // Two roots, not one: Zig assigns each source file to exactly one module,
+    // and the executor/wasm_entry roots both own `executor/plugins.zig`. The
+    // scanner and old-payload reference replay need `executor`; the unknown-flag
+    // refusal and old-payload shipping replay need `wasm_entry`.
+    const once_wire_reference_mod = stdModule(b, target, optimize, "tests/zig/once_wire_reference.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "executor", .module = executor_mod },
+    });
+    const once_wire_shipping_mod = stdModule(b, target, optimize, "tests/zig/once_wire_shipping.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "wasm_entry", .module = wasm_entry_native_mod },
+    });
+    for ([_]*std.Build.Module{ once_wire_reference_mod, once_wire_shipping_mod }) |mod| {
+        mod.addAnonymousImport("once_wire_pngb", .{
+            .root_source_file = b.path("tests/fixtures/vgpu-once-wire/once-wire.pngb"),
+        });
+        mod.addAnonymousImport("old_payload_pngb", .{
+            .root_source_file = b.path("tests/npm/fixtures/abi/v2/payloads/simple_triangle.pngb"),
+        });
+        mod.addAnonymousImport("old_payload_log", .{
+            .root_source_file = b.path("tests/npm/fixtures/abi/v2/golden/simple_triangle.log"),
+        });
+    }
+    const once_wire_reference_step = b.step("test-once-wire-reference", "Run the VGPU-09 one-time wire fixture through the reference scanner and old-payload replay");
+    addStandaloneTest(b, standalone_step, once_wire_reference_step, "once-wire-reference", once_wire_reference_mod);
+    const once_wire_shipping_step = b.step("test-once-wire-shipping", "Run the VGPU-09 one-time wire fixture through the shipping executor");
+    addStandaloneTest(b, standalone_step, once_wire_shipping_step, "once-wire-shipping", once_wire_shipping_mod);
+
+    // ========================================================================
+    // VGPU-09 Task 5 — reference/shipping command parity on one payload.
+    //
+    // The reference half is this Zig root: the fixture is run through
+    // `Dispatcher(MockGPU)` with the worker's init/frame lifecycle and its call
+    // log is compared to the committed golden. The shipping half is
+    // tests/npm/vgpu-init-parity.test.js: the same payload is driven through
+    // the REAL worker-core message spine in Node, and the shipping executor's
+    // command buffer is decoded and compared to the same golden. The two
+    // executor roots cannot be linked in one Zig compilation (wasm_entry.zig
+    // owns executor/command_buffer.zig by relative import), so one fixture and
+    // one golden compared from both sides is the agreement.
+    // ========================================================================
+    const init_parity_mod = stdModule(b, target, optimize, "tests/zig/init_parity_reference.zig", &.{
+        .{ .name = "bytecode", .module = bytecode_mod },
+        .{ .name = "executor", .module = executor_mod },
+    });
+    init_parity_mod.addAnonymousImport("init_parity_pngb", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-init-parity/init-parity.pngb"),
+    });
+    init_parity_mod.addAnonymousImport("init_parity_golden", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-init-parity/expected-stream.txt"),
+    });
+    init_parity_mod.addAnonymousImport("init_parity_recurring_pngb", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-init-parity/init-parity-recurring.pngb"),
+    });
+    init_parity_mod.addAnonymousImport("init_parity_recurring_golden", .{
+        .root_source_file = b.path("tests/fixtures/vgpu-init-parity/expected-recurring-stream.txt"),
+    });
+    const init_parity_step = b.step("test-init-parity", "Run the VGPU-09 reference half of the init command parity");
+    addStandaloneTest(b, standalone_step, init_parity_step, "init-parity", init_parity_mod);
 
     // Dynamic compiler I/O ownership (memcap 01.1). Rooted at the leaf helper,
     // so the native sweep exercises the same allocation/free mechanics the
@@ -2116,14 +2402,49 @@ pub fn build(b: *std.Build) void {
     });
     web_step.dependOn(&install_npm_wasm.step);
 
-    // Copy demo HTML files
+    // Copy demo HTML files.
+    //
+    // The gallery page IS this list's consumer contract: Vite's root is
+    // zig-out/playground and `appType: 'mpa'`, so a page that is not installed
+    // here 404s no matter what sits in tools/. It reads `./gallery.json` (the
+    // generated VGPU-15 index, installed below) and the committed thumbnail
+    // trees, so the page and its facts survive `zig build web` together.
     const html_files = [_][]const u8{
         "tools/playground/index.html",
         "tools/inspector/inspect.html",
+        "tools/gallery/gallery.html",
     };
     for (html_files) |file| {
         const install_file = b.addInstallFile(b.path(file), b.fmt("playground/{s}", .{std.fs.path.basename(file)}));
         web_step.dependOn(&install_file.step);
+    }
+
+    // VGPU-15 Task 2 gallery data: the generated index is the page's only
+    // source of counts, and the committed real images are the only thumbnails
+    // it may show. Both are copied under the Vite root; an `unavailable`
+    // entry has no file here and the page says so rather than showing a
+    // placeholder. `docs/plans/` (the index) and `tests/`+`site/` (the images)
+    // are stripped from the release cut, so each install is guarded.
+    const gallery_index_path = "docs/plans/vgpu/15-gallery-index.json";
+    const gallery_index_present = if (b.build_root.handle.access(b.graph.io, gallery_index_path, .{})) |_| true else |_| false;
+    if (gallery_index_present) {
+        const install_gallery_index = b.addInstallFile(b.path(gallery_index_path), "playground/gallery.json");
+        web_step.dependOn(&install_gallery_index.step);
+    }
+    const gallery_thumbnail_trees = [_]struct { src: []const u8, dest: []const u8 }{
+        .{ .src = "tests/zig/render/snapshots", .dest = "playground/gallery/tests/zig/render/snapshots" },
+        .{ .src = "site/src/samples", .dest = "playground/gallery/site/src/samples" },
+    };
+    for (gallery_thumbnail_trees) |tree| {
+        const present = if (b.build_root.handle.access(b.graph.io, tree.src, .{})) |_| true else |_| false;
+        if (!present) continue;
+        const install_gallery_thumbnails = b.addInstallDirectory(.{
+            .source_dir = b.path(tree.src),
+            .install_dir = .{ .custom = tree.dest },
+            .install_subdir = "",
+            .include_extensions = &.{".png"},
+        });
+        web_step.dependOn(&install_gallery_thumbnails.step);
     }
 
     // Copy ALL JS modules from npm/pngine/src/ to the playground. A directory
@@ -2197,11 +2518,23 @@ pub fn build(b: *std.Build) void {
     // needs terser out of node_modules. A skip is never total —
     // check-bundle-doc errors if EVERY table it knows about is gone, and
     // check-sjon-reference errors if it parses no forms out of the schema.
-    const drift_step = b.step("drift", "Verify every generated artifact is current (schema, journal index, npm versions+metadata, executor wasm + its no-allocator property, wgpu wrapper coverage, npm schema, bundle doc, js fragments, play runtime, webgpu enums, sjon reference, sugar ledger, payload kinds, cli flags, llms.txt, doc fences, overhaul shape)");
+    const drift_step = b.step("drift", "Verify every generated artifact is current (schema, journal index, npm versions+metadata, executor wasm + its no-allocator property, wgpu wrapper coverage, npm schema, bundle doc, js fragments, play runtime, webgpu enums, sjon reference, sugar ledger, payload kinds, cli flags, llms.txt, doc fences, installed package content manifest + examples, overhaul shape, init-contract fixture, compile-inference table, WGSL-package substrate measurement, shader-hygiene measurement, gallery-facts table + index + page, discoverability-facts table, performance-facts table, shared-context measurement)");
 
     // schema/pngine.{d.ts,schema.json} <- `zig build schema-export -- --regen`
     const drift_schema = b.addRunArtifact(schema_export_exe);
     drift_step.dependOn(&drift_schema.step);
+
+    // schema/surface-capabilities.json + docs/capabilities.md
+    // <- `zig build capabilities-export -- --regen`
+    const drift_capabilities = b.addRunArtifact(capabilities_export_exe);
+    drift_step.dependOn(&drift_capabilities.step);
+
+    // The inventory gate: every schema form and OpCode member classified in
+    // exactly one place, every plugin named, and the JSON equal to the Zig
+    // table. A stale generated file already fails the export run above; this
+    // names the offending form/opcode/id/cell instead.
+    const drift_capabilities_gate = b.addSystemCommand(&.{ "node", "scripts/check-capabilities.mjs" });
+    drift_step.dependOn(&drift_capabilities_gate.step);
 
     // docs/journal.md section index <- `node scripts/journal-toc.mjs`
     const drift_journal = b.addSystemCommand(&.{ "node", "scripts/journal-toc.mjs", "--check" });
@@ -2253,11 +2586,13 @@ pub fn build(b: *std.Build) void {
     const drift_wgpu_wrappers = b.addSystemCommand(&.{ "node", "scripts/check-wgpu-wrappers.mjs" });
     drift_step.dependOn(&drift_wgpu_wrappers.step);
 
-    // npm/pngine/schema/pngine.sjon <- `zig build wasm-compiler` (or `web`)
+    // npm/pngine/schema/* <- the two generated schema sources
     //
     // The npm package ships the schema (the editor imports
-    // `pngine/schema/pngine.sjon?raw`); this committed copy must stay
-    // byte-identical to the single source of truth at schema/pngine.sjon.
+    // `pngine/schema/pngine.sjon?raw`) and the capability matrix (a consumer
+    // packages the registry with it); each committed copy must stay
+    // byte-identical to its single source of truth. The instructions are per
+    // pair, because the two artifacts have different generators.
     const drift_npm_schema = b.addSystemCommand(&.{
         "sh", "-c",
         \\cmp -s "$0" "$1" || {
@@ -2265,9 +2600,16 @@ pub fn build(b: *std.Build) void {
         \\  echo "Regenerate with: zig build wasm-compiler" >&2
         \\  exit 1
         \\}
+        \\cmp -s "$2" "$3" || {
+        \\  echo "npm/pngine/schema/surface-capabilities.json is stale (committed != schema/surface-capabilities.json)." >&2
+        \\  echo "Regenerate with: zig build capabilities-export -- --regen" >&2
+        \\  exit 1
+        \\}
     });
     drift_npm_schema.addArg("schema/pngine.sjon");
     drift_npm_schema.addArg("npm/pngine/schema/pngine.sjon");
+    drift_npm_schema.addArg("schema/surface-capabilities.json");
+    drift_npm_schema.addArg("npm/pngine/schema/surface-capabilities.json");
     drift_step.dependOn(&drift_npm_schema.step);
 
     // docs/publishing.md's bundle table <- hand-written, checked against
@@ -2436,6 +2778,25 @@ pub fn build(b: *std.Build) void {
     drift_doc_fences.addArtifactArg(cli);
     drift_step.dependOn(&drift_doc_fences.step);
 
+    // npm/pngine/content-manifest.json + npm/pngine/{docs,examples,llms.txt}
+    //
+    // VGPU-16 Task 2: the installed package ships an exact, committed content
+    // mirror. The checker owns the closed manifest contract, source/staged byte
+    // identity, per-file sizes/hashes, the version equality (`pngine version`,
+    // captured 2>&1), and validates+compiles every curated example from a fresh
+    // pull of its manifest file set. It is the same script `prepublishOnly`
+    // runs, so a package published without a regenerated manifest fails here
+    // first. Plan-15 metadata and committed render references are derived
+    // evidence: their two comparisons print a named SKIP when docs/plans/ or
+    // tests/ are absent from the release cut; the rest of the gate never skips.
+    const drift_package_content_step = b.step("drift_package_content", "Check the installed docs/examples subset, content manifest, versions, sizes and hashes against a fresh CLI");
+    const drift_package_content = b.addSystemCommand(&.{
+        "node", "npm/pngine/scripts/package-content.mjs", "--check", "--cli",
+    });
+    drift_package_content.addArtifactArg(cli);
+    drift_package_content_step.dependOn(&drift_package_content.step);
+    drift_step.dependOn(&drift_package_content.step);
+
     // The corpus keeps the post-overhaul SHAPE <- scripts/codemod-overhaul.mjs
     //
     // Two halves, both of which the overhaul needs and neither of which any
@@ -2454,6 +2815,281 @@ pub fn build(b: *std.Build) void {
         "README.md", "CLAUDE.md",                    "CONTRIBUTING.md",
     });
     drift_step.dependOn(&drift_overhaul_shape.step);
+
+    // VGPU-09 Task 1's upload-recurrence table <- the compiled corpus + the
+    // recording mock. The generator recompiles every named document with the
+    // freshly built CLI, runs 60 frames of the real executor through the real
+    // dispatcher, and compares both the JSON artifact and the Markdown table.
+    // A changed upload count therefore fails until both are regenerated.
+    const drift_upload_recurrence_step = b.step("drift_upload_recurrence", "Check the VGPU-09 upload-recurrence table against a fresh mock/dispatch measurement");
+    const drift_upload_recurrence = b.addSystemCommand(&.{
+        "node", "scripts/measure-upload-recurrence.mjs", "--check", "--cli",
+    });
+    drift_upload_recurrence.addArtifactArg(cli);
+    drift_upload_recurrence_step.dependOn(&drift_upload_recurrence.step);
+    drift_step.dependOn(&drift_upload_recurrence.step);
+
+    // VGPU-08 Task 1's compile-time inference table <- the example corpus and
+    // the cited compiler/reflection lines. A pure static scan plus file+needle
+    // evidence; no CLI, no GPU. A changed declaration count, a changed
+    // mechanism/escape-hatch line, or a moved cited line fails until the table
+    // is regenerated and reviewed. The artifact is absent in a release cut
+    // (tests/ is stripped), where the checker skips with a notice.
+    const drift_compile_inference_step = b.step("drift_compile_inference", "Check the VGPU-08 compile-time inference table against a fresh corpus and evidence scan");
+    const drift_compile_inference = b.addSystemCommand(&.{ "node", "scripts/measure-compile-inference.mjs", "--check" });
+    drift_compile_inference_step.dependOn(&drift_compile_inference.step);
+    drift_step.dependOn(&drift_compile_inference.step);
+
+    // VGPU-11 Task 1's plain-WGSL package/substrate measurement <- the example
+    // corpus, cited reader/assembler lines, and temporary-directory CLI probes.
+    // The JSON artifact and plan 11's generated record must both stay current:
+    // a changed corpus count, a moved citation, a reworded refusal or a changed
+    // probe outcome fails until `--write` is run and reviewed. The CLI is the
+    // freshly built artifact, so the probes cannot characterize a stale binary.
+    // Both inputs are stripped by the release cut, where the checker skips.
+    const drift_packages_measurement_step = b.step("drift_packages_measurement", "Check the VGPU-11 plain-WGSL package/substrate measurement against a fresh corpus, evidence and CLI-probe scan");
+    const drift_packages_measurement = b.addSystemCommand(&.{
+        "node", "scripts/measure-wgsl-packages.mjs", "--check", "--cli",
+    });
+    drift_packages_measurement.addArtifactArg(cli);
+    drift_packages_measurement_step.dependOn(&drift_packages_measurement.step);
+    drift_step.dependOn(&drift_packages_measurement.step);
+
+    // VGPU-13 Task 1's shader-hygiene failure measurement <- checked-in
+    // fixtures through the freshly built CLI. The JSON artifact and plan 13's
+    // generated record quote the exact refusal, the rename boundary and the
+    // origin line for every source kind; a changed message, fixture or origin
+    // fails until `--write` is run and reviewed. Both inputs are stripped by
+    // the release cut, where the checker skips.
+    const drift_hygiene_measurement_step = b.step("drift_hygiene_measurement", "Check the VGPU-13 shader-hygiene failure measurement against fresh CLI probes");
+    const drift_hygiene_measurement = b.addSystemCommand(&.{
+        "node", "scripts/measure-wgsl-hygiene.mjs", "--check", "--cli",
+    });
+    drift_hygiene_measurement.addArtifactArg(cli);
+    drift_hygiene_measurement_step.dependOn(&drift_hygiene_measurement.step);
+    drift_step.dependOn(&drift_hygiene_measurement.step);
+
+    // VGPU-15 Task 1's gallery-facts table and Task 2's gallery index <- the
+    // whole valid example corpus through the freshly built CLI. A changed
+    // source/payload byte or sha256, capability verdict, reflected
+    // uniform/control, entry point, pipeline/shader count, committed thumbnail
+    // or corpus count fails until both artifacts are regenerated and reviewed.
+    // The same check rejects a missing/desynced gallery page, so `drift` covers
+    // the page as well as the generated index it consumes. The executor
+    // variants are staged from this build, not `zig-out/executors`, so a stale
+    // disk variant cannot decide an embedded size. Both artifacts are absent in
+    // a release cut (docs/plans is held back), where the checker skips with a
+    // notice.
+    const drift_gallery_facts_step = b.step("drift_gallery_facts", "Check the VGPU-15 gallery-facts table, gallery index and consuming page against fresh CLI measurements of the example corpus");
+    const gallery_facts_executors = b.addWriteFiles();
+    for (executor_artifacts) |artifact| {
+        _ = gallery_facts_executors.addCopyFile(artifact.bin, b.fmt("pngine-{s}.wasm", .{artifact.name}));
+    }
+    const drift_gallery_facts = b.addSystemCommand(&.{
+        "node", "scripts/measure-gallery-facts.mjs", "--check", "--cli",
+    });
+    drift_gallery_facts.addArtifactArg(cli);
+    drift_gallery_facts.addArg("--executors-dir");
+    drift_gallery_facts.addDirectoryArg(gallery_facts_executors.getDirectory());
+    drift_gallery_facts_step.dependOn(&drift_gallery_facts.step);
+    drift_step.dependOn(&drift_gallery_facts.step);
+
+    // VGPU-16 Task 1's discoverability fact table <- the built CLI, the
+    // checkout's reference docs and example index, and `npm pack --dry-run`'s
+    // file list. A changed version, package allowlist, doc link graph, LLMS
+    // fence count, example-index shape or CLI query output fails until the
+    // table is regenerated and reviewed. The checker skips when the artifact is
+    // absent (docs/plans is held back from the release cut). It runs
+    // `npm pack --dry-run --ignore-scripts`, which writes no tarball.
+    const drift_discoverability_facts_step = b.step("drift_discoverability_facts", "Check the VGPU-16 discoverability fact table against fresh CLI and npm-package measurements");
+    const drift_discoverability_facts = b.addSystemCommand(&.{
+        "node", "scripts/measure-discoverability-facts.mjs", "--check", "--cli",
+    });
+    drift_discoverability_facts.addArtifactArg(cli);
+    drift_discoverability_facts_step.dependOn(&drift_discoverability_facts.step);
+    drift_step.dependOn(&drift_discoverability_facts.step);
+
+    // VGPU-18 Task 1's performance fact table <- the freshly built CLI over
+    // the valid example corpus. Every valid document is compiled to a plain
+    // PNGB and measured with two CPU/WAMR `inspect` frames; payload, WGSL,
+    // data-section, command-stream and authored quality-form counts change
+    // together, and the host-signal evidence is pinned by file:line. A changed
+    // corpus, command stream or citation fails until the table is regenerated
+    // and reviewed. The checker skips when the artifact is absent (docs/plans
+    // is held back from the release cut).
+    const drift_performance_facts_step = b.step("drift_performance_facts", "Check the VGPU-18 performance fact table against fresh CLI measurements of the valid example corpus");
+    const drift_performance_facts = b.addSystemCommand(&.{
+        "node", "scripts/measure-performance-facts.mjs", "--check", "--cli",
+    });
+    drift_performance_facts.addArtifactArg(cli);
+    drift_performance_facts_step.dependOn(&drift_performance_facts.step);
+    drift_step.dependOn(&drift_performance_facts.step);
+
+    // VGPU-17 Task 1's shared-context measurement <- the freshly built CLI over
+    // the valid example corpus, the committed executor variants instantiated in
+    // Node, the plan-15 gallery index, and source lines pinned by file:line.
+    // A changed corpus/resource total, executor memory, gallery count, cited
+    // line, or a gallery page that starts instantiating pngine fails until the
+    // fact table is regenerated and reviewed. The dated browser probe is a
+    // recorded constant, not a drift run: it needs Playwright and a browser.
+    // The checker skips when the artifact is absent (docs/plans is held back
+    // from the release cut).
+    const drift_shared_context_step = b.step("drift_shared_context", "Check the VGPU-17 shared-context measurement against fresh corpus, executor, gallery and source-citation measurements");
+    const shared_context_executors = b.addWriteFiles();
+    for (executor_artifacts) |artifact| {
+        _ = shared_context_executors.addCopyFile(artifact.bin, b.fmt("pngine-{s}.wasm", .{artifact.name}));
+    }
+    const drift_shared_context = b.addSystemCommand(&.{
+        "node", "scripts/measure-shared-context.mjs", "--check", "--cli",
+    });
+    drift_shared_context.addArtifactArg(cli);
+    drift_shared_context.addArg("--executors-dir");
+    drift_shared_context.addDirectoryArg(shared_context_executors.getDirectory());
+    drift_shared_context_step.dependOn(&drift_shared_context.step);
+    drift_step.dependOn(&drift_shared_context.step);
+
+    // VGPU-09 Task 2's committed init-contract payload <- its .sjon source.
+    //
+    // The npm lane recompiles the source when the CLI exists, but the committed
+    // bytes themselves were ungated: `assertCommittedContract` only ever ran
+    // the payload, so a source edit with no regeneration left both lanes green
+    // while the payload kept the old document. Recompile with the freshly built
+    // CLI and compare byte for byte. The executor variants are staged from
+    // this build's artifacts, not `zig-out/executors`, so a stale disk variant
+    // cannot decide the answer.
+    //
+    // `tests/` is removed from the release cut, so the gate is registered only
+    // when its inputs exist. One half present is a broken development checkout,
+    // not a deliberate cut, and fails loudly.
+    const init_contract_source = "tests/fixtures/vgpu-init-contract/init-contract.sjon";
+    const init_contract_payload = "tests/fixtures/vgpu-init-contract/init-contract.pngb";
+    const init_contract_source_present = if (b.build_root.handle.access(b.graph.io, init_contract_source, .{})) |_| true else |_| false;
+    const init_contract_payload_present = if (b.build_root.handle.access(b.graph.io, init_contract_payload, .{})) |_| true else |_| false;
+    if (init_contract_source_present != init_contract_payload_present) {
+        const fail = b.addFail("tests/fixtures/vgpu-init-contract must carry both init-contract.sjon and init-contract.pngb (or neither in a release cut)");
+        drift_step.dependOn(&fail.step);
+    } else if (init_contract_source_present) {
+        const drift_init_contract_step = b.step("drift_init_contract", "Check the VGPU-09 init-contract payload against a fresh compile of its source");
+        const fresh_executors = b.addWriteFiles();
+        for (executor_artifacts) |artifact| {
+            _ = fresh_executors.addCopyFile(artifact.bin, b.fmt("pngine-{s}.wasm", .{artifact.name}));
+        }
+        const drift_init_contract = b.addSystemCommand(&.{
+            "sh", "-c",
+            \\"$0" compile "$1" -o "$4" --embed-executor --executors-dir "$3" || exit 1
+            \\cmp -s "$4" "$2" || {
+            \\  echo "tests/fixtures/vgpu-init-contract/init-contract.pngb is stale (committed != fresh compile of init-contract.sjon)." >&2
+            \\  echo "Regenerate with: zig-out/bin/pngine compile tests/fixtures/vgpu-init-contract/init-contract.sjon -o tests/fixtures/vgpu-init-contract/init-contract.pngb --embed-executor" >&2
+            \\  exit 1
+            \\}
+        });
+        drift_init_contract.addArtifactArg(cli); // $0
+        drift_init_contract.addFileArg(b.path(init_contract_source)); // $1
+        drift_init_contract.addFileArg(b.path(init_contract_payload)); // $2
+        drift_init_contract.addDirectoryArg(fresh_executors.getDirectory()); // $3
+        _ = drift_init_contract.addOutputFileArg("init-contract.pngb"); // $4
+        drift_init_contract_step.dependOn(&drift_init_contract.step);
+        drift_step.dependOn(&drift_init_contract.step);
+    }
+
+    // VGPU-09 Task 5's committed parity payloads <- their .sjon sources. Both
+    // the reference and the shipping lane run these bytes; a source edit with
+    // no regeneration would leave both lanes green against the OLD document,
+    // so recompile with the freshly built CLI and compare byte for byte. The
+    // executor variants are staged from this build's artifacts, not
+    // `zig-out/executors`, so a stale disk variant cannot decide the answer.
+    // `tests/` is removed from the release cut, so each pair is registered only
+    // when both halves exist; one half present is a broken checkout and fails.
+    {
+        const parity_dir = "tests/fixtures/vgpu-init-parity";
+        const parity_stems = [_][]const u8{ "init-parity", "init-parity-recurring" };
+        var parity_executors: ?*std.Build.Step.WriteFile = null;
+        const drift_init_parity_step = b.step("drift_init_parity", "Check the VGPU-09 parity payloads against fresh compiles of their sources");
+        for (parity_stems) |stem| {
+            const source_rel = b.fmt("{s}/{s}.sjon", .{ parity_dir, stem });
+            const payload_rel = b.fmt("{s}/{s}.pngb", .{ parity_dir, stem });
+            const source_present = if (b.build_root.handle.access(b.graph.io, source_rel, .{})) |_| true else |_| false;
+            const payload_present = if (b.build_root.handle.access(b.graph.io, payload_rel, .{})) |_| true else |_| false;
+            if (source_present != payload_present) {
+                const fail = b.addFail(b.fmt("{s} must carry both {s}.sjon and {s}.pngb (or neither in a release cut)", .{ parity_dir, stem, stem }));
+                drift_step.dependOn(&fail.step);
+                continue;
+            }
+            if (!source_present) continue;
+            if (parity_executors == null) {
+                parity_executors = b.addWriteFiles();
+                for (executor_artifacts) |artifact| {
+                    _ = parity_executors.?.addCopyFile(artifact.bin, b.fmt("pngine-{s}.wasm", .{artifact.name}));
+                }
+            }
+            const drift_init_parity = b.addSystemCommand(&.{
+                "sh", "-c",
+                \\"$0" compile "$1" -o "$4" --embed-executor --executors-dir "$3" || exit 1
+                \\cmp -s "$4" "$2" || {
+                \\  echo "$2 is stale (committed != fresh compile of $1)." >&2
+                \\  echo "Regenerate with: zig-out/bin/pngine compile $1 -o $2 --embed-executor" >&2
+                \\  exit 1
+                \\}
+            });
+            drift_init_parity.addArtifactArg(cli); // $0
+            drift_init_parity.addFileArg(b.path(source_rel)); // $1
+            drift_init_parity.addFileArg(b.path(payload_rel)); // $2
+            drift_init_parity.addDirectoryArg(parity_executors.?.getDirectory()); // $3
+            _ = drift_init_parity.addOutputFileArg(b.fmt("{s}.pngb", .{stem})); // $4
+            drift_init_parity_step.dependOn(&drift_init_parity.step);
+            drift_step.dependOn(&drift_init_parity.step);
+        }
+    }
+
+    // VGPU-09 Task 6's lifecycle payloads <- their .sjon sources. Both are
+    // committed because the npm lifecycle/host-write tests must run on a
+    // checkout without the native CLI; a source edit with no regeneration
+    // would leave those tests green against the OLD document, so recompile
+    // with the freshly built CLI and compare byte for byte. The image-failure
+    // fixture also reads its sibling broken.png at compile time. The executor
+    // variants are staged from this build's artifacts, as above. Each pair is
+    // registered only when both halves exist (`tests/` is stripped from the
+    // release cut); one half present is a broken checkout and fails.
+    {
+        const lifecycle_dir = "tests/fixtures/vgpu-init-lifecycle";
+        const lifecycle_stems = [_][]const u8{ "image-failure", "shared-write" };
+        var lifecycle_executors: ?*std.Build.Step.WriteFile = null;
+        const drift_init_lifecycle_step = b.step("drift_init_lifecycle", "Check the VGPU-09 lifecycle payloads against fresh compiles of their sources");
+        for (lifecycle_stems) |stem| {
+            const source_rel = b.fmt("{s}/{s}.sjon", .{ lifecycle_dir, stem });
+            const payload_rel = b.fmt("{s}/{s}.pngb", .{ lifecycle_dir, stem });
+            const source_present = if (b.build_root.handle.access(b.graph.io, source_rel, .{})) |_| true else |_| false;
+            const payload_present = if (b.build_root.handle.access(b.graph.io, payload_rel, .{})) |_| true else |_| false;
+            if (source_present != payload_present) {
+                const fail = b.addFail(b.fmt("{s} must carry both {s}.sjon and {s}.pngb (or neither in a release cut)", .{ lifecycle_dir, stem, stem }));
+                drift_step.dependOn(&fail.step);
+                continue;
+            }
+            if (!source_present) continue;
+            if (lifecycle_executors == null) {
+                lifecycle_executors = b.addWriteFiles();
+                for (executor_artifacts) |artifact| {
+                    _ = lifecycle_executors.?.addCopyFile(artifact.bin, b.fmt("pngine-{s}.wasm", .{artifact.name}));
+                }
+            }
+            const drift_init_lifecycle = b.addSystemCommand(&.{
+                "sh", "-c",
+                \\"$0" compile "$1" -o "$4" --embed-executor --executors-dir "$3" || exit 1
+                \\cmp -s "$4" "$2" || {
+                \\  echo "$2 is stale (committed != fresh compile of $1)." >&2
+                \\  echo "Regenerate with: zig-out/bin/pngine compile $1 -o $2 --embed-executor" >&2
+                \\  exit 1
+                \\}
+            });
+            drift_init_lifecycle.addArtifactArg(cli); // $0
+            drift_init_lifecycle.addFileArg(b.path(source_rel)); // $1
+            drift_init_lifecycle.addFileArg(b.path(payload_rel)); // $2
+            drift_init_lifecycle.addDirectoryArg(lifecycle_executors.?.getDirectory()); // $3
+            _ = drift_init_lifecycle.addOutputFileArg(b.fmt("{s}.pngb", .{stem})); // $4
+            drift_init_lifecycle_step.dependOn(&drift_init_lifecycle.step);
+            drift_step.dependOn(&drift_init_lifecycle.step);
+        }
+    }
 
     test_step.dependOn(drift_step);
 

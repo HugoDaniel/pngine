@@ -9,9 +9,13 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const pngine = @import("pngine");
+const capabilities = pngine.capabilities;
 const utils = @import("utils.zig");
 const stdio = @import("stdio.zig");
 const arg_reader = @import("arg_reader.zig");
+const target_verdicts = @import("target_verdicts.zig");
+const types_gen = @import("types_gen.zig");
+const manifest_mod = @import("manifest.zig");
 const build_options = @import("build_options");
 const embedded_wasm: []const u8 = if (build_options.has_embedded_wasm) @embedFile("embedded_wasm") else &.{};
 
@@ -38,6 +42,13 @@ pub const usage =
     \\                         (default: zig-out/executors)
     \\      --validate         Validate WGSL shaders (default)
     \\      --no-validate      Skip WGSL shader validation
+    \\      --types            Write a .d.ts sidecar beside -o (Uniforms, Buffers)
+    \\      --manifest <path>  Write a JSON manifest of every input this compile
+    \\                         read, the options, compiler version and output
+    \\                         (`-` writes the manifest to stdout)
+    \\      --target <name>    Check a named surface before writing; repeatable
+    \\                         (viewer, dev, core, mini, html, play, inspect,
+    \\                         deep-inspect, native, node)
     \\  -h, --help             Show this help
     \\
 ;
@@ -51,6 +62,18 @@ const Options = struct {
     minify_shaders: bool = false,
     /// R3: the CLI validates shaders by default; --no-validate opts out.
     validate_shaders: bool = true,
+    /// VGPU-07 Task 2: the compatibility spelling of `pngine types`; the
+    /// sidecar is written beside the named output and never to stdout.
+    generate_types: bool = false,
+    /// VGPU-12: write the compile manifest here (`-` = stdout). The artifact
+    /// and the manifest are each replaced atomically; a reader never sees a
+    /// half-written file.
+    manifest_path: ?[]const u8 = null,
+    /// VGPU-02 R67: `--target` is repeatable and checked after a successful
+    /// compile but before any output is written. Bounded by `max_args`, so no
+    /// allocation.
+    targets: [arg_reader.max_args]target_verdicts.TargetRequest = undefined,
+    target_count: usize = 0,
 };
 
 /// Execute the compile command.
@@ -82,6 +105,19 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
     defer dest.deinit(gpa);
     const output = dest.path;
 
+    // The sidecar is named after the artifact; a stream has no place to hang
+    // one. Reject before compiling so no artifact is written and then failed.
+    if (opts.generate_types and stdio.isStd(output)) {
+        std.debug.print("Error: --types needs a named output file (-o <path>); it cannot accompany stdout\n", .{});
+        return 1;
+    }
+    if (opts.manifest_path) |mp| {
+        if (stdio.isStd(mp) and stdio.isStd(output)) {
+            std.debug.print("Error: --manifest - and -o - both own stdout; name one of them\n", .{});
+            return 1;
+        }
+    }
+
     // Read input (a real path by extension, stdin by content).
     const in = stdio.readInput(gpa, io, input) catch |err| return stdio.reportReadError(err, input);
     defer in.deinit(gpa);
@@ -91,14 +127,19 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
         return 4;
     }
 
-    // Compile using appropriate compiler based on file extension
+    // Compile using appropriate compiler based on file extension. The compile
+    // info is observational and only requested when a target was named:
+    // `target_verdicts` reads its opcode set plus selection facts.
     const fallback_wasm: ?[]const u8 = if (embedded_wasm.len > 0) embedded_wasm else null;
+    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
+    defer info.deinit(gpa);
     const result = compileSourceWithPlugins(gpa, io, input, in.bytes, .{
         .embed_executor = opts.embed_executor,
         .executors_dir = opts.executors_dir,
         .minify_shaders = opts.minify_shaders,
         .validate_shaders = opts.validate_shaders,
         .embedded_executor_wasm = fallback_wasm,
+        .compile_info = if (opts.target_count > 0 or opts.manifest_path != null) &info else null,
     }) catch |err| {
         std.debug.print("Error: compilation failed: {}\n", .{err});
         return 3;
@@ -109,11 +150,183 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
     std.debug.assert(result.bytecode.len >= pngine.format.HEADER_SIZE);
     std.debug.assert(std.mem.eql(u8, result.bytecode[0..4], pngine.format.MAGIC));
 
-    // Write output (file, or stdout for `-o -`). PNGB is binary, so a bare
-    // terminal is refused rather than filled with control bytes.
-    stdio.writeOutput(io, output, result.bytecode, true) catch |err| return stdio.reportWriteError(err, output);
+    // R67: structural target analysis runs on a successful compile even under
+    // `--no-validate`, and BEFORE any output path is created or truncated.
+    if (opts.target_count > 0) {
+        const target_code = try checkTargets(gpa, &opts, result.bytecode, &info);
+        if (target_code != 0) return target_code;
+    }
+
+    // Pre-read the previous manifest BEFORE writing either artifact. Its
+    // inputs are the watcher's current set; a file that has vanished since
+    // then is a refusal that names it, because dropping it silently would stop
+    // watching a dependency that may come back.
+    var previous: ?manifest_mod.Manifest = null;
+    defer if (previous) |*p| p.deinit(gpa);
+    if (opts.manifest_path) |mp| {
+        if (!stdio.isStd(mp)) {
+            const previous_bytes: ?[]u8 = utils.readBinaryFileBounded(gpa, io, mp, 16 * 1024 * 1024) catch |err| switch (err) {
+                error.FileNotFound => null,
+                else => {
+                    std.debug.print("Error: failed to read previous manifest '{s}': {}\n", .{ mp, err });
+                    return 2;
+                },
+            };
+            if (previous_bytes) |pb| {
+                defer gpa.free(pb);
+                previous = manifest_mod.Manifest.parse(gpa, pb) catch |err| {
+                    std.debug.print("Error: previous manifest '{s}' is not a v{d} compile manifest: {}\n", .{ mp, manifest_mod.manifest_version, err });
+                    return 1;
+                };
+            }
+        }
+        if (previous) |*prev| {
+            if (try manifest_mod.vanishedInput(io, prev)) |gone| {
+                std.debug.print("Error: manifest input '{s}' no longer exists; refusing to write a manifest that would stop watching it\n", .{gone});
+                return 1;
+            }
+        }
+    }
+
+    // Assemble the next manifest from the bytes this compile actually read,
+    // before either file is replaced. A file that vanished between its read
+    // and publication is named and refused.
+    var built: ?manifest_mod.Manifest = null;
+    defer if (built) |*m| m.deinit(gpa);
+    if (opts.manifest_path) |mp| {
+        const reported = info.dependencies.items.items;
+        const deps = try gpa.alloc(manifest_mod.Dependency, reported.len);
+        defer gpa.free(deps);
+        for (reported, 0..) |d, i| {
+            deps[i] = .{
+                .kind = switch (d.kind) {
+                    .import => .import,
+                    .wgsl => .wgsl,
+                    .data => .data,
+                },
+                .path = d.path,
+                .sha256 = d.sha256,
+                .size = d.size,
+                .package = if (d.package_name) |name| .{
+                    .name = name,
+                    .version = d.package_version.?,
+                    .path = d.package_path.?,
+                } else null,
+            };
+        }
+        const spec: manifest_mod.Spec = .{
+            .compiler_version = build_options.version,
+            .root_path = if (stdio.isStd(input)) null else input,
+            .base_dir = stdio.baseDir(input),
+            .root_bytes = in.bytes,
+            .dependencies = deps,
+            .options = .{
+                .embed_executor = opts.embed_executor,
+                .minify_shaders = opts.minify_shaders,
+                .validate_shaders = opts.validate_shaders,
+                .executors_dir = opts.executors_dir,
+            },
+            .output_path = if (stdio.isStd(output)) null else output,
+            .output_bytes = result.bytecode,
+        };
+        switch (try manifest_mod.build(gpa, io, spec)) {
+            .manifest => |m| built = m,
+            .missing_input => |mi| {
+                var missing = mi;
+                defer missing.deinit(gpa);
+                std.debug.print("Error: manifest input '{s}' no longer exists; no output was written\n", .{missing.path});
+                return 1;
+            },
+        }
+        std.debug.assert(built != null);
+        std.debug.assert(mp.len > 0);
+    }
+
+    if (built != null) {
+        // The manifest naming an output only means something if the output is
+        // there when a reader looks, so the artifact is written first, through
+        // the same atomic replacement. A stdout artifact has no path to race.
+        if (stdio.isStd(output)) {
+            stdio.writeOutput(io, output, result.bytecode, true) catch |err| return stdio.reportWriteError(err, output);
+        } else {
+            manifest_mod.writeFileAtomic(io, output, result.bytecode) catch |err| return stdio.reportWriteError(err, output);
+        }
+        if (built) |*m| {
+            const json = try m.toJson(gpa);
+            defer gpa.free(json);
+            const mp = opts.manifest_path.?;
+            if (stdio.isStd(mp)) {
+                utils.writeStdout(io, json) catch |err| {
+                    std.debug.print("Error: failed to write manifest to stdout: {}\n", .{err});
+                    return 2;
+                };
+            } else {
+                manifest_mod.writeFileAtomic(io, mp, json) catch |err| {
+                    std.debug.print("Error: failed to write manifest '{s}': {}\n", .{ mp, err });
+                    return 2;
+                };
+            }
+        }
+    } else {
+        // Write output (file, or stdout for `-o -`). PNGB is binary, so a bare
+        // terminal is refused rather than filled with control bytes.
+        stdio.writeOutput(io, output, result.bytecode, true) catch |err| return stdio.reportWriteError(err, output);
+    }
+
+    if (opts.generate_types) {
+        const types_code = types_gen.writeTypesSidecar(gpa, io, input, output, result.bytecode);
+        if (types_code != 0) return types_code;
+    }
 
     reportResult(input, output, result, opts.embed_executor);
+    return 0;
+}
+
+/// R67: answer every requested surface from the compiler's own reach facts
+/// (opcodes, selection facts, authored-limits table), before the output path is
+/// touched. One line per refused target, the same ids `validate --target` and
+/// the refusal golden use.
+fn checkTargets(
+    gpa: Allocator,
+    opts: *const Options,
+    bytecode: []const u8,
+    info: *const pngine.dsl_sjon.Compiler.CompileInfo,
+) !u8 {
+    std.debug.assert(opts.target_count > 0);
+    std.debug.assert(bytecode.len >= pngine.format.HEADER_SIZE);
+
+    // The limits table is frontend-only payload data, exactly as `validate`
+    // reads it back: a limit-bearing document reaches `device.limits` even
+    // though that row owns no opcode.
+    var module = pngine.format.deserialize(gpa, bytecode) catch |err| {
+        std.debug.print("Error: target analysis could not read the compiled payload: {}\n", .{err});
+        return 3;
+    };
+    defer module.deinit(gpa);
+
+    const bits = target_verdicts.reachedRows(
+        info.opcodes,
+        info.selection_facts,
+        module.limits.count() > 0,
+    );
+
+    var failed = false;
+    for (opts.targets[0..opts.target_count]) |target| {
+        const verdict = target_verdicts.verdictFor(target.surface, bits, null);
+        if (verdict.supported) continue;
+        failed = true;
+        std.debug.assert(verdict.requirement != null and verdict.message != null);
+        std.debug.print("Error: target {s}: {s} — {s}: {s}\n", .{
+            capabilities.surfaceName(target.surface),
+            @tagName(verdict.code),
+            verdict.requirement.?,
+            verdict.message.?,
+        });
+    }
+    if (failed) {
+        std.debug.print("  (a requested target cannot execute this document; no output was written)\n", .{});
+        return 1;
+    }
     return 0;
 }
 
@@ -139,6 +352,17 @@ fn parseArgs(args: []const []const u8, opts: *Options) u8 {
             opts.validate_shaders = true;
         } else if (std.mem.eql(u8, arg, "--no-validate")) {
             opts.validate_shaders = false;
+        } else if (std.mem.eql(u8, arg, "--types")) {
+            opts.generate_types = true;
+        } else if (std.mem.eql(u8, arg, "--manifest")) {
+            opts.manifest_path = reader.value() catch return arg_reader.missingValue(arg);
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            const name = reader.value() catch return arg_reader.missingValue("--target");
+            const surface = capabilities.surfaceFromName(name) orelse
+                return target_verdicts.printUnknownTarget(name);
+            std.debug.assert(opts.target_count < opts.targets.len);
+            opts.targets[opts.target_count] = .{ .surface = surface };
+            opts.target_count += 1;
         } else if (arg_reader.ArgReader.isFlag(arg)) {
             return arg_reader.unknownOption(arg);
         } else {
@@ -196,6 +420,9 @@ pub const CompileOptions = struct {
     validate_shaders: bool = false,
     /// Fallback executor WASM bytes when variant file not found on disk.
     embedded_executor_wasm: ?[]const u8 = null,
+    /// Optional caller-owned reach facts, for `--target` (R67). Null keeps the
+    /// compile byte-identical and allocation-free for every other caller.
+    compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo = null,
 };
 
 /// Compile source using appropriate compiler based on file extension.
@@ -228,6 +455,7 @@ pub fn compileSourceWithPlugins(
             .executors_dir = options.executors_dir,
             .embedded_executor_wasm = options.embedded_executor_wasm,
             .io = io,
+            .compile_info = options.compile_info,
         });
 
         return .{

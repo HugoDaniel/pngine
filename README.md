@@ -10,12 +10,17 @@ Self-contained, portable, tiny.
 
 | Example | Bytecode | PNG with executor |
 |---------|----------|-------------------|
-| Triangle | 505 B | 4.5 KB |
-| Rotating cube | 3.9 KB | 6.0 KB |
-| Boids simulation | 4.9 KB | 6.2 KB |
+| Triangle | 631 B | 4.9 KB |
+| Rotating cube | 4.5 KB | 7.1 KB |
+| Boids simulation | 6.2 KB | 7.0 KB |
 
-The PNG contains everything: image, bytecode, and a WASM executor tailored to
-what the program uses. No external runtime needed.
+These are **artifact bytes** — the compiled bytecode and the self-contained PNG
+(measured in the newest dated baseline under `tests/e2e/fixtures/evidence/`;
+see `docs/measuring.md`). They are not the JavaScript runtime a browser page
+loads: that is the separate `pngine` viewer profile in the next table (136,282 B
+raw / 41.4 KB gzip). The PNG contains everything the program needs — image,
+bytecode and a tailored WASM executor — but a browser still needs a host
+runtime to hand it to WebGPU.
 
 ## Requirements
 
@@ -67,14 +72,21 @@ The PNG is self-contained.
 
 The npm package ships focused runtime profiles:
 
-| Profile | Import | Size (gzip) | Usage |
-|---------|--------|-------------|-------|
-| Viewer (default) | `pngine` | 16.9 KB | Production playback — worker + WASM inlined, zero external deps |
-| Mini | `pngine/mini` | 3.2 KB | Tiny main-thread player for flat (pNGf) payloads — no Worker, no WASM |
-| Mini (no audio) | `pngine/mini-no-audio` | 2.9 KB | Mini with the audio path dead-code-eliminated |
-| Dev | `pngine/dev` | 18.5 KB | Full feature browser runtime (selectors, image init, shared fallback) |
-| Core | `pngine/core` | 8.9 KB | Low-level dispatcher integration |
-| Executor | `pngine/executor` | 0.9 KB | Payload/executor helper utilities |
+<!-- METRICS:runtimes -->
+| Profile | Import | Raw | Size (gzip) | Usage |
+|---------|--------|-------------|-------------|-------|
+| Viewer (default) | `pngine` | 136,282 B | 41.4 KB | Production playback — worker + WASM inlined, zero external deps |
+| Dev | `pngine/dev` | 142,187 B | 43.2 KB | Full feature browser runtime (selectors, image init, shared fallback) |
+| Core | `pngine/core` | 96,615 B | 28.4 KB | Low-level dispatcher integration |
+| Executor | `pngine/executor` | 2,861 B | 1.3 KB | Payload/executor helper utilities |
+| Mini | `pngine/mini` | 7,264 B | 3.3 KB | Tiny main-thread player for flat (pNGf) payloads — no Worker, no WASM |
+| Mini (no audio) | `pngine/mini-no-audio` | 6,576 B | 3.0 KB | Mini with the audio path dead-code-eliminated |
+
+Gzip is a transport estimate; the raw byte count beside it is the measurement.
+<!-- /METRICS:runtimes -->
+
+The `pngine` browser import resolves to `viewer.mjs`; the executor and mini
+rows are separate entry points, not part of that import's download.
 
 **Viewer** inlines the WebWorker as a blob URL at bundle time. The WASM
 executor is extracted from the PNG itself. Result: a single `.mjs` file with
@@ -87,6 +99,21 @@ Both accept byte buffers (`Uint8Array`/`ArrayBuffer`/`Blob`) as source, so a
 PNG can be base64-inlined for a fully self-contained `.html` file.
 
 See [npm/pngine/README.md](npm/pngine/README.md) for API details.
+
+### Targets and capabilities
+
+The profiles above are not all equally capable. The compiler publishes one
+registry of execution requirements and each named surface's verdict
+(`supported`, `unsupported`, or `unknown`) in
+[`schema/surface-capabilities.json`](schema/surface-capabilities.json), with a
+readable twin in [`docs/capabilities.md`](docs/capabilities.md). Both are
+generated from `src/capabilities.zig` by
+`zig build capabilities-export -- --regen`; a `cmp` gate in `zig build drift`
+keeps the npm package's copy byte-identical. `pngine validate file.sjon
+--target mini` answers "can this surface execute the document?" without
+exporting it. Surface support is not device support: `unknown` means the
+verdict was not established from the shipping code, and it is never read as
+support.
 
 ## How It Works
 
@@ -102,7 +129,7 @@ See [npm/pngine/README.md](npm/pngine/README.md) for API details.
                                   +--------------------+
                                            |
                                            v
-                                  Browser: tiny loader (~2KB)
+                                  Browser: viewer profile (136,260 B raw)
                                            |
                                            v
                                   Executor (WASM) --> WebGPU
@@ -112,8 +139,9 @@ The compiler does the heavy lifting. It validates the `.sjon` source against
 the WebGPU schema, picks an executor build with only the plugins the program
 needs, and bundles everything into the PNG.
 
-The browser loader is minimal: it extracts the bytecode and executor from the
-PNG, instantiates the WASM, and connects it to WebGPU.
+The browser entry point is the measured `pngine` viewer profile (136,260 B raw /
+42,344 B gzip), not a separate ~2 KB loader: it extracts the bytecode and
+executor from the PNG, instantiates the WASM, and connects it to WebGPU.
 
 ## SJON Example
 
@@ -164,13 +192,14 @@ https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/llms.txt
 | `pngine <input>` | Compile to PNG with embedded bytecode + executor |
 | `pngine play <input.sjon\|input.png>` | Generate a self-contained offline HTML player (`-o` default `<input>.html`, `--duration` default `10`) |
 | `pngine compile <input>` | Compile to `.pngb` bytecode only |
-| `pngine validate <input>` | Check source: syntax, semantics, WGSL |
+| `pngine validate <input>` | Check source: syntax, semantics, WGSL; `--target <surface>` (repeatable) checks whether a named surface can execute it |
 | `pngine inspect <input>` | Inspect bytecode (`--deep` for runtime analysis) |
 | `pngine embed <png> <pngb>` | Embed bytecode into existing PNG |
 | `pngine extract <png>` | Extract bytecode from PNG |
 | `pngine bundle <input>` | Package a shader and its assets into a ZIP bundle |
 | `pngine list <zip\|png>` | List what a bundle or PNG carries |
 | `pngine diff <a.png> <b.png>` | Pixel-compare two PNGs |
+| `pngine types <input.sjon\|input.png\|input.pngb>` | Generate TypeScript declarations without rendering (`-o` default `<input>.types.ts`, `--json` summary) |
 
 **Options:**
 
@@ -185,6 +214,7 @@ https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/llms.txt
 | `--html` | Emit self-contained HTML with raw WebGPU JS (~1-3 KB) | Off |
 | `--unpack` | With `--html`: skip the deflate pass — bigger, readable | Off |
 | `--no-executor` | Don't embed executor (smaller, needs shared runtime) | Off |
+| `--manifest <path>` | Write a JSON manifest of every input read, the options, compiler version and final PNG (`-` = stdout; default PNG path only) | Off |
 
 **Examples:**
 
@@ -232,9 +262,10 @@ The npm package includes native CLI binaries for:
 | Linux | x64, arm64 |
 | Windows | x64, arm64 |
 
-Plus the WASM executor for browser execution: 13,323 bytes for the full build
-(the build enforces a 14,150-byte cap); smaller variants ship when a payload
-needs fewer plugins.
+Plus the WASM executor for browser execution: the full build carries every
+plugin, and smaller variants ship when a payload needs fewer. Raw bytes and
+build-enforced caps are in the
+[executor table](docs/architecture.md#file-size-reference).
 
 ## Development
 
@@ -260,6 +291,7 @@ journal section (`§N`).
 Reference docs:
 
 - [`docs/sjon-reference.md`](docs/sjon-reference.md) — every `.sjon` form
+- [`docs/adaptive-quality.md`](docs/adaptive-quality.md) — host-driven adaptive quality over predeclared pipelines
 - [`docs/llms.txt`](docs/llms.txt) — the compact reference for LLM agents; its programs run through `pngine validate` in `zig build drift`
 - [`docs/architecture.md`](docs/architecture.md) — compiler, bytecode, runtime pipeline
 - [`docs/abi.md`](docs/abi.md) — the frozen executor WASM↔JS ABI

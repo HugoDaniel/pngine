@@ -220,6 +220,77 @@ repeatable; an unknown name or a non-finite value is refused before any
 output. `play(p, { loop: 60 })` repeats a time-only `(select :on time …)`
 timeline in the stock player by wrapping the clock at 60 seconds.
 
+## Host-supplied per-draw values
+
+A document stays static while a host supplies values for each draw. Register a
+synchronous `beforeDraw` with `play()` and return `uniforms`, `buffers` and/or
+`textures` using the same names as `setUniform`/`draw`. A `(control …)` name
+addresses that control's slot, and the frame's own `control-inputs` write
+carries it to the shader. One draw carries the time and the merged patch, so no
+custom `requestAnimationFrame` loop is needed:
+
+```js
+play(p, {
+  fps: 30,
+  beforeDraw({ time }) {
+    return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+  },
+});
+```
+
+The hook is host-side JavaScript, never inside the payload. It cannot declare
+controls or forms, change the frame program, choose a frame through its return
+(`setFrame` does that), or read pixels. A Promise or thenable is refused with
+`PngineBeforeDrawError` (`source: "before-draw"`, code `before-draw-async`).
+`fps` targets draws, not display frames: skipped display frames run no hook, and
+`deltaTime` is elapsed playback time, unclamped across a hidden-tab gap and
+wrapped by `loop`. `beforeDraw: null` unregisters; omitting the key keeps the
+registration across pause/resume and `restart()`; a new payload instance starts
+with none and must be given the hook again.
+
+```sjon
+(control :name phase)
+
+(shader-module :name m :code """
+struct Controls {
+  phase : f32,
+}
+@group(0) @binding(0) var<uniform> controls : Controls;
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  let a = controls.phase * 6.28318530718;
+  let c = cos(a);
+  let s = sin(a);
+  return vec4f(p[i].x * c - p[i].y * s, p[i].x * s + p[i].y * c, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f {
+  return vec4f(0.5 + 0.5 * cos(controls.phase * 6.28318530718), 0.2, 0.8, 1.0);
+}
+""")
+
+(buffer :name controlBuf :size 16 :usage [uniform copy-dst])
+(queue :name writeControls
+  (write-buffer :buffer controlBuf :offset 0 :data control-inputs))
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module m :entry vs)
+  (fragment :module m :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name g :layout pipe :group 0
+  (entry :binding 0 :buffer controlBuf))
+
+(render-pass :name draw :pipeline pipe :bind-groups [g]
+  (color-attachment :view context-current-texture
+    :clear-value [0.02 0.02 0.04 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(frame :name main :before [writeControls] :perform [draw])
+```
+
+The full worked version with a guarded pair of arms is `examples/play-phase.sjon`
+in the example corpus.
+
 ## `(pass …)` sugar
 
 A fullscreen shader with every resource auto-generated. Write passes inside one
@@ -472,6 +543,13 @@ each with a line/column span. Real codes:
 
 `pngine validate file.sjon --json` emits them as structured JSON. WGSL is
 validated too; shader errors report the line and column inside the shader.
+Validation answers whether the source is sound; target support is separate:
+`pngine validate x.sjon --target mini` checks the generated capability
+registry, and a refusal does not make the document invalid. The same check is
+available before `compile` writes an artifact (`pngine compile x.sjon --target
+mini`, destination untouched on refusal) and on `inspect`, which reports a
+verdict per payload plus a container aggregate for a PNG
+(`pngine inspect image.png --target html --json`).
 
 ## Caps
 
@@ -497,9 +575,14 @@ pngine shader.sjon --frame --control scene=1 -o scene1.png   # steer a control g
 pngine play shader.sjon -o player.html   # offline player (default -o <input>.html, --duration 10)
 pngine compile shader.sjon --minify      # → .pngb, minified WGSL
 pngine validate shader.sjon --json       # structured diagnostics
+pngine validate x.sjon --target mini     # can the mini surface execute it?
+pngine compile x.sjon --target mini      # check before writing the artifact
+pngine inspect image.png --target html --json   # per-payload/container verdicts
 pngine inspect shader.sjon --verbose     # GPU call trace
 pngine inspect shader.sjon --control scene=1   # set a declared control by name
 pngine inspect shader.sjon --symptom black --json   # diagnose a black canvas
+pngine types shader.sjon -o shader.types.ts   # typed host surface, no render
+pngine types shader.png --json           # counts + identity/ambiguity summary
 pngine extract image.png -o out.pngb     # pull bytecode back out
 pngine diff a.png b.png                  # pixel-compare
 ```
@@ -517,8 +600,21 @@ repository (https://github.com/HugoDaniel/pngine):
   https://raw.githubusercontent.com/HugoDaniel/pngine/main/schema/pngine.sjon
 - Architecture (compiler, bytecode, runtime pipeline, opcode sets, ID systems):
   https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/architecture.md
+- TypeScript host declarations (`types`, `--json`, typed `setUniform`/`writeBuffer`,
+  capability errors, and the reflection limits):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/typescript.md
+- Plain-WGSL packages (manifest, resolution, traversal refusals, byte twin):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/wgsl-packages.md
+- Debugging by symptom (black frames, missing uniforms, fragment origins, doctor,
+  collisions, one-time steps):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/debugging.md
+- Guide for coding agents (proof ladder, the five gates, installed docs, adding an
+  example):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/agents.md
 - The example corpus, over a hundred working programs, indexed:
   https://raw.githubusercontent.com/HugoDaniel/pngine/main/examples/README.md
+- The worked host-phase example (`beforeDraw` writing a `control-inputs` slot):
+  https://raw.githubusercontent.com/HugoDaniel/pngine/main/examples/play-phase.sjon
 - The engine README (install, quick start, browser runtime profiles):
   https://raw.githubusercontent.com/HugoDaniel/pngine/main/README.md
 - The SJON language (reader, validator, syntax) that PNGine hosts:

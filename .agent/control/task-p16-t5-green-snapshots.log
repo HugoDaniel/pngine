@@ -1,0 +1,19 @@
+▶ CLI output snapshots
+  ✔ pins an empty host-map listing in both text and --json (278.437588ms)
+  ✔ pins the whole curated corpus listing by shape and counts (1321.304935ms)
+  ✔ pins the empty diagnostics listing in both text and --json (263.295625ms)
+  ✔ pins a malformed root document's diagnostics in text and --json (255.590829ms)
+  ✔ pins an imported-fragment diagnostic's file/line/column origin (247.819824ms)
+  ✔ pins inspect's device facts and WGSL list in text and --json (285.787316ms)
+  ✔ pins --extract-wgsl's assembled source shape without claiming pixels (287.951532ms)
+  ✔ pins a malformed discoverability manifest failing with a named finding (10.47774ms)
+  ✔ pins a malformed compile manifest failing closed (130.691278ms)
+✔ CLI output snapshots (3084.943393ms)
+ℹ tests 9
+ℹ suites 1
+ℹ pass 9
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3261.878533

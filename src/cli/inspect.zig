@@ -38,6 +38,8 @@ const utils = @import("utils.zig");
 const stdio = @import("stdio.zig");
 const arg_reader = @import("arg_reader.zig");
 const control_args = @import("control_args.zig");
+const capabilities = pngine.capabilities;
+const target_verdicts = @import("target_verdicts.zig");
 
 // Deep mode submodules (pub for test access via module import)
 pub const types = @import("inspect/types.zig");
@@ -79,7 +81,7 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
     // the fast MockGPU summary is human-only.
     const deep = opts.deep or opts.json_output or deep_opts.symptom != .none or
         deep_opts.phase != .both or deep_opts.extract_wgsl or
-        deep_opts.frame_indices.len > 1;
+        deep_opts.frame_indices.len > 1 or deep_opts.target_count > 0;
 
     if (deep) {
         return runDeep(gpa, io, opts, &deep_opts, args);
@@ -267,8 +269,10 @@ fn runDeep(gpa: Allocator, io: std.Io, opts: InspectOptions, deep_opts: *DeepOpt
     std.debug.assert(deep_opts.width > 0 and deep_opts.height > 0);
     std.debug.assert(deep_opts.frame_indices.len > 0);
 
-    // Load and compile source to bytecode
-    const bytecode = loader.loadBytecode(gpa, io, deep_opts.input_path) catch |err| {
+    // Load and compile source to bytecode. A PNG also yields every payload it
+    // carries, so a multi-payload container can report each payload's
+    // requirements rather than only the first PNGB chunk.
+    var loaded = loader.load(gpa, io, deep_opts.input_path) catch |err| {
         if (deep_opts.json_output) {
             try output.outputJsonError(io, gpa, "compile_error", @errorName(err));
         } else {
@@ -276,7 +280,8 @@ fn runDeep(gpa: Allocator, io: std.Io, opts: InspectOptions, deep_opts: *DeepOpt
         }
         return 3;
     };
-    defer gpa.free(bytecode);
+    defer loaded.deinit(gpa);
+    const bytecode = loaded.bytecode;
 
     // Resolve `--control` against the payload's public name block BEFORE the
     // deep run prints anything (plan §6.3). The WAMR executor only ever sees
@@ -302,7 +307,7 @@ fn runDeep(gpa: Allocator, io: std.Io, opts: InspectOptions, deep_opts: *DeepOpt
     var result = ValidationResult.init();
     defer result.deinit(gpa);
 
-    executor.validateBytecode(gpa, bytecode, &result, deep_opts) catch |err| {
+    executor.validateBytecode(gpa, bytecode, &result, deep_opts, loaded.payloads) catch |err| {
         if (deep_opts.json_output) {
             try output.outputJsonError(io, gpa, "validation_error", @errorName(err));
         } else {
@@ -311,16 +316,18 @@ fn runDeep(gpa: Allocator, io: std.Io, opts: InspectOptions, deep_opts: *DeepOpt
         return 3;
     };
 
-    // Output results
-    if (deep_opts.json_output) {
-        try output.outputJson(io, gpa, &result, deep_opts);
-    } else {
+    // Output results. The writer returns whether a requested target refused:
+    // a target refusal is a failed check even when the document itself is
+    // `status: "ok"` (the same separation `validate --target` keeps).
+    const target_failed = if (deep_opts.json_output)
+        try output.outputJson(io, gpa, &result, deep_opts)
+    else
         try output.outputHuman(&result, deep_opts);
-    }
 
     // Return exit code based on result
     if (result.status == .err) return 1;
     if (result.status == .warning and deep_opts.strict) return 1;
+    if (target_failed) return 1;
     return 0;
 }
 
@@ -343,6 +350,13 @@ fn parseInspectArgs(args: []const []const u8, opts: *InspectOptions, deep_opts: 
             opts.json_output = true;
         } else if (std.mem.eql(u8, arg, "--strict")) {
             opts.strict = true;
+        } else if (std.mem.eql(u8, arg, "--target")) {
+            const name = reader.value() catch return arg_reader.missingValue("--target");
+            const surface = capabilities.surfaceFromName(name) orelse
+                return target_verdicts.printUnknownTarget(name);
+            std.debug.assert(deep_opts.target_count < deep_opts.targets.len);
+            deep_opts.targets[deep_opts.target_count] = .{ .surface = surface };
+            deep_opts.target_count += 1;
         } else if (std.mem.eql(u8, arg, "--quiet") or std.mem.eql(u8, arg, "-q")) {
             opts.quiet = true;
         } else if (std.mem.eql(u8, arg, "--phase")) {
@@ -421,6 +435,8 @@ fn printHelp() void {
         \\  --time-step <seconds>  Time between frames (default: 1/60)
         \\  --size, -s <WxH>       Canvas size (default: 512x512)
         \\  --extract-wgsl         Include WGSL source in output
+        \\  --target <name>        Check a named surface; repeatable. Answers per
+        \\                         payload plus the container (implies deep mode)
         \\
         \\  -h, --help             Show this help
         \\
@@ -583,6 +599,9 @@ fn printExecutionSummary(
         std.debug.print("\n", .{});
     }
 
+    // Evidence label (VGPU-03 Task 1; decider's ruling §1/§3): this summary is
+    // the recording fake's call log. It is command evidence, never a render.
+    std.debug.print("Evidence: device: \"mock\", pixelEvidence: false (recording fake; no GPU submission)\n", .{});
     std.debug.print("Execution OK: {d} GPU calls\n", .{calls.len});
 
     const counts = countCallTypes(calls);

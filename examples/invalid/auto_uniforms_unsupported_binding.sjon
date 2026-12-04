@@ -1,0 +1,23 @@
+; Invalid: a reachable unclaimed STORAGE binding in an `:auto-uniforms` group.
+;
+; `:auto-uniforms` synthesizes only fixed-size uniform buffers. This slot is
+; `var<storage, read> array<f32>`; the key must refuse it rather than skip it
+; and emit a bind group missing a binding the pipeline reaches. A texture or
+; sampler slot refuses the same way (see auto_uniforms_sampled_handle.sjon).
+
+(shader-module :name code :code """
+@group(0) @binding(0) var<storage, read> data: array<f32>;
+
+@compute @workgroup_size(1) fn main() {
+  let v = data[0];
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

@@ -1,0 +1,54 @@
+▶ known-count assertion
+  ✔ pins the live valid-corpus count (1.627043ms)
+  ✔ refuses a corpus whose count differs from the known count (16.045267ms)
+✔ known-count assertion (20.167353ms)
+▶ buildReport
+  ✔ measures each document by running the built CLI (1716.542293ms)
+  ✔ reads reflected controls, defaults and the (control …) declaration (1713.070245ms)
+  ✔ records the capability distribution over the nine named surfaces (1719.305423ms)
+✔ buildReport (5149.517207ms)
+▶ gap table
+  ✔ states one four-way decision per plan-15 surface and pins the measured split (1759.713819ms)
+  ✔ renders the four-way legend and all eight rows (1726.456592ms)
+✔ gap table (3486.804299ms)
+▶ checkArtifact
+  ✔ skips when the generated artifact is absent (release cut) (4.279929ms)
+  ✔ stale-fails on a mutated row and passes again when restored (6871.085494ms)
+✔ checkArtifact (6875.69871ms)
+▶ committed artifact
+  ✔ is the VGPU-15 fact document and records the known count (1.725101ms)
+  ✖ has one fact row per known document and only control documents in the controls table (14.849285ms)
+✖ committed artifact (16.847329ms)
+ℹ tests 11
+ℹ suites 5
+ℹ pass 10
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15668.154103
+
+✖ failing tests:
+
+test at tests/npm/gallery-facts-measure.test.js:203:3
+✖ has one fact row per known document and only control documents in the controls table (14.849285ms)
+  AssertionError [ERR_ASSERTION]: The expression evaluated to a falsy value:
+  
+    assert.ok(facts.includes("Plain self-contained"))
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/gallery-facts-measure.test.js:214:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async Test.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

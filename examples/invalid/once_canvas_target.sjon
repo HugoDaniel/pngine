@@ -1,0 +1,22 @@
+; INVALID: a one-time render pass targeting the canvas.
+;
+; context-current-texture is the swapchain view: it is cleared and redrawn
+; every frame by definition, so a pass that writes it cannot be a one-time
+; step. Slice 1 of VGPU-09 has no canvas-resize contract to regenerate init
+; work against, so the pass is refused at the :view key.
+(shader-module :name code :code """
+@vertex fn vs(@builtin(vertex_index) i : u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(1.0); }
+""")
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs
+    (color-target :format preferred-canvas-format)))
+(render-pass :name draw :pipeline pipe
+  (color-attachment :view context-current-texture
+    :clear-value [0 0 0 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+(frame :name main :init [draw] :perform [])

@@ -1,0 +1,44 @@
+; VGPU-08 Slice B — the complete ordinary program for the layout-conflict
+; refusal.
+;
+; The same wire slot (@group(0) @binding(0)) means a 16-byte uniform struct to
+; pipeline `pSmall` and a 64-byte one to pipeline `pLarge`. Laid out explicitly
+; that is two legal groups, one per pipeline, each with the buffer its own
+; shader declares. `:auto-uniforms` derives ONE buffer from the slot identity,
+; so it cannot satisfy both variants: the inferred document
+; examples/invalid/auto_uniforms_layout_conflict.sjon binds one layout-less
+; group to both pipelines and must refuse with auto_uniforms_layout_conflict
+; rather than pick a size.
+;
+; No pass or frame: the create sequence is the ordinary resources.
+
+(shader-module :name small :code """
+struct Small { x: vec4f }
+@group(0) @binding(0) var<uniform> s: Small;
+
+@compute @workgroup_size(1) fn main() {
+  let v = s;
+  if (v.x.x > 1000.0) { return; }
+}
+""")
+
+(shader-module :name large :code """
+struct Large { m: mat4x4f }
+@group(0) @binding(0) var<uniform> l: Large;
+
+@compute @workgroup_size(1) fn main() {
+  let v = l;
+  if (v.m[0][0] > 1000.0) { return; }
+}
+""")
+
+(buffer :name smallBuf :size 16 :usage [uniform copy-dst])
+(buffer :name largeBuf :size 64 :usage [uniform copy-dst])
+
+(compute-pipeline :name pSmall :layout auto (compute :module small :entry main))
+(compute-pipeline :name pLarge :layout auto (compute :module large :entry main))
+
+(bind-group :name gSmall :layout pSmall :group 0
+  (entry :binding 0 :buffer smallBuf))
+(bind-group :name gLarge :layout pLarge :group 0
+  (entry :binding 0 :buffer largeBuf))

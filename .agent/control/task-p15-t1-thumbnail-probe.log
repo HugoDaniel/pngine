@@ -1,0 +1,59 @@
+{
+  "command": "node .agent/control/task-p15-t1-thumbnail-probe.mjs",
+  "adapter": {
+    "ok": true,
+    "info": {}
+  },
+  "artifact": "/tmp/pngine-thumb-current.png",
+  "artifactBytes": 4975,
+  "firstStatus": "Loaded: 512x512, 1 frames",
+  "secondStatus": "Loaded: 512x512, 1 frames",
+  "screenshot": "/home/agent/worktrees/pngine50/pngine/.agent/control/task-p15-t1-thumbnail-swiftshader.png",
+  "screenshotSha256": "316121eccc0bf7c775bc84865159bf280891ad3f3fa28eb983d2290f25c9d248",
+  "secondScreenshotSha256": "316121eccc0bf7c775bc84865159bf280891ad3f3fa28eb983d2290f25c9d248",
+  "deterministic": true,
+  "stats": {
+    "width": 512,
+    "height": 512,
+    "nonBlack": 262144,
+    "center": [
+      255,
+      0,
+      0,
+      255
+    ],
+    "uniqueColors": 5,
+    "topColors": [
+      [
+        "0,0,0,255",
+        229356
+      ],
+      [
+        "255,0,0,255",
+        32768
+      ],
+      [
+        "14,21,40,255",
+        8
+      ],
+      [
+        "2,3,6,255",
+        8
+      ],
+      [
+        "22,33,62,255",
+        4
+      ]
+    ]
+  },
+  "consoleTail": [
+    "debug: [vite] connecting...",
+    "debug: [vite] connected.",
+    "log: [Worker] Executor ABI version: 1",
+    "log: [Worker] Using embedded executor from payload",
+    "debug: [vite] connecting...",
+    "debug: [vite] connected.",
+    "log: [Worker] Executor ABI version: 1",
+    "log: [Worker] Using embedded executor from payload"
+  ]
+}

@@ -1,0 +1,16 @@
+; INVALID: the same one-time step named twice in one :init list.
+;
+; `exec_pass_once` is keyed by pass id and runs at most once per loaded
+; payload. The second naming can never run, so it is refused instead of
+; emitting a dead instruction.
+(shader-module :name cs :code """
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+@compute @workgroup_size(1) fn main() { buf[0] = 1.0; }
+""")
+(buffer :name buf :size 4 :usage [storage])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :buffer buf))
+(compute-pass :name seed :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(frame :name main :init [seed seed] :perform [])

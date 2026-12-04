@@ -1,0 +1,13 @@
+▶ render --manifest
+  ✔ names every input of the render compile, its hashes, options, version and final PNG (124.258644ms)
+  ✔ --manifest - writes the JSON to stdout beside a named PNG; two stdout owners are refused (154.216707ms)
+  ✔ is refused on the HTML/flat paths rather than describing a different artifact (75.760237ms)
+✔ render --manifest (356.327817ms)
+ℹ tests 3
+ℹ suites 1
+ℹ pass 3
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 464.443978

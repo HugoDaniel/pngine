@@ -1,0 +1,7 @@
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+gen-goldens: wrote 250 traces to tests/zig/golden/

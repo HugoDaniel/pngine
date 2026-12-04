@@ -1,0 +1,35 @@
+; VGPU-08 Slice B — a reached handle slot must refuse, not be silently omitted.
+;
+; The module reaches one fixed-size uniform at @group(0) @binding(0) AND a
+; texture/sampler pair used as textureSample arguments at (0,1)/(0,2).
+; `:auto-uniforms` can only synthesize the uniform; emitting a bind group with
+; that entry alone would leave the sampling pair unbound and the group
+; incomplete, which no later check can see. The form is all-or-nothing, so the
+; reached handles refuse with `auto_uniforms_unsupported_binding` instead.
+
+(shader-module :name code :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+@group(0) @binding(1) var tex: texture_2d<f32>;
+@group(0) @binding(2) var samp: sampler;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return cam.m[i];
+}
+@fragment fn fs(@location(0) uv: vec2f) -> @location(0) vec4f {
+  return textureSample(tex, samp, uv) * cam.m[0];
+}
+""")
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format rgba8unorm)))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

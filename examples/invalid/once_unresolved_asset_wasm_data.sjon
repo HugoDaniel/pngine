@@ -1,0 +1,13 @@
+; INVALID: a one-time upload whose static `(wasm-data :file …)` source does
+; not resolve.
+;
+; A (data …) can generate its bytes by calling a WASM export. The generator's
+; module is read at compile time; a one-time upload cannot wait for a missing
+; file, so the refusal keeps the one-time code, names the queue and the :data
+; key, and points at the unreadable module.
+(data :name mesh
+  (wasm-data :file "./once-no-such-mesh.wasm" :func generate :returns "array<f32,4>"))
+(buffer :name b :size 16 :usage [copy-dst])
+(queue :name upload
+  (write-buffer :buffer b :offset 0 :data mesh))
+(frame :name main :init [upload] :perform [])

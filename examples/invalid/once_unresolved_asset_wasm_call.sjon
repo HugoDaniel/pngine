@@ -1,0 +1,12 @@
+; INVALID: a one-time upload whose `(wasm-call …)` source does not resolve.
+;
+; A write-buffer's :data may name a runtime WASM call; the module it loads is a
+; compile-time dependency. The compiler cannot read the module, so the one-time
+; upload is refused with its lifecycle code and the queue's :data key instead
+; of failing later with a generic file error.
+(wasm-call :name produce
+  :file "./once-no-such-call.wasm" :func generate :returns "array<f32,4>")
+(buffer :name b :size 16 :usage [copy-dst])
+(queue :name upload
+  (write-buffer :buffer b :offset 0 :data produce))
+(frame :name main :init [upload] :perform [])

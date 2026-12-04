@@ -153,24 +153,141 @@ the first one drawn. Load the same PNG twice and each load runs it once; seek,
 pause, restart the animation, or hand the runtime a saved frame counter and it
 does not run again. Only a fresh load re-arms it (`docs/abi.md` §7, clause 9).
 
-Three consequences follow, and they are the useful ones:
+Four consequences follow, and they are the useful ones:
 
 - **A repeated entry is refused.** `(frame :init [spawn spawn])` asks for two
   runs and can only get one, so the compiler rejects it rather than emitting a
   second op that can never fire. This is the opposite of `:perform`, where
   repetition is meaning: `webgpu_bitonic_sort` names `passDisp2` twelve times
   because the sort needs each of them.
-- **Two frames may share one `:init` pass.** It runs once in total, in whichever
+- **Two frames may share one `:init` step.** It runs once in total, in whichever
   frame is rendered first — a shared setup, not a per-scene one. If you want
-  per-scene setup, give each scene its own pass.
-- **A pass in both `:init` and `:perform` warns.** Both lists are honoured
-  exactly as written, so it runs twice on the first frame and once per frame
-  after. That is defined, just rarely what "one-shot" was meant to say.
+  per-scene setup, give each scene its own step.
+- **A step in both `:init` and `:before`/`:perform` is refused.** One step name
+  cannot mean once-per-load and recurring at the same time. (This used to be a
+  warning; VGPU-09 made the contradiction a located refusal, with its own
+  diagnostic code.)
+- **A `:init` step is one of four kinds**, below, and its lifecycle is the same
+  for all of them.
 
 Long lists in `:init`, `:before` and `:perform` are capped at 2048 entries. The
 number is the 64 KB command buffer's: even the cheapest step that emits anything
 costs ~18 bytes of it, so a longer list can describe a frame the runtime cannot
 execute. The corpus's longest is 82.
+
+#### The widened one-time slot (VGPU-09 Task 3)
+
+`:init` names ordinary forms — no second declaration of them, and no new form:
+
+| Step named in `:init` | How it runs once |
+|---|---|
+| `(compute-pass …)` / `(init …)` (which lowers to one) | `exec_pass_once` on its own pass id |
+| an **offscreen** `(render-pass …)` | `exec_pass_once` on its render-pass id; the pass body is replayed once |
+| a `(queue …)` | the compiler defines a synthetic compute pass named `<queue>__once` whose body is the queue's actions, then `exec_pass_once` runs it in list order |
+| a named group (`(step-group …)`, a named `(pass-graph …)` / `(draw-graph …)`, a `(mip-chain …)`) | expanded at compile time; every leaf runs by the rule above |
+
+The queue lowering is why the wire and both executors are unchanged: a pass
+body is already replayed by `exec_pass_once`, so the queue's actions ride that
+existing once-state (the pass id). The synthetic pass is defined before the
+first `define_frame` as a compute pass with a generated `"{}"` descriptor.
+`define_pass` carries the pass id, the pass type and that descriptor, but no
+name, so `inspect` shows the generated pass through the commands it runs — not
+under `<queue>__once`. That name exists only in the compiler's diagnostics and
+in the generated-name collision check. Order inside `:init` is the order
+written, across kinds. The same attribution limit appears at runtime failure:
+an init error carries `source: "init"`, its code and the failing operation (for
+example `malformed-image` from `createImageBitmap`), not the authored queue's
+name. A name-bearing payload or inspection format would be a separate additive
+wire decision.
+
+Every one-time step is refused, at its own authored name and key, when the
+lifecycle cannot be kept:
+
+| Code | Refused shape |
+|---|---|
+| `once_canvas_target` | a render-pass attachment/resolve (`:view`, `:resolve-target`) or a queue copy endpoint (`:texture`) naming `context-current-texture`; the canvas is per-frame and Slice 1 has no resize contract |
+| `once_canvas_bound` | the same render-pass endpoints, or a static texture a one-time render or compute pass binds as a storage texture — through its own `:bind-groups`, or through every render bundle it replays with `:execute-bundles` — (`storage-binding` usage, or an explicit `(storage-texture …)` layout entry), whose `:size` is `canvas` — the runtime recreates it on resize, so a one-time fill would be stale. A pooled target bound with `:ping-pong` is a feedback seed (the `pass :init` shape) and is the supported exception |
+| `once_duplicate_step` | the same step reached twice in one `:init` expansion (two names for one step), or named in `:init` and again in `:before`/`:perform` |
+| `once_cycle` | a group named in `:init` whose `:perform` chain names its way back to itself; the message prints every member |
+| `once_guarded_step` | a guarded `(step-group … :when …)` or a `(select … :on …)` named in `:init`, and a one-time step also reached inside a guarded arm — a guard can run it zero times or many |
+| `once_unresolved_asset` | a one-time upload (`:data`/`:image`) whose file the compiler cannot read, through any accepted source family: `(data :file …)`, a positional `(bytes :file …)`, a positional `(wasm-data :file …)`, or `(wasm-call :file …)` |
+| `once_runtime_inputs` | a one-time `(write-buffer :data …)` naming a runtime-provided source (`pngine-inputs`, `scene-time-inputs`, `pngine-frame-inputs`, `pointer-inputs`) — the player rewrites it every frame, so writing it once would freeze the first frame's window; `control-inputs` stays legal because both executors run `write_controls` in a pass body |
+| `once_generated_name` | the queue's generated `<queue>__once` collides with an authored name |
+| `once_init_too_many` | a frame's flattened `:init` expansion holds more than 2048 one-time steps, the 64 KB command buffer's bound |
+| `once_init_too_deep` | authored `(step-group …)` nesting is deeper than 8; the wider physical expansion stack is an internal invariant that no authored document can reach |
+| `once_init_exhausted` | a legal `:init` expansion, or the `:init` recurrence scan, spends more than the emitter's `2048 + 2 × 521 + 2` worklist iterations — repeated group references cost a visit plus a pop each, which the authored list bounds do not cap; the message names the last step walked and the key that named it |
+
+A one-time upload does **not** mark its destination `frameWritten`: a host
+`writeBuffer`/`writeTexture` after load is not clobbered by authored content, and
+must not be refused as if it were. Device recovery/reload still re-runs the
+whole init list (the once state belongs to the instance, not the payload's
+bytes), so authored init bytes replace a later host value at those boundaries
+and the host reapplies its state. A slot written only by init stays
+`frameWritten: false` and host-writable; a slot written by recurring authored
+work is `frameWritten: true` even if init also seeded it. There is no
+`initWritten` reflection field: `getBuffers` and `getTextures` report
+`frameWritten` only, and this reference does not claim a per-slot init-written
+bit.
+
+#### The pinned compute lifecycle (VGPU-09 Task 2)
+
+These seven points were measured from the compiled executor's command trace,
+not inferred from a flag. The evidence table and the tests are in
+`docs/plans/vgpu/09-init-contract.md`; the short form is:
+
+1. **Once per load, per pass id.** The first draw after a load runs the pass;
+   every later draw does not. `init()` is the only re-arm.
+2. **A shared init pass runs once total.** Two frames naming the same pass get
+   one run, in whichever frame is rendered first; the other frame runs its own
+   init passes when it first renders.
+3. **A repeated reference is refused; a distinct form is not deduplicated.**
+   `:init [spawn spawn]` is a compile error. Two different `(init …)` forms are
+   two pass ids and each runs once even when their bodies are identical —
+   "the same work" is a content judgement pngine does not make.
+4. **Stop and seek never re-arm.** `stop(p)` and `seek(p, t)` are draws, and a
+   draw is a `frame()` call; a restored frame counter changes the counter, not
+   the once ledger.
+5. **Reload and recovery re-run init; a rejected init stream never reports
+   ready and never leaves a latch.** A new `pngine()`/fresh executor, a
+   payload reload, and a rebuilt device after loss all start from a fresh
+   `init()`. An **init stream** that rejects — resource creation or the initial
+   submission throws — posts an `init`-sourced error, not `ready`, and no
+   partially initialised state is reported ready; the host's handshake then
+   terminates that worker. The worker also unwinds the half-built
+   dispatcher/device/executor, so `initialized` stays false and a later INIT
+   re-runs the list instead of answering "Already initialized". A **device
+   loss observed while init is in flight** is the same kind of failure: no
+   `ready`, an `init` error, and a restart of the never-initialized instance is
+   refused (`not initialized`) — recovery is a new INIT. A **first-frame
+   render** that fails is a different event: if the executor refuses to build
+   the first frame (a malformed body or a command-buffer overflow, status 2 or
+   3), the instance itself is loaded, so the host reports a `gpu-error`
+   carrying that status and still posts `ready`. No pixels are claimed for the
+   failed frame.
+6. **The first draw's frame index is 0.** `pngine-frame-inputs` bytes 16..20
+   carry the zero-based frame being rendered, read before `frame()` advances
+   it; the second draw carries 1. The value is also the ping-pong pool phase.
+7. **Init precedes the first frame's recurring work, in one submission.**
+   Resource creation is its own `init()` command buffer. The init pass body is
+   replayed first inside the first `frame()` buffer, then `:before`, then
+   `:perform`, then a single submit. A `:before` queue write therefore happens
+   **after** the init marker and cannot feed that same frame's init.
+
+Three of these were incidental at Task 2 rather than promises. First, two init
+forms with identical bodies are not deduplicated — the key is the pass id, not
+the body; Task 3's duplicate-alias refusal is about the same STEP named twice,
+not about identical work under two distinct names, which stays legal. Second,
+init commands share the first frame's one submission
+(plan 09 says the placement is observable and must stay the same on every
+runtime, but it is not promised here). Third, a first frame refused for a
+command-buffer overflow or malformed body still consumes the one-shot: the
+executor marks the pass before running its body. As point 5 says, that failed
+frame is reported as a `gpu-error` and claims no pixels, while `ready` still
+follows because the payload loaded. The consumed one-shot is an accepted
+deferral, not a promise: Task 6 pinned the behavior deliberately, and plan 09
+records the retry-or-accept decision as open until a real first-frame-failure
+lane can prove a retry without a partial-ready lie. Do not build the widened
+`:init` on the assumption that a failed first frame is retried.
 
 ### Expressions and `(define …)`
 
@@ -439,15 +556,60 @@ setUniform(p, 'colorShift', 0.25);
 setUniforms(p, { colorShift: 0.25, 'material.albedo': [1, 0.5, 0, 1] });
 ```
 
-The name is the field as declared in the WGSL struct. Both draw at once by
-default; `{ redraw: false }` as the trailing options stores the value for the
-next draw instead, spelled the way `writeBuffer` spells it.
+The name is the field as declared in the WGSL struct, or the qualified
+`<buffer>:<path>` spelling once the payload carries uniform identity. A bare
+name carried by more than one destination is refused through `onError`
+(source `"set-uniform"`) with the qualified spellings; only a payload compiled
+before the identity block keeps the documented last-parsed routing and reports
+the ambiguity. Both draw at once by default; `{ redraw: false }` as the
+trailing options stores the value for the next draw instead, spelled the way
+`writeBuffer` spells it.
 
-**Array uniforms.** A fixed-size array (`array<vec4f, 2>`) is reflected as a
-single field whose recorded type is the *element* type and whose `elem_count`
-is the array length; `size` is the total byte span. A non-array field records
-`elem_count = 0`. Older payloads predate the field and read back as 0, so
-"not an array" and "old payload" are the same value by design.
+A qualified pooled destination takes the same `poolIndex` vocabulary as
+`writeBuffer`: `setUniform(p, "particles:time", 0.5, { poolIndex: 1 })` writes
+member 1, `"active"` the member the coming frame reads at `:ping-pong 0`, and
+an omitted selector every member. The selector belongs to one name, so
+`setUniforms` and `draw({ uniforms })` take the long form per entry:
+
+```js
+setUniforms(p, {
+  "particles:time": { value: 0.5, poolIndex: 1 },
+  "camera:fov": 0.75,                       // shorthand stays valid
+});
+```
+
+A bare pooled name keeps its base-member routing; giving it a `poolIndex` is
+refused with the qualified spelling it needs. Literal `"all"` is not part of
+the vocabulary.
+
+**General layout (new payloads).** A payload compiled with VGPU-06 carries a
+host-only layout block in the uniform-table section's tail (header flag bit 9).
+When it is present, every non-control `setUniform` packs through the block's
+reflected type node instead of the legacy converter:
+
+- all legal matrix dimensions are column-major with their WGSL column stride
+  (a mat3x2 is three 8-byte columns; mat3x3/mat4x3/mat4x4 columns are 16 bytes);
+- f16 accepts a `Float16Array` or plain numbers and rounds to binary16;
+- vec3 writes its natural 12 bytes, not its 16-byte slot;
+- fixed arrays use their reflected element stride (a uniform `array<vec3f, 2>`
+  is two 16-byte slots) and nested structs respect `@align`/`@size`;
+- a typed array is accepted only for the matching scalar kind (`Float32Array`
+  for f32, `Int32Array` for i32, `Uint32Array` for u32, `Float16Array` for
+  f16); a cross-kind view refuses with `typed-array-kind-mismatch`;
+- a wrong length, an out-of-range integer, an unknown struct key, a missing
+  struct key, a runtime-sized array or an atomic refuses before the queue call
+  with the packer's exact code. A path the block reports unsupported refuses;
+  it is never treated as f32.
+
+A payload with no layout block keeps the legacy converter and its documented
+behaviour byte for byte. A payload whose block is present but unreadable
+refuses the write rather than falling back to the legacy records.
+
+**Array uniforms (legacy payloads).** A fixed-size array (`array<vec4f, 2>`) is
+reflected as a single field whose recorded type is the *element* type and whose
+`elem_count` is the array length; `size` is the total byte span. A non-array
+field records `elem_count = 0`. Older payloads predate the field and read back
+as 0, so "not an array" and "old payload" are the same value by design.
 
 A whole array uniform accepts either a flat list or one nested array per
 element — both write the same bytes:
@@ -457,8 +619,9 @@ setUniform(p, 'env', [r0, g0, b0, a0, r1, g1, b1, a1]);      // flat
 setUniform(p, 'env', [[r0, g0, b0, a0], [r1, g1, b1, a1]]);  // nested
 ```
 
-A short value is not an error: elements past the end of the input keep their
-zero bytes rather than the write being rejected.
+On an old payload a short value is not an error: elements past the end of the
+input keep their zero bytes. A block-bearing payload refuses a length that does
+not match the reflected array (`array-length-mismatch`).
 
 Individual elements are addressed with a **dotted** index — `env.1`, not
 `env[1]` — so that an element target is a single token in animation scores.
@@ -513,7 +676,9 @@ out of a host arena is fine and the arena stays the host's. With `redraw:
 false` the bytes are read when the next draw is posted, not when `writeBuffer`
 returns; `setUniform(p, name, value, { redraw: false })` follows the same rule. `pngine
 render … --types` writes `Buffers` and `BufferName` into the `.d.ts` beside
-`Uniforms`.
+`Uniforms`. `pngine types effect.sjon -o effect.types.ts` runs the same generator
+with no render; it also accepts a compiled `.pngb` or `.png`, and `--json`
+reports the counts and identity/ambiguity summary instead of declaration text.
 
 ### Ping-Pong Buffer Pattern
 
@@ -1001,6 +1166,69 @@ The rules, each one a compile-time answer:
   is dropped from every instance and says so, because that is a typo's shape
   as often as a design's.
 
+#### `:auto-uniforms` — synthesize the uniform buffers
+
+The narrow compile-time inference this release ships. When a group's uniform
+buffers are entirely implied by the shader, `:auto-uniforms true` writes the
+ordinary `(buffer …)` and `(entry …)` forms for you:
+
+```sjon
+(shader-module :name code :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return cam.m * vec4f(f32(i), 0.0, 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }
+""")
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+; No (entry …): the reachable, unclaimed fixed-size uniform at (0, 0) becomes
+; one buffer named auto_uniforms__g0_b0, sized 64 B, [uniform copy-dst].
+(bind-group :name scene :group 0 :auto-uniforms true)
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+(frame :name main :perform [draw])
+```
+
+The derivation is complete only for that narrow case, and the rules say so:
+
+- **One fixed-size uniform per reflected slot.** The group/binding identity
+  names the buffer (`auto_uniforms__g<group>_b<binding>`), the reflected struct
+  layout gives its exact size, and the usage is `[uniform copy-dst]`. Host
+  reflection comes from the same buffer, so `setUniform` addresses the fields
+  as usual.
+- **Explicit entries win.** An `(entry …)` claims its slot before inference
+  runs; the inferred form never declares that slot twice. The rest of the
+  group still infers.
+- **All-or-nothing.** A reachable unclaimed storage buffer, texture, sampler,
+  runtime-sized array or name collision refuses with a named code instead of
+  guessing. Two pipelines that need different layouts at one slot refuse as
+  `auto_uniforms_layout_conflict` — including variants that agree on size but
+  differ in alignment or member layout; a slot that resolves to more than the
+  compiler's 8-way destination join refuses as `auto_uniforms_join_cap`, and
+  the message names the slot, the destinations and the cap. Handle reach is
+  cross-checked against the WGSL text's `@group`/`@binding` declarations and
+  the entry's call graph, because reflection's per-entry resource list is not a
+  guarantee for texture/sampler sampling-builtin arguments.
+- **Pure emitter inference, and proven only where tested.** `:auto-uniforms` is
+  a key on the core `(bind-group …)` form and has no lowering hook, so it is
+  not a sugar-tier ledger row; `zig build test-core` classifies
+  `examples/inferred_uniforms.sjon` as core explicitly (it compiles
+  byte-identically with the lowering registry empty). The byte-identity claim
+  is pinned to six shapes, each against its `_hand.sjon` twin: the narrow
+  single slot, the explicit-claim escape hatch, two fully inferred slots in
+  one group, one slot shared by two pipelines, a struct whose `@align` forces
+  padding, and one slot reached by the vertex and fragment stages of one
+  module. It is **not** a general property of arbitrary hand authoring —
+  inference sorts slots by binding while authored buffers retain form order —
+  and no other shape claims bytes. A runtime-sized array member in a uniform
+  block is refused as `auto_uniforms_unfixed_size`; the rest of the refusals
+  live in `examples/invalid/`.
+
 ### Vertex Input Layout
 
 A `(vertex …)` stage that reads vertex buffers declares their layout with one
@@ -1070,17 +1298,32 @@ A fragment is **not a GPU object**. It has no bytecode, no data blob and no
 fragment the root imports, transitively, in dependency order, each exactly once,
 followed by the root's own text. Validation, `(constant …)` substitution,
 minification and reflection all run once over that whole text, which is why
-renames stay consistent across fragment boundaries and why dead-code
-elimination drops the fragment functions a root never calls.
+`--minify`'s renames stay consistent across fragment boundaries and why
+dead-code elimination drops the fragment functions a root never calls. That
+whole-module minifier is not composition hygiene.
 
-A fragment carries exactly one of `:code` or `:file`, and may import others:
+Fragments share **one module-scope declaration namespace**, not one scope per
+fragment. Two distinct fragment instances declaring the same name are a
+composition collision even when their text is identical; text equality is not
+declaration identity, and the assembler never deduplicates it. Composition
+refuses a collision in which a root, sibling or dependency uses the spelling,
+or in which the name is a `:requires` hole, an entry point, a binding, an
+override, a struct/alias or a module-scope `var`, and it names both declaration
+origins. A non-root function or `const` whose parsed references are all
+confined to its own fragment instance may instead be renamed to a deterministic
+fragment-scoped name (`hash_a`, `hash_b`) so independent private helpers
+compose. See plan 13 for the exact privacy rule.
+
+A fragment carries exactly one of `:code`, `:file` or `:package`, and may import
+others (unless it is a `:package` entry, which owns its own imports):
 
 | Key | Meaning |
 | --- | --- |
 | `:name` | The name other forms write in their `:imports`. |
-| `:code` | Inline WGSL. Exactly one of `:code` or `:file`. |
-| `:file` | A path to a `.wgsl` file, relative to the document. |
-| `:imports` | Fragments assembled ahead of this one. Acyclic; at most 64. |
+| `:code` | Inline WGSL. Exactly one of `:code`, `:file` or `:package`. |
+| `:file` | A path to a `.wgsl` file, relative to the compile root (a package manifest's own `file` is relative to that package root). |
+| `:package` | An installed package export, e.g. `"@example/noise"` or `"@example/noise/math"`. Exactly one of `:code`, `:file` or `:package`; it owns its transitive imports and holes. |
+| `:imports` | Fragments assembled ahead of this one. The whole declared fragment graph must be acyclic — an unreached cycle is refused too; at most 64 per form. |
 | `:requires` | WGSL names this fragment uses but does not declare. `validate` checks the list against the fragment's own text, both ways. |
 
 `(shader-module …)` gains `:imports` and the same `:code` / `:file` choice;
@@ -1126,7 +1369,10 @@ and `render` never run the check, and `--strict` turns either into exit 1.
 **Every hole must be filled, whether or not it is reached.** Validation runs
 before dead-code elimination, so a fragment's unused function still has to
 resolve. Splitting a library finely is how you avoid carrying a declaration only
-to satisfy a function you never call.
+to satisfy a function you never call. The optional `:requires` list is advisory
+documentation, not a visibility or export contract: it cannot prove which
+same-named supplier an external reference meant, which is why a collision
+touching a hole refuses rather than choosing one.
 
 #### Rules
 
@@ -1143,26 +1389,107 @@ to satisfy a function you never call.
   `pngine.time` does not make the prelude declare the uniform; the assembled
   module then fails validation with an ordinary unresolved-identifier error.
   Mention `pngine` in the pass's own `:code`.
-- **The import graph is acyclic**, each fragment appears once per assembled
-  module, and a name that no `(wgsl …)` declares is a cross-reference error.
+- **Every declared fragment graph is acyclic**, whether or not a shader module
+  reaches every fragment. A cycle a module reaches is refused at that module's
+  `:imports`; a cycle no module reaches is refused at the closing fragment's
+  `:imports` and says it is unreachable. Each fragment appears once per
+  assembled module, and a name that no `(wgsl …)` declares is a cross-reference
+  error.
 - **Fragments share the document's namespace**, so a fragment named like a
   buffer is a duplicate declaration.
 
 #### File-backed fragments
 
-`:file` reads a plain `.wgsl` file next to the document. It is ordinary WGSL —
-nothing pngine-specific, no extension — so it opens in any editor and pastes
-into any other tool:
+`:file` reads a plain `.wgsl` file through the compile's file resolver. It is
+ordinary WGSL — nothing pngine-specific, no extension — so it opens in any editor
+and pastes into any other tool:
 
 ```text
 (wgsl :name mesh :file "./lib/mesh.wgsl" :imports [camera])
 (shader-module :name lit :file "./lit.wgsl" :imports [mesh])
 ```
 
-Paths are relative to the document and may not climb out of its directory. In
-the browser there is no filesystem: the host supplies the bytes, and the
-compiler reports every file it is missing at once — see `compileWithLoader` in
-the npm package.
+Paths are relative to the **compile root** (the input file's directory, or the
+cwd for piped source), not to an imported document that happens to contain the
+form, and may not climb out of it. The exception is a file named by a package
+manifest: that path is package-root-relative. In the browser there is no
+filesystem: the host supplies the bytes, and the compiler reports every file it
+is missing at once — see `compileWithLoader` in the npm package.
+
+#### Installed packages (`(wgsl :name … :package "…")`)
+
+A package is a directory with one `pngine.package.json` at its root. The
+manifest is strict, data-only JSON; unknown keys, duplicate keys and malformed
+paths are refused rather than ignored:
+
+```json
+{
+  "format": 1,
+  "name": "@example/noise",
+  "version": "1.0.0",
+  "exports": { ".": "noise" },
+  "fragments": {
+    "helpers": { "file": "./wgsl/helpers.wgsl" },
+    "noise": {
+      "file": "./wgsl/noise.wgsl",
+      "imports": [
+        { "fragment": "helpers" },
+        { "package": "@example/base" }
+      ]
+    }
+  },
+  "dependencies": {
+    "@example/base": {
+      "version": "1.0.0",
+      "integrity": "sha256-<64 lowercase hex>"
+    }
+  }
+}
+```
+
+`format` is exactly `1`; `name`, `version`, `exports` and `fragments` are
+required. `version` is one exact semantic version, never a range. An export key
+is `.` or `./subpath`; its value names a declared fragment. An import object is
+exactly `{ "fragment": "local-key" }` or `{ "package": "declared-dependency" }`.
+A dependency version is exact; its `integrity` expectation may be omitted during
+local development, and the resolver always computes and reports the actual
+digest. `requires` keeps its hole meaning; it is not a dependency spelling.
+
+A consumer names the export, and the manifest entry supplies the transitive
+fragment graph:
+
+```text
+(wgsl :name noise :package "@example/noise")
+(shader-module :name main :imports [noise] :file "./main.wgsl")
+```
+
+The locator is the v1 CLI locator: from the importing document's directory (the
+compile root for the root document, the package root for a package dependency),
+search `<context>/node_modules/<name>/pngine.package.json`, then the same
+`node_modules` directory at each lexical ancestor up to and including the
+compile root, nearest first. It never searches above the compile root, never uses
+a global package table, and never fetches a URL. Names and files are read through
+the same resolver as every other `:file`, so the lexical and symlink refusals
+still apply.
+
+An instance is identified by `(name, exact version, computed sha256 content
+digest)`. The digest covers a canonical JSON encoding of the manifest plus every
+declared fragment file. The same triple reached twice is one instance; the same
+name and version with different content is an integrity conflict. v1 preserves
+different versions as distinct instances but refuses two versions of one package
+name reaching the same assembled shader root (separate roots may use different
+versions). A package dependency cycle is refused with the package chain. The
+resolved instance set and package-qualified dependency paths are in the
+compile report (`validate --json` carries a `packages` array), never in the
+shipped payload.
+
+Selecting a package export selects a **fragment graph**; it does not mark that
+package's individual WGSL functions or `const`s public or private. Privacy is a
+property of one assembled root's reference analysis — the same package
+declaration can be private in one root and externally referenced in another. No
+manifest field currently supplies a visibility contract, and a same-name
+collision between two packages refuses with both package identities and source
+paths unless every declaration is a proven fragment-private function/`const`.
 
 ### Extending a document (`(import …)`)
 
@@ -1308,7 +1635,9 @@ Four rules, all enforced at compile time:
 - Turning an `override` into a `const` does **not** remove an untaken branch.
   Dead-code elimination works by reachability from entry points, not by folding
   conditions, so `if (QUALITY > 1u)` keeps both arms. What specialisation buys
-  is a fixed value and a renameable name; to drop code, put the variants in
+  is a fixed value and a name the whole-module minifier may later shorten; that
+  is not permission for composition hygiene to rename an authored override
+  before `(constant :name …)` resolution. To drop code, put the variants in
   different fragments and import the one you want.
 
 Specialisation is why `@workgroup_size(WG)` is worth doing this way: with `WG`
@@ -1993,12 +2322,12 @@ two writes to one texture, including two byte-identical writes, both appear
 and execute in that order (no deduplication; the last overlapping write wins
 at the texel). A queue step that precedes a render-pass step is emitted before
 that pass's commands, so the pass samples what the write just uploaded in the
-same submission. A frame's `:before`/`:perform` lists name queues; `:init` is
-the one-shot compute-pass list and `(init …)` is compute-pass sugar, so a
-static `write-texture` has **no init form** and never seeds a payload once.
-Every static write is a per-frame write and marks its destination frame-written
-for the texture-name block; plan 04 turns that marker into the host-write
-rule.
+same submission. A frame's `:before`/`:perform` lists name recurring queues;
+`(init …)` remains compute-pass sugar, while a queue named in frame `:init` may
+contain a static `write-texture` and runs once. That one-time write seeds the
+destination **without** marking it `frameWritten`. The same queue in
+`:before`/`:perform` still recurs and marks the destination frame-written for
+the texture-name block; plan 04's host-write rule follows that marker.
 
 **Depth/stencil limitations.** A depth/stencil destination names exactly one
 explicit aspect and must cover the **full physical mip**: origin `[0 0 0]` and
@@ -2073,10 +2402,11 @@ an earlier successful queue call.
 host cannot write. A texture a frame's `:before`/`:perform` queue writes is
 marked `frameWritten`; a host write to that name is refused with source
 `write-texture` and no queue call, and the frame's static write owns every
-draw. There is no init-only static write to exempt: a static write is a
-per-frame write, and `(init …)`/frame `:init` cannot carry queue actions. Use a
-dedicated texture the frame never writes. A payload from before the
-texture-name block names nothing:
+draw. A **one-time** write is the exception: a queue named in `:init` does not
+mark its destination, so a host write after load is neither clobbered by
+authored content nor refused as if it were. Use the one-time slot for static
+content and leave per-frame writes in `:before`/`:perform`. A payload from
+before the texture-name block names nothing:
 `getTextures` resolves `{}` and every write is refused as `unknown-texture`
 rather than guessed from a WGSL binding.
 
@@ -2286,7 +2616,8 @@ frame**, and a `(write-buffer … :data …)` naming it puts its result in a buf
   (write-buffer :buffer uniforms :offset 0 :data mvp))
 ```
 
-`:file` is relative to the source file, and modules are deduplicated by path.
+`:file` is relative to the compile root (the input file's directory, or the cwd
+for piped source), and modules are deduplicated by path.
 `:returns` is a type spelling the compiler turns into a byte count (`mat4x4` →
 64, `vec4` → 16, `f32` → 4, `array<f32,360>` → 1440). `:args` are numeric
 literals or the runtime builtins `canvas-width`, `canvas-height`, `time-total`
@@ -3198,6 +3529,63 @@ These forms and keys validate AND compile: `(control …)` emits its
 `define_control` and the frame's `write_controls`, a `:when` group emits its
 guards, and both executors run them.
 
+#### Host-supplied per-draw values (playback hooks)
+
+The frame program stays static while the host supplies per-draw values. A
+control is the seam a shader author looks for: the host writes the same slot
+through a uniform patch, and the frame's own `control-inputs` write carries it
+to the guard and the shader in that draw. Nothing about the document changes
+per frame, and no host value is serialized into the payload.
+
+`play(p, { beforeDraw })` registers the synchronous host hook that runs once per
+draw the stock player intends:
+
+```js
+play(p, {
+  fps: 30,
+  beforeDraw({ time, deltaTime, frameIndex }) {
+    return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+  },
+});
+```
+
+The return is a patch with any of `uniforms`, `buffers` and `textures`, using
+the same names and shapes as `setUniform`/`draw`. A control name addresses its
+slot; a reflected field or a qualified `<buffer>:<path>` addresses its uniform;
+the three maps use the same host-writer rules as every other draw. The patch
+merges over writes deferred with `{ redraw: false }` (the hook wins a shared
+name), and one draw carries the reduced time and the merged inputs together.
+
+`fps` is a target draw rate for the same host call, not a rebase of the frame
+program. A display frame that lands before the next `1/fps` slot draws nothing
+and runs no hook; the hook's `deltaTime` is the forward playback-clock delta
+since the previous driver draw (`0` on `seek`/`stop`/`setFrame`), wrapped by
+`loop` and **unclamped** across a hidden-tab gap. Demand rendering and external
+clocks keep calling `draw(p, { time })`; there is no second clock behind them.
+
+What a hook can and cannot influence:
+
+- It can supply `uniforms`, `buffers` and `textures` for that one draw. It
+  cannot add, remove or declare controls or forms, and it cannot change the
+  frame program.
+- It cannot choose a frame through its return: `setFrame(p, name)` owns frame
+  selection and the running transition absorbs it into the one draw.
+- It cannot read pixels, query results or any GPU result. A hook returns
+  inputs, never a rendered frame.
+- It must be synchronous. A Promise or any thenable is refused with a named
+  `PngineBeforeDrawError` (`source: "before-draw"`, code
+  `before-draw-async`), reported through the instance's `onError`; a throw or
+  a malformed top-level patch stops the loop by name as well.
+- It is host-side JavaScript, never inside the payload. The PNG carries the
+  static frame program and the control declaration, not the hook.
+
+`beforeDraw: null` unregisters a hook; omitting the key keeps the registration,
+so pause/resume and `restart()` preserve it. A new payload loaded through a new
+`pngine()` instance starts with no registration and must be given
+`play(p, { beforeDraw })` again. `examples/play-phase.sjon` is the worked
+document: one `phase` control, a `control-inputs` write, a guard and two shader
+arms, all static.
+
 ### `(select …)`: the first case that holds
 
 A select picks between whole step lists on one control. It is sugar —
@@ -3323,9 +3711,12 @@ tagged attachment-view record, not the base texture.
 - Level 0 never gains a pass or an attachment view. The chain only samples it,
   so a level-0 queue write in `:before` (or earlier in `:perform`) survives the
   frame instead of being overwritten by generation.
-- Scheduling is only a frame performing the group. Performing it twice runs it
-  twice; there is no once-per-payload expansion. Frame `:init` accepts compute
-  passes only, so neither the group nor a queue write can run there.
+- Scheduling is only a frame naming the group, in `:perform` or `:init`.
+  Performing it twice runs it twice; there is no once-per-payload expansion of
+  the group itself. VGPU-09's `:init` can name the group because every generated
+  pass is offscreen, and it can name the level-0 queue write too; put the write
+  **before** the group in the same `:init` list so the first generated pass
+  samples initialized bytes.
 - Source order remains execution order. `:before` runs before `:perform`, and
   entries within a list run in the order written.
 
@@ -3378,3 +3769,126 @@ the lowering/order fixture. The browser/GPU pixel evidence is
 `tests/e2e/fixtures/evidence/mip-chain-pixels-2026-11-21.json`: four
 sugar/twin cases, levels 0..3, `twinDelta: 0`; the harness and its reproduction
 commands are documented in `tests/e2e/fixtures/mip-chain-harness.html`.
+
+## Validating a document
+
+`pngine validate` answers two different questions, and the output keeps them
+apart.
+
+1. **Is the source sound?** Parse, lowering, schema and WGSL checks report as
+   `status: "ok" | "error"` with located `diagnostics`.
+2. **Can a named surface execute it?** `--target <name>` is repeatable:
+   `viewer`, `dev`, `core`, `mini`, `html`, `play`, `inspect`, `deep-inspect`,
+   `native`, `node`.
+
+Those answers belong to three separate layers, and a yes at one layer never
+implies a yes at the next:
+
+| Layer | Question it answers | Where the answer lives |
+|---|---|---|
+| Validation | Is the document sound SJON and WebGPU source? | `status` and `diagnostics` |
+| Target support | Can a named pngine surface execute the compiled payload? | `targets` and `requirements` here; the generated matrix |
+| Adapter support | Does this GPU adapter offer the device feature or limit the payload asks for? | the runtime's own adapter/device query, never a surface cell |
+
+`--target` takes the registry's surface names:
+
+| Name | Surface |
+|---|---|
+| `viewer` | The production browser player (worker plus embedded executor). |
+| `dev` | The full browser development runtime. |
+| `core` | The low-level dispatcher for a host that supplies its own GPU calls. |
+| `mini` | The main-thread player for flat pNGf payloads (no WASM). |
+| `html` | Direct self-contained HTML code generation. |
+| `play` | The offline player page, which embeds the general dev runtime. |
+| `inspect` | The MockGPU reference dispatcher. |
+| `deep-inspect` | The shipping executor under WAMR. |
+| `native` | The CLI's wgpu-native backend (`--frame`). |
+| `node` | No Node surface exists yet; every cell refuses it. |
+
+The generated matrix — one row per execution requirement, one cell per
+surface, and a separate device-requirements column — is
+`schema/surface-capabilities.json` (machine-readable) and `docs/capabilities.md`
+(the same cells with their reasons and anchors); `validate --json` reads the
+same registry, so a target verdict and the published cell cannot disagree.
+
+### A target verdict is not a source verdict
+
+A document that is valid can still be refused by a surface: `mini` has no
+control table, direct HTML has no guard table, and `node` does not exist yet.
+Such a refusal never changes `status` from `"ok"` and never appears in
+`diagnostics`; it is reported in the separate `targets` verdict, in the order
+the flags were given. Asking for a check and getting a refusal is a failed
+check, so it exits 1 — while the document remains valid.
+
+`unknown` is not support. When the registry cannot establish what a surface
+does from the shipping code — for example, `inspect` creates no device, so
+whether authored device limits would be accepted cannot be established — the
+target's verdict is `supported: false` with a reason saying it is
+unestablished. It is never reported as a clean bill of health.
+
+A document can also reach no requirement at all: a `(define …)`-only document
+is valid input, but it declares nothing the executor can run. An empty reached
+set establishes nothing, so every requested target is refused with code
+`unknown` and the pseudo requirement id `document.empty` (no payload can reach
+it — it names the refusal itself), with the reason that this surface's support
+cannot be established.
+
+The same registry check is available on the other two commands that produce a
+payload-facing answer:
+
+- `pngine compile x.sjon --target mini` checks the compiled payload **before**
+  writing an artifact; a refusal exits 1 and leaves an existing destination
+  byte-identical (with `--no-validate` the structural check still runs).
+- `pngine inspect image.png --target html --json` reads the payload(s) back.
+  Each `payloads[]` entry carries its own target verdicts and flattened
+  `supported`/`refusals`, and a PNG gains a `container` aggregate over every
+  payload, so one refused payload cannot be hidden by another's support. A bare
+  `.pngb`/`.sjon` reports the same top-level `targets` array as `validate`.
+
+With `--json`, a successfully compiled document also carries `requirements`
+(the registry rows the payload reaches, in registry order; `features` and
+`limits` appear only on the row that owns them), `dependencies` (the files the
+compile read, resolved and deduplicated), and `uniformIdentity` (the
+compile-time uniform destinations: `rows` as `<buffer>:<path>` qualified names,
+the separate `controls` namespace, `pools` as buffer-name/member-count facts,
+the bare-name `ambiguities`, and the typed `conflicts`). Only a conflict whose
+two sides share a qualified name and disagree on the LEAF's physical facts makes
+that name resolve to nothing: a different buffer id (`different_destination`), a
+different physical offset or size (`different_range`), a different bind-group
+slice (`sliced_binding`), or a different leaf type or element count
+(`incompatible_layout`). Module, binding variable, group/binding slot, pool tag
+and lowering stage are provenance, not destination: two modules declaring the
+same field over one buffer with the same physical layout are one destination and
+that name resolves. The runtime derives the kind from the same wire rows with
+the same ladder, so `validate --json` and `setUniform` cannot name one pair two
+ways. A pre-fix payload can carry more than two rows for one name; the runtime
+folds all of them — a leaf-equal repeat is the compiler's dedupe, and the first
+physically conflicting row is retained as the pair, so a third row's genuine
+conflict cannot hide behind an earlier repeat. A `multiple_buffers` fan-out
+conflicts across two *different* names, so
+each qualified spelling still resolves and only the shared bare path is
+ambiguous.
+
+A bind-group entry's `:offset`/`:size` binds a buffer slice. Each row records
+the slice as `sliceOffset`/`sliceSize`, and its `offset` is the PHYSICAL sum of
+the slice offset and the struct field offset. A single slice is therefore one
+physical range and resolves at that offset. When one qualified name is reached
+through more than one slice it is a `sliced_binding` conflict and there is no
+single destination; the name is not addressable until the wire slice defines a
+selector, so it resolves to nothing. A conflict's message recommends
+recompiling with this pngine, because a payload compiled before the leaf-fact
+rule can carry a provenance-only pair that a current compile deduplicates; for
+a genuine byte-destination conflict, `writeBuffer` remains the escape hatch.
+`--verbose` prints one line per row, ambiguity and conflict. These
+describe the table and the runtime's shared resolver: qualified names and unique
+bare paths resolve through it, ambiguous bare paths are refused with their
+qualified spellings, and only pre-identity payloads retain last-parsed-wins
+routing with a deprecation diagnostic. A source error omits all three keys:
+there is no payload to describe.
+
+Exit codes for the target path: `0` every requested target supported; `1` at
+least one requested target refused, or a usage error such as a missing or
+unknown `--target` name (the source may still be valid). A refusal and a usage
+error share exit 1, but the JSON separates them: a refusal keeps `status: "ok"`
+and appears in `targets[].refusals`, while a usage error writes no stdout at
+all. `2` is reserved for a file-I/O failure, as in the rest of the CLI.

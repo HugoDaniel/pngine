@@ -15,6 +15,8 @@ import { listBuffers, setBufferNames as setHostBufferNames, writeBuffers as host
 import { listTextures, setTextureNames as setHostTextureNames, writeTextures as hostWriteTextures } from "./gpu-host-texture.js";
 import { countCachedBindGroups, countLive } from "./gpu-stats.js";
 import { uniformToTypedArray, uniformTypeName } from "./uniform-convert.js";
+import { UNIFORM_UNKNOWN, checkPoolIndex, resolveUniformTarget } from "./uniform-resolver.js";
+import { LAYOUT_ABSENT, packThroughLayouts, resolveLayoutTarget } from "./layout-runtime.js";
 import { decodeTextureFormat } from "./enums.js";
 import { formatCreationRefusal } from "./texture-layout.js";
 import {
@@ -40,6 +42,10 @@ export const OPTIONAL_DEVICE_FEATURES = [
   "core-features-and-limits",
   "depth32float-stencil8",
   "dual-source-blending",
+  // VGPU-06's f16 layouts: a payload that declares f16 needs the shader
+  // feature at pipeline creation. Purely semantic layouts (f16 packing into a
+  // buffer viewed as u32) parse without it, but the e2e shader does not.
+  "shader-f16",
   // Powers (primitive :unclipped-depth true) → GPUPrimitiveState.unclippedDepth.
   "depth-clip-control",
   // Plan 07's BC family: the format names are legal only when the base feature
@@ -103,6 +109,13 @@ const PNGB_FLAG_HAS_GUARDS = 0x40;
 // Header flag bit 7: the uniform-table section carries a texture-name block
 // after the control-name block (plan 04 D14).
 const PNGB_FLAG_TEXTURE_NAMES = 0x80;
+// Header flag bit 8: the uniform-table section's tail carries the host-only
+// uniform identity block (VGPU-05 Task 2b). Its start is the cursor below.
+const PNGB_FLAG_UNIFORM_IDENTITY = 0x100;
+// Header flag bit 9: the host-only general layout block follows the identity
+// block (VGPU-06 Task 3). This parser only hands its start and section end to
+// the layout reader; it never scans for the magic.
+const PNGB_FLAG_LAYOUT_BLOCK = 0x200;
 // flags bit 3 — the author requested a PREMULTIPLIED canvas ((canvas
 // :alpha-mode premultiplied)); clear = "opaque", the GPUCanvasConfiguration
 // default. The bit used to mean the opposite, back when this runtime's own
@@ -144,7 +157,8 @@ export function payloadHasGuards(bytecode) {
  * Returns: { uniforms: Map<string, {bufferId, offset, size, type, elemCount}>,
  *            strings: string[],
  *            buffers: Map<string, {id, pool, frameWritten}>,
- *            textures: Map<string, {id, pool, frameWritten}> }
+ *            textures: Map<string, {id, pool, frameWritten}>,
+ *            identity: {start, end}|null, duplicates: Set<string> }
  * For a fixed-size array field, `type` is the ELEMENT's UT_* tag and
  * `elemCount` its element count; elemCount 0 = not an array (the byte was
  * padding in older payloads, so they parse identically).
@@ -165,21 +179,45 @@ export function payloadHasGuards(bytecode) {
  * and whether a frame's own queue ops write it. Like `buffers`, it is read
  * only behind its flag and bounded by the section end; an entry whose name is
  * the reserved empty string stays unnamed and exposes no map key.
+ *
+ * `identity` is the host-only identity block's parser context when header flag
+ * bit 8 is set: `{ start, end }` where `start` is the cursor after the last
+ * legacy block and `end` is the animation table's offset (the uniform
+ * section's end). Null means the flag is clear (an old payload). The identity
+ * module parses the block from that context — this function never scans for
+ * its magic and never decodes its rows.
+ *
+ * `layout` is the general layout block's parser context when header flag bit 9
+ * is set: `{ start, end, hasIdentity, bindings }`, where `start` is the same
+ * cursor (the identity block's start when `hasIdentity`), `end` is the uniform
+ * section's end, and `bindings` is the legacy binding rows' `{bufferId, group,
+ * binding}` — the bridge a host needs to route a layout-only path to the
+ * buffer the payload created. Null means the flag is clear (an old payload).
+ * The layout module parses the block from that context; this function never
+ * scans for its magic.
+ *
+ * `duplicates`: bare field names the legacy table saw more than once (the map
+ * keeps last-parsed-wins; the resolver warns on this evidence).
  */
 export function parseUniformTable(bytecode) {
   const view = new DataView(bytecode.buffer, bytecode.byteOffset, bytecode.byteLength);
   const buffers = new Map();
   const textures = new Map();
+  const duplicates = new Set();
+  const layoutBindings = [];
 
   // Validate PNGB magic
   if (bytecode.length < PNGB_HEADER_SIZE || view.getUint32(0, true) !== PNGB_MAGIC) {
-    return { uniforms: new Map(), strings: [], buffers, textures };
+    return { uniforms: new Map(), strings: [], buffers, textures, identity: null, duplicates, layout: null };
   }
 
   // Read header offsets
   const stringTableOffset = view.getUint32(20, true);
   const uniformTableOffset = view.getUint32(32, true);
   const sectionEnd = Math.min(view.getUint32(36, true) || bytecode.length, bytecode.length);
+  const flags = view.getUint16(6, true);
+  const hasIdentity = (flags & PNGB_FLAG_UNIFORM_IDENTITY) !== 0;
+  const hasLayout = (flags & PNGB_FLAG_LAYOUT_BLOCK) !== 0;
 
   // Parse string table first
   const strings = parseStringTable(bytecode, stringTableOffset);
@@ -187,7 +225,14 @@ export function parseUniformTable(bytecode) {
   // Parse uniform table
   const uniforms = new Map();
   if (uniformTableOffset === 0 || uniformTableOffset >= bytecode.length) {
-    return { uniforms, strings, buffers, textures };
+    // A flagged payload with no readable uniform section is present-but-
+    // malformed, not an old payload: hand the identity parser a context it
+    // will refuse rather than pretending the flag was clear.
+    const identity = hasIdentity ? { start: uniformTableOffset, end: sectionEnd } : null;
+    const layout = hasLayout
+      ? { start: uniformTableOffset, end: sectionEnd, hasIdentity, bindings: layoutBindings }
+      : null;
+    return { uniforms, strings, buffers, textures, identity, duplicates, layout };
   }
 
   let pos = uniformTableOffset;
@@ -196,9 +241,11 @@ export function parseUniformTable(bytecode) {
 
   for (let b = 0; b < bindingCount && pos + 8 <= bytecode.length; b++) {
     const bufferId = view.getUint16(pos, true);
-    pos += 2;
+    const group = view.getUint8(pos + 4);
+    const binding = view.getUint8(pos + 5);
+    layoutBindings.push({ bufferId, group, binding });
     // Skip name_string_id (u16), group (u8), binding_index (u8)
-    pos += 4;
+    pos += 6;
     const fieldCount = view.getUint16(pos, true);
     pos += 2;
 
@@ -218,6 +265,7 @@ export function parseUniformTable(bytecode) {
 
       // Get field name from string table
       const fieldName = strings[nameStringId] || `field_${nameStringId}`;
+      if (uniforms.has(fieldName)) duplicates.add(fieldName);
       uniforms.set(fieldName, { bufferId, offset, size, type: uniformType, elemCount });
     }
   }
@@ -284,7 +332,14 @@ export function parseUniformTable(bytecode) {
     }
   }
 
-  return { uniforms, strings, buffers, textures };
+  // The identity block starts exactly where the legacy parser stopped, when
+  // the header flag says it exists. The identity module validates the block
+  // and distinguishes absent / valid / malformed; this parser does not. The
+  // layout block (bit 9) follows the identity block, so its context carries
+  // the same cursor plus whether the identity prefix must be skipped.
+  const identity = hasIdentity ? { start: pos, end: sectionEnd } : null;
+  const layout = hasLayout ? { start: pos, end: sectionEnd, hasIdentity, bindings: layoutBindings } : null;
+  return { uniforms, strings, buffers, textures, identity, duplicates, layout };
 }
 
 /**
@@ -1155,6 +1210,9 @@ export function createCommandDispatcher(device, ctx) {
     // whole WASM memory.
     onQueryResult = onTextureReadback = onError = onShaderError = null;
     uniformMap = null;
+    uniformIdentities = null;
+    uniformDuplicates = null;
+    uniformLayouts = null;
     controlTable = null;
     mem = null;
     targetCtx = null;
@@ -1164,6 +1222,12 @@ export function createCommandDispatcher(device, ctx) {
   // Uniform table: Map<string, {bufferId, offset, size, type, elemCount}> —
   // plus control entries {control: true, slot, …} (parseUniformTable).
   let uniformMap = null;
+  let uniformIdentities = null;
+  let uniformDuplicates = null;
+  // The parsed general layout block (VGPU-06 Task 4), or null on an old
+  // payload. When present it is the only layout source for a resolved write:
+  // there is no legacy fallback for a path it describes.
+  let uniformLayouts = null;
   // The EXECUTOR's control table as a host view: 65 f32 over getControlPtr
   // (slot 0 is `time`). Installed by the worker or a core-tier host once the
   // executor is instantiated; valid for the instance's life (the executor
@@ -1174,10 +1238,27 @@ export function createCommandDispatcher(device, ctx) {
   /**
    * Set uniform table from parsed bytecode.
    * @param {Map<string, {bufferId: number, offset: number, size: number, type: number, elemCount: number, control?: boolean, slot?: number}>} map
+   * @param {Set<string>|null} [duplicates]
    */
-  function setUniformTable(map) {
+  function setUniformTable(map, duplicates = null) {
     uniformMap = map;
+    uniformDuplicates = duplicates;
     DEBUG && dbg && console.log(`[GPU] setUniformTable: ${map.size} uniforms`);
+  }
+
+  function setUniformIdentities(identity) {
+    uniformIdentities = identity ?? null;
+  }
+
+  /**
+   * Install the payload's parsed general layout block (createUniformLayouts),
+   * or null/absent for a pre-block payload. A block installed here owns every
+   * non-control setUniform write; an unreadable block refuses rather than
+   * falling back to the legacy records.
+   * @param {object|null} layouts
+   */
+  function setUniformLayouts(layouts) {
+    uniformLayouts = layouts ?? null;
   }
 
   /**
@@ -1192,29 +1273,53 @@ export function createCommandDispatcher(device, ctx) {
   }
 
   /**
-   * Set a uniform value by name. A name that is a CONTROL
-   * (getUniforms marks them) is written into the executor's control table —
-   * install the getControlPtr view first with setControlTable — and takes
-   * exactly one finite number; every other name is packed for its GPU buffer.
+   * Set a uniform value by name. A CONTROL (getUniforms marks them) writes the
+   * executor's control table — install the getControlPtr view first with
+   * setControlTable — and takes one finite number; every other name is packed
+   * once for its GPU buffer. A qualified pooled name takes `poolIndex` (`k`,
+   * `"active"`, or omitted for every member); the caller supplies the coming
+   * frame's counter out-of-band when it asks for `"active"`. Refusals reach
+   * onError with source "set-uniform".
    * @param {string} name - Uniform field name
-   * @param {number|number[]|number[][]} value - Value to set (a nested array for a matrix or an array field)
+   * @param {number|number[]|number[][]|ArrayBufferView} value - Value to set; a block-bearing payload also accepts the matching typed array (f32/i32/u32/f16)
+   * @param {number|"active"} [poolIndex] - pooled member selector
+   * @param {number} [frameCounter] - the coming frame's counter (`wasm.getFrameCounter()`)
    * @returns {boolean} - true if the value was written; a refusal reached onError
    */
-  // A refusal reaches the host through onError (source "set-uniform"), the
-  // route writeBuffer's refusals take — it was a DEBUG-gated console.warn, so
-  // a typo in a name shipped a write that never landed and nothing said so.
-  function setUniform(name, value) {
-    const info = uniformMap?.get(name);
-    if (!info) {
-      onError && onError({ message: `setUniform: no uniform named '${name}' (see getUniforms())`, source: "set-uniform" });
-      return false;
+  function setUniform(name, value, poolIndex, frameCounter) {
+    // The shared selector boundary (worker draw, core tier, everything in
+    // between): a malformed shape is a synchronous argument error here, before
+    // resolution, so it can never reach the member arithmetic.
+    checkPoolIndex(name, poolIndex);
+    if (frameCounter !== undefined && !(Number.isInteger(frameCounter) && frameCounter >= 0)) {
+      throw new TypeError(`setUniform: the frame counter must be a non-negative integer, got ${frameCounter}`);
+    }
+    // setUniform, setUniforms and the worker draw path share this decision.
+    const resolved = resolveUniformTarget({ uniforms: uniformMap, identities: uniformIdentities, duplicates: uniformDuplicates, alive }, name, poolIndex, frameCounter);
+    let target;
+    if (!resolved.ok) {
+      // Only an unknown name may fall through: the block can name a nested
+      // destination or a dropped leaf. Every other refusal is authoritative.
+      const fromLayout = resolved.code === UNIFORM_UNKNOWN && uniformLayouts?.state !== LAYOUT_ABSENT
+        ? resolveLayoutTarget(uniformLayouts, name, poolIndex, frameCounter, bufNames)
+        : null;
+      if (!fromLayout) {
+        onError && onError({ message: resolved.message, source: "set-uniform", code: resolved.code });
+        return false;
+      }
+      if (!fromLayout.ok) {
+        onError && onError({ message: fromLayout.message, source: "set-uniform", code: fromLayout.code });
+        return false;
+      }
+      target = fromLayout.target;
+    } else {
+      if (resolved.warning) onError && onError({ message: resolved.warning.message, source: "set-uniform" });
+      target = resolved.target;
     }
 
-    // A control is one f32 the EXECUTOR owns (§6.1): write the table the
-    // guard compares and control-inputs copies, in place — no queue
-    // writeBuffer, so the branch and the shader read the same value in the
-    // same frame. Slot 0 (`time`) is never in the map.
-    if (info.control) {
+    // A control is one f32 the EXECUTOR owns (§6.1); slot 0 (`time`) is never
+    // in the map.
+    if (target.control) {
       if (!controlTable) {
         onError && onError({ message: `setUniform: '${name}' is a control, but this executor predates getControlPtr — re-embed the executor with a current pngine, or run the payload on a newer runtime`, source: "set-uniform" });
         return false;
@@ -1223,40 +1328,65 @@ export function createCommandDispatcher(device, ctx) {
         onError && onError({ message: `setUniform: control '${name}' takes one finite number, got ${Array.isArray(value) ? "an array" : String(value)}`, source: "set-uniform" });
         return false;
       }
-      controlTable[info.slot] = value;
-      DEBUG && dbg && console.log(`[GPU] setUniform: control ${name} = ${value} @ slot ${info.slot}`);
+      controlTable[target.slot] = value;
+      DEBUG && dbg && console.log(`[GPU] setUniform: control ${name} = ${value} @ slot ${target.slot}`);
       return true;
     }
 
-    const buffer = buf[info.bufferId];
-    if (!buffer) {
-      onError && onError({ message: `setUniform: '${name}' names a buffer this payload never created`, source: "set-uniform" });
-      return false;
+    // One resolve + one pack, then the same bytes go to each selected member.
+    // Every selected buffer is checked before the first write, so a broken
+    // pool member cannot leave a half-applied pool.
+    const ids = target.members ?? [target.bufferId];
+    for (const id of ids) {
+      if (!buf[id]) {
+        onError && onError({ message: `setUniform: '${name}' names a buffer this payload never created`, source: "set-uniform" });
+        return false;
+      }
     }
 
-    // Convert value to typed array based on uniform type (array fields
-    // expand per-element at the wire-implied stride — see uniformToTypedArray)
-    const data = uniformToTypedArray(value, info.type, info.size, info.elemCount);
-    if (!data) {
-      onError && onError({ message: `setUniform: '${name}' could not be packed as ${uniformTypeName(info.type)}`, source: "set-uniform" });
-      return false;
+    let data;
+    if (uniformLayouts && uniformLayouts.state !== LAYOUT_ABSENT) {
+      // The block owns this payload's layout. There is no legacy fallback for
+      // a path it describes, and a path it does not describe is refused.
+      const packed = packThroughLayouts(uniformLayouts, target, name, value);
+      if (!packed.ok) {
+        onError && onError({ message: packed.message, source: "set-uniform", code: packed.code });
+        return false;
+      }
+      data = packed.bytes;
+    } else {
+      data = uniformToTypedArray(value, target.type, target.size, target.elemCount);
+      if (!data) {
+        onError && onError({ message: `setUniform: '${name}' could not be packed as ${uniformTypeName(target.type)}`, source: "set-uniform" });
+        return false;
+      }
     }
 
-    // Write to GPU buffer
-    device.queue.writeBuffer(buffer, info.offset, data);
-    DEBUG && dbg && console.log(`[GPU] setUniform: ${name} = ${Array.isArray(value) ? `[${value.join(',')}]` : value} @ buffer[${info.bufferId}]+${info.offset}`);
+    for (const id of ids) device.queue.writeBuffer(buf[id], target.offset, data);
+    DEBUG && dbg && console.log(`[GPU] setUniform: ${name} = ${Array.isArray(value) ? `[${value.join(',')}]` : value} @ buffer[${ids.join(',')}]+${target.offset}`);
     return true;
   }
 
   /**
-   * Set multiple uniforms at once.
-   * @param {Object} uniforms - Map of name -> value
-   * @returns {number} - Number of uniforms successfully written
+   * Set multiple uniforms at once. Each entry is either a shorthand value or
+   * the long form `{ value, poolIndex }`; `frameCounter` is the coming frame's
+   * counter, read out-of-band beside the render lock.
+   * @param {Object} uniforms - Map of name -> value | { value, poolIndex }
+   * @param {number} [frameCounter]
+   * @returns {number} - Number of resolved entries (not physical pool writes)
    */
-  function setUniforms(uniforms) {
+  function setUniforms(uniforms, frameCounter) {
+    const entries = Object.entries(uniforms);
+    // Validate every selector before the first write: a malformed long form
+    // must not leave a half-applied map behind it.
+    for (const [name, spec] of entries) {
+      const long = spec !== null && typeof spec === "object" && !Array.isArray(spec) && Object.hasOwn(spec, "value");
+      checkPoolIndex(name, long ? spec.poolIndex : undefined);
+    }
     let count = 0;
-    for (const [name, value] of Object.entries(uniforms)) {
-      if (setUniform(name, value)) count++;
+    for (const [name, spec] of entries) {
+      const long = spec !== null && typeof spec === "object" && !Array.isArray(spec) && Object.hasOwn(spec, "value");
+      if (setUniform(name, long ? spec.value : spec, long ? spec.poolIndex : undefined, frameCounter)) count++;
     }
     return count;
   }
@@ -1342,6 +1472,8 @@ export function createCommandDispatcher(device, ctx) {
     setOnQueryResult(fn) { onQueryResult = fn; },
     setOnTextureReadback(fn) { onTextureReadback = fn; },
     setUniformTable,
+    setUniformIdentities,
+    setUniformLayouts,
     setControlTable,
     setUniform,
     setUniforms,

@@ -1,0 +1,35 @@
+; VGPU-08 Slice B — same size AND alignment, different member layout, refuses.
+;
+; Both structs are 32 bytes at alignment 16, so a size-only (or size+alignment)
+; comparison accepts them. Their members do not agree: `First` puts a vec4f at
+; offset 0, `Second` puts it at offset 16. One synthesized buffer cannot carry
+; both member maps, so `auto_uniforms_layout_conflict` refuses and names the
+; member layouts.
+
+(shader-module :name first :code """
+struct First { a: vec4f, b: vec2f, c: vec2f }
+@group(0) @binding(0) var<uniform> f: First;
+
+@compute @workgroup_size(1) fn main() {
+  let v = f.a.x + f.b.x + f.c.x;
+  if (v > 1000.0) { return; }
+}
+""")
+
+(shader-module :name second :code """
+struct Second { a: vec2f, b: vec2f, c: vec4f }
+@group(0) @binding(0) var<uniform> s: Second;
+
+@compute @workgroup_size(1) fn main() {
+  let v = s.a.x + s.b.x + s.c.x;
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pFirst :layout auto (compute :module first :entry main))
+(compute-pipeline :name pSecond :layout auto (compute :module second :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name cFirst :pipeline pFirst :bind-groups [scene] (dispatch :workgroups [1]))
+(compute-pass :name cSecond :pipeline pSecond :bind-groups [scene] (dispatch :workgroups [1]))

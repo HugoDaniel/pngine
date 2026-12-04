@@ -7,6 +7,8 @@
 //   "gpu-error"    — WebGPU uncaptured error (validation/out-of-memory)
 //   "device-lost"  — the GPUDevice was lost (driver reset, TDR, eviction)
 
+import { PngineGPUError, PngineInitError, PngineShaderError } from "./errors.js";
+
 /**
  * @typedef {object} WorkerErrorMessage
  * @property {string} type
@@ -14,7 +16,8 @@
  * @property {number} [lineNum]   WGSL line, shader-error only
  * @property {number} [linePos]   WGSL column, shader-error only
  * @property {string} [context]   offending source line, shader-error only
- * @property {string} [source]    "validation" | "out-of-memory" | "device-lost"
+ * @property {string} [source]    "validation" | "out-of-memory" | "device-lost" | "init" | …
+ * @property {string} [code]      the underlying refusal's stable code (e.g. "malformed-image")
  */
 
 /**
@@ -23,7 +26,7 @@
  * They are part of the documented onError surface (see viewer-init.js), not
  * incidental — hence a named type rather than loose property writes.
  *
- * @typedef {Error & {lineNum?: number, linePos?: number, context?: string, source?: string}} PngineError
+ * @typedef {Error & {lineNum?: number, linePos?: number, context?: string, source?: string, code?: string}} PngineError
  */
 
 /**
@@ -36,33 +39,39 @@
 export function workerErrorFromMessage(data) {
   if (!data) return null;
   if (data.type === "error") {
-    return new Error(data.message);
+    // A worker "error" is the fatal path (init/load/draw). Preserve the typed
+    // halves worker-core now attaches: an INIT failure carries source "init"
+    // and the underlying code (a decoder's "malformed-image", …), so the host
+    // can tell a refused init from a generic worker exception.
+    if (data.source === "init") {
+      return new PngineInitError(/** @type {string} */ (data.message), { code: data.code });
+    }
+    const err = /** @type {PngineError} */ (new Error(data.message));
+    if (data.source !== undefined) err.source = data.source;
+    if (data.code !== undefined) err.code = data.code;
+    return err;
   }
   if (data.type === "shader-error") {
-    const err = /** @type {PngineError} */ (new Error(
+    return new PngineShaderError(
       `Shader compilation error at line ${data.lineNum}:${data.linePos}: ${data.message}`,
-    ));
-    err.name = "PngineShaderError";
-    err.lineNum = data.lineNum;
-    err.linePos = data.linePos;
-    err.context = data.context;
-    return err;
+      {
+        lineNum: /** @type {number} */ (data.lineNum),
+        linePos: /** @type {number} */ (data.linePos),
+        context: /** @type {string} */ (data.context),
+      },
+    );
   }
   if (data.type === "gpu-error") {
-    const err = /** @type {PngineError} */ (new Error(data.message));
-    err.name = "PngineGPUError";
-    err.source = data.source;
-    return err;
+    return new PngineGPUError(/** @type {string} */ (data.message), {
+      source: /** @type {string} */ (data.source),
+    });
   }
   // A device loss is a runtime GPU fault the host must be told about: the viewer
   // self-recovers (informational), but the dev profile stays passive until the
   // host calls restart(), so it must not stay console-only. Same shape as the
   // mini tier's device-lost surface (source "device-lost").
   if (data.type === "device-lost") {
-    const err = /** @type {PngineError} */ (new Error(data.message || "GPU device lost"));
-    err.name = "PngineGPUError";
-    err.source = "device-lost";
-    return err;
+    return new PngineGPUError(data.message || "GPU device lost", { source: "device-lost" });
   }
   return null;
 }

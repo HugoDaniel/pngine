@@ -1,0 +1,10 @@
+plugin-variant guard OK: core is 8867 B, full is 15801 B (they differ, as they must)
+  ok core: 8867 / 8868 B (1 B headroom)
+  ok render: 12127 / 12133 B (6 B headroom)
+  ok compute: 9156 / 9168 B (12 B headroom)
+  ok render-compute: 12416 / 12425 B (9 B headroom)
+  ok render-anim: 12127 / 12133 B (6 B headroom)
+  ok render-compute-anim: 12416 / 12425 B (9 B headroom)
+  ok render-wasm: 13000 / 13035 B (35 B headroom)
+  ok full: 15801 / 15823 B (22 B headroom)
+executor budget guard OK: 8 variant(s) within budget.

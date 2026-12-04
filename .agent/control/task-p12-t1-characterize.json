@@ -1,0 +1,104 @@
+{
+  "cli": {
+    "path": "/home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine",
+    "compileMs": [
+      106,
+      109,
+      110,
+      111,
+      113
+    ],
+    "medianMs": 110
+  },
+  "rootMtimeUnchanged": true,
+  "cacheHit": {
+    "coldSha": "609ee71a66a0cc9617106fc7288eea8f9304a123ed74200144ef9892d250d403",
+    "warmSha": "609ee71a66a0cc9617106fc7288eea8f9304a123ed74200144ef9892d250d403",
+    "coldMs": 138,
+    "warmMs": 0,
+    "npxCold": 1,
+    "npxWarm": 0
+  },
+  "dependencies": [
+    {
+      "kind": "wgsl-fragment",
+      "file": "frag.wgsl",
+      "warmSameAsCold": true,
+      "npxCallsDuringWarmEdit": 0,
+      "freshSeesEdit": true
+    },
+    {
+      "kind": "document",
+      "file": "base.sjon",
+      "warmSameAsCold": true,
+      "npxCallsDuringWarmEdit": 0,
+      "freshSeesEdit": true
+    },
+    {
+      "kind": "data-blob",
+      "file": "blob.bin",
+      "warmSameAsCold": true,
+      "npxCallsDuringWarmEdit": 0,
+      "freshSeesEdit": true
+    },
+    {
+      "kind": "package-fragment",
+      "file": "node_modules/@example/base/wgsl/base.wgsl",
+      "warmSameAsCold": true,
+      "npxCallsDuringWarmEdit": 0,
+      "freshSeesEdit": true
+    },
+    {
+      "kind": "wasm",
+      "file": "cube.wasm",
+      "warmSameAsCold": true,
+      "npxCallsDuringWarmEdit": 0,
+      "freshSeesEdit": true
+    }
+  ],
+  "options": {
+    "firstSha": "609ee71a66a0cc9617106fc7288eea8f9304a123ed74200144ef9892d250d403",
+    "secondSha": "609ee71a66a0cc9617106fc7288eea8f9304a123ed74200144ef9892d250d403",
+    "secondEqualsFirst": true,
+    "freshSecondSha": "ec616791698ff27e20f56a6d26468a73b67c910b2805ecbb9668ebb285ea5c2b",
+    "freshDiffers": true
+  },
+  "hotUpdate": {
+    "wgsl": {
+      "lookedUp": 0,
+      "invalidated": 0,
+      "returned": "undefined"
+    },
+    "sjonRoot": {
+      "lookedUp": 1,
+      "invalidated": 1,
+      "returned": "array(1)"
+    }
+  },
+  "tempFiles": {
+    "leakedAfterInvalidatedLoad": 1,
+    "leakedByOneColdCompile": [
+      "pngine-1795922822736-m72zyrg3rqj.png"
+    ]
+  },
+  "syncStall": {
+    "loadMs": 115,
+    "maxTimerGapMs": 115,
+    "ticks": 6
+  },
+  "launcher": {
+    "recognizesLegacyExtension": true,
+    "cliCompileLegacyExtension": {
+      "status": 4,
+      "stderr": "Error: '/home/agent/.hermes/cache/scratch/pngine-p12-t1-l1zeot/legacy.pngine' has no recognized extension (expected .sjon, .pngb, .png, .flac or .zip)"
+    },
+    "pluginAsksFor": "bin/pngine",
+    "npmBinIs": "bin/pngine.cjs",
+    "requireResolvePngine": "throws MODULE_NOT_FOUND",
+    "npxNoInstall": {
+      "status": 126,
+      "stderr": "sh: 1: /home/agent/.hermes/cache/scratch/pngine-p12-t1-l1zeot/project/main.sjon: Permission denied"
+    }
+  },
+  "tmpRoot": "/home/agent/.hermes/cache/scratch/pngine-p12-t1-l1zeot"
+}

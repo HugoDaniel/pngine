@@ -25,6 +25,9 @@
 ; vignette-and-tint pass over it. The draw graph is one stage over one geometry
 ; (the fan-out is not the point here); the pass graph is one fullscreen pass
 ; reading what the draw graph drew.
+;
+; See graph_compose_scoped.sjon for the same scene written with natural names
+; and qualified writes.
 
 (define :name COUNT :value 3)
 

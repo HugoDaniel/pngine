@@ -1,0 +1,76 @@
+== RED: remove the generator, keep the test
+node:internal/modules/esm/resolve:241
+    throw new ERR_MODULE_NOT_FOUND(
+          ^
+
+Error [ERR_MODULE_NOT_FOUND]: Cannot find module '/home/agent/worktrees/pngine50/pngine/scripts/measure-performance-facts.mjs' imported from /home/agent/worktrees/pngine50/pngine/tests/npm/performance-facts.test.js
+    at finalizeResolution (node:internal/modules/esm/resolve:241:11)
+    at moduleResolve (node:internal/modules/esm/resolve:846:10)
+    at defaultResolve (node:internal/modules/esm/resolve:973:11)
+    at #cachedDefaultResolve (node:internal/modules/esm/loader:708:20)
+    at #resolveAndMaybeBlockOnLoaderThread (node:internal/modules/esm/loader:728:38)
+    at ModuleLoader.resolveSync (node:internal/modules/esm/loader:766:56)
+    at #resolve (node:internal/modules/esm/loader:690:17)
+    at ModuleLoader.getOrCreateModuleJob (node:internal/modules/esm/loader:610:35)
+    at ModuleJob.syncLink (node:internal/modules/esm/module_job:277:33)
+    at ModuleJob.link (node:internal/modules/esm/module_job:389:17) {
+  code: 'ERR_MODULE_NOT_FOUND',
+  url: 'file:///home/agent/worktrees/pngine50/pngine/scripts/measure-performance-facts.mjs'
+}
+
+Node.js v26.10.0
+✖ tests/npm/performance-facts.test.js (71.705824ms)
+ℹ tests 1
+ℹ suites 0
+ℹ pass 0
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 88.739515
+
+✖ failing tests:
+
+test at tests/npm/performance-facts.test.js:1:1
+✖ tests/npm/performance-facts.test.js (71.705824ms)
+  'test failed'
+red-exit=1
+== restore generator: 7de442e842230c5510e9cb1ddb9b33d1d18add7535c0745c506336bfd8e0eb5c  scripts/measure-performance-facts.mjs
+restored sha: 7de442e842230c5510e9cb1ddb9b33d1d18add7535c0745c506336bfd8e0eb5c  scripts/measure-performance-facts.mjs
+cmp=identical
+== GREEN: targeted test after restore
+▶ known-count assertion
+  ✔ pins the live valid-corpus and headline counts (1.119954ms)
+  ✔ refuses a corpus whose document count differs (602.779642ms)
+  ✔ refuses a corpus whose pipeline or quality-knob headline moved (1763.36036ms)
+✔ known-count assertion (2369.38812ms)
+▶ countAuthoredForms
+  ✔ counts heads outside comments and strings, and inside nested forms (2.508093ms)
+✔ countAuthoredForms (2.889978ms)
+▶ buildFacts
+  ✔ measures payload size, WGSL text and the data section from the compiled PNGB (839.153386ms)
+  ✔ measures the CPU command stream from inspect --frames 0,1 (0.455915ms)
+  ✔ distinguishes instantiated pipelines from authored pipeline forms (0.345847ms)
+  ✔ counts authored controls, selects and step-group guards (0.308134ms)
+  ✔ measures a host control changing only predeclared work (0.255056ms)
+  ✔ collects the host-signal inventory with pinned file:line evidence (0.379929ms)
+✔ buildFacts (841.621252ms)
+▶ artifact render
+  ✔ renders exactly two measurement tables, the findings and the no-GPU remainder (844.352572ms)
+✔ artifact render (844.548403ms)
+▶ checkArtifact
+  ✔ skips when the generated artifact is absent (release cut) (4.591001ms)
+  ✔ stale-fails on a mutated line and passes again when restored (3341.213244ms)
+✔ checkArtifact (3345.978286ms)
+▶ committed artifact
+  ✔ is the VGPU-18 fact document with one row per known document (1.518881ms)
+✔ committed artifact (1.626154ms)
+ℹ tests 14
+ℹ suites 6
+ℹ pass 14
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 7522.354763
+green-exit=0

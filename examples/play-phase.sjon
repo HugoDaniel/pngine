@@ -1,0 +1,95 @@
+; play-phase - a static payload whose phase comes from the host's beforeDraw hook.
+;
+; The document declares ONE control, `phase`, and writes it through
+; `control-inputs` every frame, so the shader and the guard read the same slot.
+; Nothing here advances a clock or stores host state: the payload is static
+; until a host supplies a phase. That is the whole point of the playback hook -
+; the document does not need a custom RAF loop, a per-frame setUniform call, or
+; a recompile to animate.
+;
+; Drive it with the stock player:
+;
+;   const p = await pngine("play-phase.png", { canvas });
+;   play(p, {
+;     beforeDraw({ time }) {
+;       return { uniforms: { phase: 0.5 + 0.5 * Math.sin(time * Math.PI) } };
+;     },
+;   });
+;
+; The returned `uniforms` patch names the control, the frame's own
+; `control-inputs` write carries it to the shader, and the guard selects an arm
+; from the same value in the same draw. No custom requestAnimationFrame, no
+; host state serialized into the payload.
+;
+; The phase sweeps [0, 1): the guard shows the rising arm below 0.5 and the
+; falling arm otherwise. Both arms rotate and tint by the same phase, so a
+; changed value is visible in shape and colour together.
+
+(control :name phase)
+
+(shader-module :name m :code """
+struct Controls {
+  phase : f32,
+}
+@group(0) @binding(0) var<uniform> controls : Controls;
+
+struct VsOut {
+  @builtin(position) pos : vec4f,
+  @location(0) uv : vec2f,
+}
+
+@vertex fn vs(@builtin(vertex_index) i : u32) -> VsOut {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  let a = controls.phase * 6.28318530718;
+  let c = cos(a);
+  let s = sin(a);
+  let q = vec2f(p[i].x * c - p[i].y * s, p[i].x * s + p[i].y * c);
+  var out : VsOut;
+  out.pos = vec4f(q * 0.55, 0.0, 1.0);
+  out.uv = (p[i] + 1.0) * 0.5;
+  return out;
+}
+
+@fragment fn rise(in : VsOut) -> @location(0) vec4f {
+  let halo = smoothstep(0.65, 0.0, length(in.uv - vec2f(0.5, 0.5)));
+  return vec4f(0.15 + controls.phase + halo * 0.2, 0.45 + halo * 0.2, 0.9 - controls.phase, 1.0);
+}
+
+@fragment fn fall(in : VsOut) -> @location(0) vec4f {
+  let halo = smoothstep(0.65, 0.0, length(in.uv - vec2f(0.5, 0.5)));
+  return vec4f(0.9 - controls.phase, 0.2 + halo * 0.2, 0.15 + controls.phase + halo * 0.2, 1.0);
+}
+""")
+
+(buffer :name controlBuf :size 16 :usage [uniform copy-dst])
+(queue :name writeControls
+  (write-buffer :buffer controlBuf :offset 0 :data control-inputs))
+
+(bind-group-layout :name controlLayout
+  (entry :binding 0 :visibility [vertex fragment] (buffer :type uniform)))
+(pipeline-layout :name controlPipe :bind-group-layouts [controlLayout])
+
+(render-pipeline :name risePipe :layout controlPipe
+  (vertex :module m :entry vs)
+  (fragment :module m :entry rise
+    (color-target :format preferred-canvas-format)))
+(render-pipeline :name fallPipe :layout controlPipe
+  (vertex :module m :entry vs)
+  (fragment :module m :entry fall
+    (color-target :format preferred-canvas-format)))
+
+(bind-group :name g :layout controlLayout :group 0
+  (entry :binding 0 :buffer controlBuf))
+
+(render-pass :name rise :pipeline risePipe :bind-groups [g]
+  (color-attachment :view context-current-texture
+    :clear-value [0.02 0.02 0.04 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+(render-pass :name fall :pipeline fallPipe :bind-groups [g]
+  (color-attachment :view context-current-texture
+    :clear-value [0.02 0.02 0.04 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(step-group :name phaseArm :when phase :below 0.5 :perform [rise] :else [fall])
+
+(frame :name main :before [writeControls] :perform [phaseArm])

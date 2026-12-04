@@ -1,0 +1,10 @@
+sourceBytes: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (2.955919ms)
+payloadBytes: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (3.405691ms)
+payloadSha256: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (3.27495ms)
+capabilities: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (5.23299ms)
+entryPoints: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (4.544925ms)
+pipelineCount: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (3.933962ms)
+shaderCount: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (3.802942ms)
+controls: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (4.437091ms)
+uniforms: RED exit=1   ✖ copies every measured field from the report instead of re-deriving it (4.56895ms)
+restored: 64802 bytes byte-identical

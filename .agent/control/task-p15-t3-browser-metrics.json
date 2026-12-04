@@ -1,0 +1,97 @@
+{
+  "command": "node .agent/control/task-p15-t3-browser-probe.mjs",
+  "url": "http://127.0.0.1:5183/gallery.html",
+  "server": [
+    "VITE v7.3.7  ready in 242 ms",
+    "",
+    "  ➜  Local:   http://127.0.0.1:5183/"
+  ],
+  "browserConsole": [
+    "debug: [vite] connecting...",
+    "debug: [vite] connected.",
+    "debug: [vite] connecting...",
+    "debug: [vite] connected."
+  ],
+  "pageErrors": [],
+  "navigationErrors": [],
+  "requests": {
+    "firstVisitTotal": 5,
+    "allVisitsTotal": 162,
+    "byType": {
+      "document": 1,
+      "script": 3,
+      "fetch": 1
+    },
+    "fetchOrXhr": [
+      "http://127.0.0.1:5183/gallery.json"
+    ],
+    "jsonPaths": [
+      "/gallery.json"
+    ]
+  },
+  "before": {
+    "nodes": 9519,
+    "listeners": {
+      "added": 14,
+      "removed": 0,
+      "active": 14
+    },
+    "coverage": "real renders available for 76 of 228 documents; the rest show their payload facts without a picture",
+    "summary": "228 entries · 76 committed real renders · 152 unavailable"
+  },
+  "observed": {
+    "entries": 228,
+    "entriesWithImage": 76,
+    "images": 76,
+    "loadedImages": 76,
+    "brokenImages": [],
+    "unavailableLabels": 152,
+    "unavailableWithoutImage": 152,
+    "capabilityBadges": 2052,
+    "nodesAfterScroll": 9519,
+    "listenersAfterScroll": {
+      "added": 14,
+      "removed": 0,
+      "active": 14
+    },
+    "firstEntry": "alpha_to_coverage",
+    "lastEntry": "wgsl_hygiene",
+    "firstPayload": "3,890 B",
+    "firstCapabilities": 9
+  },
+  "afterNavigation": {
+    "nodes": 9519,
+    "listeners": {
+      "added": 14,
+      "removed": 0,
+      "active": 14
+    }
+  },
+  "checks": {
+    "coverage sentence is the index sentence": true,
+    "228 entries rendered": true,
+    "every committed entry has an image": true,
+    "all committed images loaded": true,
+    "no broken image": true,
+    "every unavailable entry explains itself": true,
+    "no unavailable entry has an image": true,
+    "9 capability badges per entry": true,
+    "scroll leaves the DOM node count unchanged": true,
+    "scroll leaves the listener count unchanged": true,
+    "navigation returns the same DOM size": true,
+    "listeners do not accumulate across navigation": true,
+    "exactly one fetch/xhr, for gallery.json": true,
+    "gallery.json is the only .json request": true,
+    "no page errors": true,
+    "no console errors": true
+  },
+  "expected": {
+    "documents": 228,
+    "committed": 76,
+    "unavailable": 152,
+    "surfaces": 9,
+    "coverage": "real renders available for 76 of 228 documents; the rest show their payload facts without a picture"
+  },
+  "screenshot": "/home/agent/worktrees/pngine50/pngine/.agent/control/task-p15-t3-gallery-page.png",
+  "pixelClaim": "none — only HTTP load + naturalWidth > 0"
+}

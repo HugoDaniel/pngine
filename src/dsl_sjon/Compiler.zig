@@ -34,8 +34,19 @@ comptime {
 
 const bytecode = @import("bytecode");
 const executor = @import("executor");
+const types = @import("types");
 
 const Emitter = @import("Emitter.zig").Emitter;
+/// The compile-time uniform identity table (VGPU-05 Task 1). Public so CLI
+/// code can name `identity.Table` without reaching into a private import.
+pub const identity = @import("identity.zig");
+/// Reader-side WGSL `enable` scanning: the SAME scanner the compiler uses to
+/// record features, exposed so `inspect --json` can report a payload's
+/// features without a second parsing rule that could drift. Callers own the
+/// sink (a `WgslFeatureList`) and free it with `deinit`; the scanner appends
+/// deduplicated names in insertion order.
+pub const scanWgslFeatures = Emitter.scanWgslFeatures;
+pub const WgslFeatureList = Emitter.FeatureList;
 /// PNGine's own lowering hooks, reachable by a caller that supplies its own
 /// registry (ask P6). Supported surface: the `pass_v1` / `init_v1` / `draw_v1`
 /// values and `buildRegistry`; every other `pub` decl in the module is
@@ -175,6 +186,59 @@ pub const Compiler = struct {
         /// never re-parses the 83 KB manifest. Null (CLI, golden, tests) preloads a
         /// per-call schema owned by the internal `Validated` and freed with it.
         schema_cache: ?*const PreloadedSchema = null,
+        /// Optional caller-owned record of what this compile actually needed:
+        /// the opcodes emitted (from the emitter's one write chokepoint), every
+        /// file resolved (WGSL/data in the Emitter, imports in
+        /// `document_import`), and the WGSL features the shipped modules
+        /// enable. Null on every caller that does not ask — the compile then
+        /// allocates nothing and writes no extra byte, so a non-asking caller
+        /// is byte-identical to before.
+        compile_info: ?*CompileInfo = null,
+    };
+
+    /// The resolved-package report type, re-exported for the CLI.
+    pub const PackageList = @import("Emitter.zig").PackageList;
+
+    /// Facts about one successful (or failed) compile, for a caller that asks
+    /// via `Options.compile_info`. Every slice is owned by the caller's
+    /// allocator; `deinit` is the single teardown, and it is safe on a partial
+    /// list left by a failed compile.
+    pub const CompileInfo = struct {
+        /// Every opcode the emitter wrote. See `bytecode.emitter.OpcodeSet`.
+        opcodes: bytecode.emitter.OpcodeSet = .empty,
+        /// Every file the compile resolved, by `(kind, resolved path)`.
+        dependencies: file_resolver.DependencyList = .empty,
+        /// Every installed package instance this compile resolved, in
+        /// dependency post-order: `(name, exact version, computed integrity,
+        /// install root)`. The resolver slice's "what was linked" record.
+        packages: PackageList = .empty,
+        /// WGSL `enable` feature names used by the shipped shader modules.
+        features: Emitter.FeatureList = .empty,
+        /// VGPU-05 Task 1: the compile-time uniform identity table (qualified
+        /// names, bare-name ambiguities, typed layout conflicts and the separate
+        /// control namespace). Built by the emitter unconditionally; ownership
+        /// moves here when this CompileInfo is requested, so a caller that never
+        /// asks pays nothing at the boundary. Empty until the emitter hands the
+        /// table over: a parse/validation reject or a failure earlier in
+        /// `Emitter.run` leaves nothing here; once `run` succeeds, ownership
+        /// moves BEFORE `Builder.finalize` can fail, so a finalize
+        /// out-of-memory still leaves the table here.
+        identity: identity.Table = .{},
+        /// VGPU-02 R63: the selection facts this payload's forms chose. Some
+        /// capability sub-classes own no opcode (the 20-byte frame-inputs
+        /// write, an omitted-`:size` dynamic texture write, a second frame),
+        /// so the opcode set alone cannot reach their rows. Recorded from the
+        /// walk beside the opcode set and the identity table; a caller that
+        /// never asks pays nothing and no payload byte changes.
+        selection_facts: types.SelectionFactSet = .initEmpty(),
+
+        pub fn deinit(self: *CompileInfo, gpa: Allocator) void {
+            self.dependencies.deinit(gpa);
+            self.packages.deinit(gpa);
+            self.features.deinit(gpa);
+            self.identity.deinit();
+            self.* = .{};
+        }
     };
 
     /// Result of compilation with plugin detection and variant selection. Same
@@ -258,6 +322,9 @@ pub const Compiler = struct {
             .io = options.io,
             .resolver = options.resolver,
             .needs = options.needs,
+            .dependencies = if (options.compile_info) |info| &info.dependencies else null,
+            .features = if (options.compile_info) |info| &info.features else null,
+            .selection_facts = if (options.compile_info) |info| &info.selection_facts else null,
             .validate_shaders = options.validate_shaders or options.lint_shaders,
         });
         em.lint_shaders = options.lint_shaders;
@@ -277,6 +344,11 @@ pub const Compiler = struct {
         var em = initEmitter(gpa, &v.result, options, v.source, v.composedPtr());
         defer em.deinit();
         try em.run();
+        if (options.compile_info) |info| {
+            info.opcodes = em.builder.getEmitter().opcodes_used;
+            info.identity = em.takeIdentityTable();
+            em.copyPackageReport(&info.packages) catch return error.OutOfMemory;
+        }
         const pngb = em.builder.finalize(gpa) catch return error.OutOfMemory;
         // A successful compile always yields a well-formed header. finalize()
         // returning short/unmagicked bytes with no error would otherwise reach
@@ -295,6 +367,11 @@ pub const Compiler = struct {
         var em = initEmitter(gpa, &v.result, options, v.source, v.composedPtr());
         defer em.deinit();
         try em.run();
+        if (options.compile_info) |info| {
+            info.opcodes = em.builder.getEmitter().opcodes_used;
+            info.identity = em.takeIdentityTable();
+            em.copyPackageReport(&info.packages) catch return error.OutOfMemory;
+        }
 
         // Definitive plugin set: the union of every EMITTED opcode's requirement
         // (bytecode/emitter.zig accumulates it in `plugins_used`). This replaced a
@@ -318,7 +395,16 @@ pub const Compiler = struct {
         defer if (executor_wasm != null and !executor_is_fallback) gpa.free(executor_wasm.?);
         if (options.embed_executor) {
             if (options.executors_dir) |dir| {
-                executor_wasm = readExecutorWasm(gpa, options.io, dir, variant.name) catch null;
+                executor_wasm = readExecutorWasm(
+                    gpa,
+                    options.io,
+                    dir,
+                    variant.name,
+                    if (options.compile_info) |info| &info.dependencies else null,
+                ) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => null,
+                };
             }
             if (executor_wasm == null) {
                 if (options.resolve_executor) |resolve| {
@@ -497,6 +583,7 @@ pub const Compiler = struct {
         var opts: document_import.Options = .{
             .diag = options.diag,
             .needs = options.needs,
+            .dependencies = if (options.compile_info) |info| &info.dependencies else null,
             .root_path = rootRelativePath(options),
         };
         if (options.resolver) |r| {
@@ -652,7 +739,13 @@ pub const Compiler = struct {
     /// on wasm32-freestanding (io == null) it returns `FileReadError` immediately
     /// and the caller falls back to `embedded_executor_wasm`. Vendored verbatim
     /// from `src/dsl/Compiler.zig` so the SJON path embeds identically.
-    fn readExecutorWasm(gpa: Allocator, io: ?std.Io, executors_dir: []const u8, variant_name: []const u8) Error![]u8 {
+    fn readExecutorWasm(
+        gpa: Allocator,
+        io: ?std.Io,
+        executors_dir: []const u8,
+        variant_name: []const u8,
+        dependencies: ?*file_resolver.DependencyList,
+    ) Error![]u8 {
         // No filesystem on wasm32-freestanding: `std.Io.Dir.cwd()` references posix
         // AT/IOV_MAX, absent there. Comptime-gated (matches Emitter.readDataFile) so
         // the IO body below is pruned off-host and the caller falls back to
@@ -706,6 +799,24 @@ pub const Compiler = struct {
 
         // Post-condition: read complete file
         std.debug.assert(bytes_read == size);
+
+        // The executor WASM is an input when it is embedded, so the manifest
+        // must see the bytes this read handed over. Its path is relative to the
+        // process cwd, not the document's directory, so it is recorded as an
+        // absolute path and the manifest leaves it un-rebased.
+        if (dependencies) |deps| {
+            const abs = blk: {
+                if (std.fs.path.isAbsolute(path)) break :blk gpa.dupe(u8, path) catch return error.OutOfMemory;
+                var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
+                const cwd_len = std.process.currentPath(io_ctx, &cwd_buf) catch return error.OutOfMemory;
+                break :blk std.fs.path.resolve(gpa, &.{ cwd_buf[0..cwd_len], path }) catch return error.OutOfMemory;
+            };
+            defer gpa.free(abs);
+            deps.add(gpa, .data, abs, wasm) catch {
+                gpa.free(wasm);
+                return error.OutOfMemory;
+            };
+        }
 
         return wasm;
     }
@@ -1040,5 +1151,7 @@ const p6_sugar_doc: [:0]const u8 =
     \\(shader-module :name initShader :code "@compute @workgroup_size(64) fn main() {}")
     \\(buffer :name parts :size 1024 :usage [vertex storage] :pool 2)
     \\(init :name spawn :buffer parts :module initShader :workgroups [16])
-    \\(frame :name main :init [spawn] :perform [spawn])
+    \\; VGPU-09 refuses a step in both :init and :perform, so this pin keeps
+    \\; the init-only shape; the lowering itself is what the test measures.
+    \\(frame :name main :init [spawn] :perform [])
 ;

@@ -1,0 +1,12 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✔ import_first: line 1 is the authored line, named as fragment 'a' (1495.398392ms)
+  ✔ import_last: line 3 is the authored line, named as fragment 'a' (531.739949ms)
+✔ VGPU-13 origin edges: first and last line of every source kind (2068.328604ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2199.325827

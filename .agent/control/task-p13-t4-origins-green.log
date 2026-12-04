@@ -1,0 +1,23 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✔ sjon_root_first: line 1 is the authored line, named as shader-module 'm' (505.136177ms)
+  ✔ sjon_root_last: line 3 is the authored line, named as shader-module 'm' (494.948007ms)
+  ✔ inline_fragment_first: line 1 is the authored line, named as fragment 'a' (515.829999ms)
+  ✔ inline_fragment_last: line 3 is the authored line, named as fragment 'a' (505.599086ms)
+  ✔ file_fragment_first: line 1 is the authored line, named as file './lib/first.wgsl' (518.456311ms)
+  ✔ file_fragment_last: line 2 is the authored line, named as file './lib/last.wgsl' (507.576155ms)
+  ✔ import_first: line 1 is the authored line, named as fragment 'a' (509.49735ms)
+  ✔ import_last: line 3 is the authored line, named as fragment 'a' (512.692171ms)
+  ✔ package_origin_first: line 1 is the authored line, named as file 'node_modules/@example/broken/wgsl/first.wgsl' (507.416358ms)
+  ✔ package_origin_last: line 2 is the authored line, named as file 'node_modules/@example/broken/wgsl/last.wgsl' (501.902248ms)
+✔ VGPU-13 origin edges: first and last line of every source kind (5108.950969ms)
+▶ VGPU-13 mangled-name legibility
+  ✔ a post-hygiene error names the generated name the author can find in --extract-wgsl (281.154275ms)
+✔ VGPU-13 mangled-name legibility (281.360168ms)
+ℹ tests 11
+ℹ suites 2
+ℹ pass 11
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 5509.583883

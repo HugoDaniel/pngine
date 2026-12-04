@@ -1,0 +1,38 @@
+; VGPU-08 Slice B — the narrow, complete `:auto-uniforms` derivation.
+;
+; The module reflects exactly one fixed-size uniform at @group(0) @binding(0),
+; both entry points reach it, and no explicit entry claims it. `:auto-uniforms`
+; synthesizes the ordinary buffer and bind-group entry the hand twin
+; (examples/inferred_uniforms_hand.sjon) writes out:
+;
+;   (buffer :name auto_uniforms__g0_b0 :size 64 :usage [uniform copy-dst])
+;   (entry :binding 0 :buffer auto_uniforms__g0_b0)
+;
+; The buffer's name is the deterministic convention `auto_uniforms__g<group>_b<binding>`
+; and its size/usage are the reflected struct's exact layout size and
+; [uniform copy-dst]. The two documents compile to the same payload byte for
+; byte — this key is pure emitter inference, not a lowering hook.
+
+(shader-module :name code :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
+  return cam.m * vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(0.0, 0.0, 0.0, 1.0); }
+""")
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

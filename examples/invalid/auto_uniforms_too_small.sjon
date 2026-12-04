@@ -1,0 +1,22 @@
+; Invalid: a uniform binding below WebGPU's 16-byte uniform floor.
+;
+; A scalar `var<uniform> u: f32` reflects a 4-byte layout. A uniform buffer
+; binding smaller than 16 bytes is not creatable on WebGPU, so the synthesized
+; buffer would be invalid; `:auto-uniforms` refuses at the slot and asks for
+; an explicit entry instead.
+
+(shader-module :name code :code """
+@group(0) @binding(0) var<uniform> u: f32;
+
+@compute @workgroup_size(1) fn main() {
+  if (u > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

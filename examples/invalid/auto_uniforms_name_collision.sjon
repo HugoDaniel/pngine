@@ -1,0 +1,26 @@
+; VGPU-08 Slice B — the generated name collides across form KINDS.
+;
+; SJON names are one namespace across every named form, whatever kind declares
+; them. Here an authored texture already owns the deterministic synthetic
+; spelling `auto_uniforms__g0_b0`; inference would create a buffer with the same
+; name. The collision check must consult the whole source namespace, not only
+; `tables.buffers`, and refuse with `auto_uniforms_name_collision`.
+
+(texture :name auto_uniforms__g0_b0 :size [4 4] :format rgba8unorm :usage [texture-binding])
+
+(shader-module :name code :code """
+struct Params { v: vec4f }
+@group(0) @binding(0) var<uniform> p: Params;
+
+@compute @workgroup_size(1) fn main() {
+  if (p.v.x > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name cp :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :layout cp :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline cp :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

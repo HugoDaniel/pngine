@@ -75,6 +75,163 @@ pub const ReadError = error{
 /// might run out of memory.
 pub const NormaliseError = error{InvalidPath};
 
+/// What a resolved file is for, in the one vocabulary `validate --json` prints.
+///
+/// The three kinds are the only reasons a document names a file: it imports
+/// another document, it assembles WGSL text, or it carries data bytes (a
+/// `(data … :file)`, a blob, a WASM module, a `(pass … :file)` — every read
+/// that is not source composition or shader text).
+pub const DependencyKind = enum { import, wgsl, data };
+
+/// SHA-256 of bytes a compile actually handed over. Public because the CLI
+/// manifest records the same digest and must not grow a second hash rule.
+pub fn sha256(bytes: []const u8) [32]u8 {
+    var out: [32]u8 = undefined;
+    std.crypto.hash.sha2.Sha256.hash(bytes, &out, .{});
+    return out;
+}
+
+/// One file the compiler actually read, by its RESOLVED path.
+pub const Dependency = struct {
+    kind: DependencyKind,
+    /// Normalised (`file_resolver.normalise`) and owned by the list.
+    path: []u8,
+    /// SHA-256 over the bytes this read handed over — the value a manifest
+    /// watches. Recorded at the read seam, never by a later re-read.
+    sha256: [32]u8 = [_]u8{0} ** 32,
+    /// Byte length of the same read.
+    size: u32 = 0,
+    /// Package identity for a file read out of an installed package, else null.
+    /// The root-relative `path` alone is unique, but the ruling requires the
+    /// report KEY to carry the instance and the package-relative source path,
+    /// because two packages may contain the same `wgsl/noise.wgsl`.
+    package_name: ?[]u8 = null,
+    package_version: ?[]u8 = null,
+    package_integrity: ?[]u8 = null,
+    package_path: ?[]u8 = null,
+};
+
+/// Every file one compile resolved, in first-read order, deduplicated by
+/// `(kind, path)`.
+///
+/// THE recording point is the read seam: `Emitter.readFile` for WGSL/data and
+/// `document_import.resolveImport` for imports, so a path is listed only when
+/// its bytes were actually handed over. A failed read is a source error the
+/// caller already reports; it never adds a half-recorded entry.
+///
+/// Caller-owned and optional: a compile that does not ask pays one null check
+/// per read. The paths borrow nothing — they are copied, so the list outlives
+/// the Emitter and the composition.
+pub const DependencyList = struct {
+    pub const empty: DependencyList = .{};
+
+    items: std.ArrayListUnmanaged(Dependency) = .empty,
+
+    /// Record one successful read. `path` is normalised for storage, so the
+    /// document's spelling (`./lib/x.wgsl`) and the resolver's (`lib/x.wgsl`)
+    /// print as one answer; `(kind, path)` duplicates are ignored.
+    ///
+    /// `bytes` are the bytes the caller was handed, not a later re-read: the
+    /// digest and size are the read's own.
+    pub fn add(self: *DependencyList, gpa: Allocator, kind: DependencyKind, path: []const u8, bytes: []const u8) error{OutOfMemory}!void {
+        return self.addHashed(gpa, kind, path, sha256(bytes), @intCast(bytes.len));
+    }
+
+    /// The hash-first form, for a caller whose bytes have already been hashed
+    /// (the package resolver keeps a manifest digest across its own flush).
+    pub fn addHashed(
+        self: *DependencyList,
+        gpa: Allocator,
+        kind: DependencyKind,
+        path: []const u8,
+        digest: [32]u8,
+        size: u32,
+    ) error{OutOfMemory}!void {
+        std.debug.assert(path.len > 0);
+        var buf: [MAX_PATH]u8 = undefined;
+        // The read that got here already normalised the path; the fallback is
+        // for a caller recording a path it has not read through the seam.
+        const clean = normalise(path, &buf) catch path;
+        for (self.items.items) |d| {
+            if (d.kind == kind and std.mem.eql(u8, d.path, clean)) return;
+        }
+        const owned = try gpa.dupe(u8, clean);
+        errdefer gpa.free(owned);
+        try self.items.append(gpa, .{ .kind = kind, .path = owned, .sha256 = digest, .size = size });
+    }
+
+    /// Record a package-owned read: the same `(kind, root-relative path)` list
+    /// plus the instance identity and the manifest-relative source path.
+    pub fn addPackage(
+        self: *DependencyList,
+        gpa: Allocator,
+        kind: DependencyKind,
+        path: []const u8,
+        bytes: []const u8,
+        package_name: []const u8,
+        package_version: []const u8,
+        package_integrity: []const u8,
+        package_path: []const u8,
+    ) error{OutOfMemory}!void {
+        return self.addPackageHashed(gpa, kind, path, sha256(bytes), @intCast(bytes.len), package_name, package_version, package_integrity, package_path);
+    }
+
+    /// The hash-first form of `addPackage`, for a manifest whose bytes are no
+    /// longer held when the Emitter flushes its dependency report.
+    pub fn addPackageHashed(
+        self: *DependencyList,
+        gpa: Allocator,
+        kind: DependencyKind,
+        path: []const u8,
+        digest: [32]u8,
+        size: u32,
+        package_name: []const u8,
+        package_version: []const u8,
+        package_integrity: []const u8,
+        package_path: []const u8,
+    ) error{OutOfMemory}!void {
+        std.debug.assert(path.len > 0);
+        std.debug.assert(package_name.len > 0);
+        var buf: [MAX_PATH]u8 = undefined;
+        const clean = normalise(path, &buf) catch path;
+        for (self.items.items) |d| {
+            if (d.kind == kind and std.mem.eql(u8, d.path, clean)) return;
+        }
+        const owned = try gpa.dupe(u8, clean);
+        errdefer gpa.free(owned);
+        const n = try gpa.dupe(u8, package_name);
+        errdefer gpa.free(n);
+        const v = try gpa.dupe(u8, package_version);
+        errdefer gpa.free(v);
+        const i = try gpa.dupe(u8, package_integrity);
+        errdefer gpa.free(i);
+        const pp = try gpa.dupe(u8, package_path);
+        errdefer gpa.free(pp);
+        try self.items.append(gpa, .{
+            .kind = kind,
+            .path = owned,
+            .sha256 = digest,
+            .size = size,
+            .package_name = n,
+            .package_version = v,
+            .package_integrity = i,
+            .package_path = pp,
+        });
+    }
+
+    pub fn deinit(self: *DependencyList, gpa: Allocator) void {
+        for (self.items.items) |d| {
+            gpa.free(d.path);
+            if (d.package_name) |s| gpa.free(s);
+            if (d.package_version) |s| gpa.free(s);
+            if (d.package_integrity) |s| gpa.free(s);
+            if (d.package_path) |s| gpa.free(s);
+        }
+        self.items.deinit(gpa);
+        self.* = .empty;
+    }
+};
+
 /// A source of bytes for a path written in a document.
 pub const FileResolver = struct {
     ctx: *anyopaque,

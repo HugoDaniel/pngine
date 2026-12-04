@@ -1,0 +1,13 @@
+== backup: e259216a0116b9689ab98b6f0c1e766dc74f82a174f6d1f8dac626316f36048d  docs/plans/vgpu/18-performance-facts.md
+== mutate one measured cell
+mutated line:
+146:| examples/simple_triangle.sjon | ok | 1033 | 631 | 327 | 508 | 5 / 5 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 |
+== check after mutation
+stale: docs/plans/vgpu/18-performance-facts.md: stale at line 146 (committed "| examples/simple_triangle.sjon | ok | 1033 | 631 | 327 | 508 | 5 / 5 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 |", measured "| examples/simple_triangle.sjon | ok | 1032 | 631 | 327 | 508 | 5 / 5 | 1 | 0 | 1 | 0 | 1 | 1 | 0 | 0 | 0 |"); regenerate with node scripts/measure-performance-facts.mjs --regen
+check-after-mutation-exit=1
+== restore
+restored sha: e259216a0116b9689ab98b6f0c1e766dc74f82a174f6d1f8dac626316f36048d  docs/plans/vgpu/18-performance-facts.md
+cmp=identical
+== check after restore
+performance facts are current
+check-after-restore-exit=0

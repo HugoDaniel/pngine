@@ -41,6 +41,7 @@ const Call = mock_gpu.Call;
 const CallType = mock_gpu.CallType;
 const Dispatcher = pngine.Dispatcher;
 const Cmd = pngine.command_buffer.Cmd;
+const capabilities = pngine.capabilities;
 const call_split = @import("call_split.zig");
 
 // 2 since spec/09 step D: begin_render_pass became 0x53 with an f32 clear
@@ -76,6 +77,13 @@ pub const Diag = struct {
     /// limits, §5.3b) — named directly since it isn't a CallType. render.zig's
     /// refusal printer prefers this over `unsupported` when set.
     unsupported_feature: ?[]const u8 = null,
+    /// The registry requirement this refusal enforces. Every refusing arm sets
+    /// it to the row the document actually reaches (`device.limits`,
+    /// `queue.runtime-uniforms.frame-indexes`, the offending command's own
+    /// row, or the explicit `resource.bind-group-layout` row a tagged layout
+    /// demands), so the message and `schema/surface-capabilities.json` read
+    /// one id.
+    requirement: ?[]const u8 = null,
 };
 
 pub const FlatPayload = struct {
@@ -115,7 +123,10 @@ pub fn flattenPayload(gpa: Allocator, bytecode: []const u8, diag: ?*Diag) Flatte
     // refuse the pNGf export loudly rather than ship a player that silently
     // ignores the required limits.
     if (module.limits.count() > 0) {
-        if (diag) |d| d.unsupported_feature = "device requiredLimits";
+        if (diag) |d| {
+            d.unsupported_feature = "device requiredLimits";
+            d.requirement = capabilities.REQUIREMENTS[capabilities.device_limits_index].id;
+        }
         return FlattenError.UnsupportedByMini;
     }
 
@@ -198,6 +209,9 @@ pub fn splitInitFromFrame(calls: []const Call, diag: ?*Diag) FlattenError!usize 
         if (diag) |d| {
             d.unsupported = calls[i].call_type;
             d.unsupported_feature = "a resource created after the frame's first pass command";
+            // The refusal is about the resource this create command would
+            // create, so its requirement is the create command's own row.
+            d.requirement = capabilities.requirementIdForOpcodeName(@tagName(calls[i].call_type));
         }
         return FlattenError.UnsupportedByMini;
     }
@@ -222,6 +236,16 @@ fn serializeRange(
             if (err == error.UnsupportedByMini) if (diag) |d| {
                 d.unsupported = call.call_type;
                 d.unsupported_feature = featureNameFor(call.call_type);
+                // A tagged `create_bind_group` (one naming an explicit
+                // `(bind-group-layout …)`) refuses that layout capability, not
+                // the bind group: the group's row says `supported` on mini and
+                // would misname the refusal. Every other command's row is its
+                // own.
+                d.requirement = if (call.call_type == .create_bind_group and
+                    pngine.opcodes.layoutIdIsBindGroupLayout(call.params.create_bind_group.layout_id))
+                    capabilities.REQUIREMENTS[capabilities.resource_bind_group_layout_index].id
+                else
+                    capabilities.requirementIdForOpcodeName(@tagName(call.call_type));
             };
             return err;
         };
@@ -310,11 +334,16 @@ fn injectUniformWrites(
         // `pngine-frame-inputs` window would therefore lose its frame index
         // SILENTLY, reading 0 every frame. Refuse the export instead; the
         // viewer runtime honours the size.
-        if (op == .write_time_uniform and r3.value > 16) {
+        if (op == .write_time_uniform and pngine.types.selection_facts.timeUniformSelectsFrameIndexes(r3.value)) {
             // No `unsupported` CallType: these two opcodes never reach the
             // call log (that is why this walk exists), so there is no call
             // type to name. The feature string carries the whole sentence.
-            if (diag) |d| d.unsupported_feature = "`pngine-frame-inputs` (the minimal player writes a fixed 16-byte time block, so the frame index would silently read 0)";
+            if (diag) |d| {
+                d.unsupported_feature = "`pngine-frame-inputs` (the minimal player writes a fixed 16-byte time block, so the frame index would silently read 0)";
+                // The refused capability is the 20-byte frame-index sub-class,
+                // not the fixed-size time row the bare opcode name resolves to.
+                d.requirement = capabilities.REQUIREMENTS[capabilities.runtime_uniforms_frame_indexes_index].id;
+            }
             return FlattenError.UnsupportedByMini;
         }
         try cmds.append(gpa, @intFromEnum(cmd));
@@ -574,6 +603,7 @@ fn serializeCall(
         // table to read, so a write of them is functionality it cannot
         // express — same refusal class as the rest of this arm.
         .write_controls,
+        // no-requirement: serializeRange's catch attributes each captured call to its own opcode row (document.empty for a reserved one).
         => return error.UnsupportedByMini,
     }
     // A serialized call is at least its opcode byte: mini reads the stream
@@ -646,6 +676,7 @@ fn serializeResourceCall(
             // mini learns create_bind_group_layout, where the refusal above would
             // vanish and this one would be the only thing standing between a tagged id
             // and the wrong layout. Decision 2 / pitfall 58. §339.
+            // no-requirement: serializeRange's catch attributes this tagged layout to resource.bind-group-layout.
             if (pngine.opcodes.layoutIdIsBindGroupLayout(p.layout_id)) return error.UnsupportedByMini;
             const offset = try resolveData(gpa, ctx, p.entry_data_id);
             const data = ctx.module.data.get(@enumFromInt(p.entry_data_id));

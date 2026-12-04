@@ -17,6 +17,8 @@
 //! │     bit 5: has_control_names        │
 //! │     bit 6: has_guards               │
 //! │     bit 7: has_texture_names        │
+//! │     bit 8: has_uniform_identity     │
+//! │     bit 9: has_layout_block          │
 //! │   plugins: u8 (PluginSet bitfield)  │
 //! │   reserved: [3]u8 = limits offset   │
 //! │     (u24 LE when bit 2 set, else 0) │
@@ -56,6 +58,13 @@
 //! - Version must be 0, or 1 for an executor-less guarded payload (D6)
 //! - Offsets point to valid positions within the file
 //! - If has_embedded_executor, executor_offset and executor_length are valid
+//! - The uniform identity block, when bit 8 is set, sits in the uniform-table
+//!   section's tail, after the legacy name blocks; its own declared length
+//!   bounds it and trailing bytes after it are ignored (VGPU-05 Task 2b).
+//! - The general layout block, when bit 9 is set, follows the identity block
+//!   in the same tail (or starts at the legacy cursor when bit 8 is clear);
+//!   its own declared length bounds it and trailing bytes after it are ignored
+//!   (VGPU-06 Task 3).
 
 const std = @import("std");
 const assert = std.debug.assert;
@@ -69,6 +78,8 @@ const animation_table_mod = @import("animation_table.zig");
 const AnimationTable = animation_table_mod.AnimationTable;
 const limits_table_mod = @import("limits_table.zig");
 const LimitsTable = limits_table_mod.LimitsTable;
+const identity_section = @import("identity_section.zig");
+const layout_section = @import("layout_section.zig");
 
 /// Shared empty limits table for the common no-limits serialize path (default
 /// for `SerializeOptions.limits`) — keeps limit-less output byte-identical.
@@ -188,8 +199,24 @@ pub const Flags = packed struct(u16) {
     /// blocks: every pre-block reader is count-bounded and ignores these
     /// bytes; clear → no block, byte-identical output. No offset needed.
     has_texture_names: bool = false,
-    /// Reserved for future use.
-    reserved: u8 = 0,
+    /// The uniform-table section carries the additive, host-only uniform
+    /// identity block in its tail, after the legacy name blocks (VGPU-05
+    /// Task 2b). Bit 8 — the first bit of what used to be the spare `reserved`
+    /// byte; that byte's remaining bits stay reserved. Clear → no block and
+    /// byte-identical output. The shipping executor never reads it; a
+    /// pre-block reader stops at the last count it knows and ignores the
+    /// unknown tail. Where it starts is the legacy uniform parser's own cursor,
+    /// not a header offset. See identity_section.zig.
+    has_uniform_identity: bool = false,
+    /// The uniform-table section ALSO carries the additive, host-only general
+    /// layout block after the identity block (VGPU-06 Task 3). Bit 9 — the
+    /// second bit of the old reserved byte. Clear → no block and byte-identical
+    /// output. The block is self-contained (its own name pool) and bounded by
+    /// its declared length; the shipping executor never reads it, and a
+    /// pre-block reader ignores the tail. See layout_section.zig.
+    has_layout_block: bool = false,
+    /// Reserved for future use (bits 10-15).
+    reserved: u6 = 0,
 };
 
 /// PNGB file header (v0, 40 bytes).
@@ -232,6 +259,10 @@ pub const Header = extern struct {
     comptime {
         // Verify header is exactly 40 bytes
         assert(@sizeOf(Header) == HEADER_SIZE);
+        // Flags grew into the spare `reserved` byte in place (bit 8); the
+        // 2-byte wire field is unchanged.
+        assert(@bitSizeOf(Flags) == 16);
+        assert(@sizeOf(Flags) == 2);
     }
 
     /// Validate header.
@@ -468,6 +499,14 @@ pub const Module = struct {
     /// Authored device limits (empty unless the header's has_device_limits is
     /// set). Frontend-only channel — see limits_table.zig. (Arc-3 §5.3b)
     limits: LimitsTable,
+    /// The additive host-only uniform identity block's byte span inside the
+    /// uniform-table section, or null. No rows are decoded here:
+    /// `parseIdentitySection` reads them on demand with the string table.
+    /// (VGPU-05 Task 2b)
+    identity: ?identity_section.Span,
+    /// The additive host-only general layout block's span, after identity.
+    /// `parseLayoutBlock` decodes it on demand. (VGPU-06 Task 3)
+    layout: ?LayoutSpan,
 
     /// Check if this module has an embedded executor.
     pub fn hasEmbeddedExecutor(self: *const Module) bool {
@@ -506,6 +545,28 @@ pub const SerializeOptions = struct {
     /// (the default) → the IDL's `opaque`, byte-identical output.
     /// (docs/plans/spec/04, spec/09 D)
     canvas_alpha_premultiplied: bool = false,
+    /// Rows for the additive host-only uniform identity block in the uniform
+    /// table's tail (VGPU-05 Task 2b). Empty (the default) → no block, flag bit
+    /// 8 clear, and the payload is byte-identical to pre-block output.
+    /// `Builder.finalize` fills this from the builder's own rows; a direct
+    /// `serializeWithOptions` caller opts in by supplying them.
+    identity_rows: []const identity_section.RowInput = &.{},
+    /// Raw identity-block bytes to append VERBATIM, for a re-serialization
+    /// that already holds the compiler's serialized block (VGPU-05 Task 3b).
+    /// `Module.identity` names the span; this option carries it without
+    /// reconstructing rows, re-inferring reflection facts or scanning for
+    /// `PNID`. Mutually exclusive with `identity_rows` — supplying both is an
+    /// error, never silent precedence. Null (the default) → rows only.
+    identity_raw: ?[]const u8 = null,
+    /// Reflected binding trees for the additive host-only layout block, after
+    /// the identity block (VGPU-06 Task 3). Empty (the default) → no block,
+    /// flag bit 9 clear, and the payload is byte-identical to pre-block output.
+    /// `Builder.finalize` fills this from the emitter's layout builder.
+    layout_rows: []const layout_section.BindingInput = &.{},
+    /// Raw layout-block bytes to append VERBATIM, for executor embedding or
+    /// any other re-serialization that already holds the compiler's block.
+    /// Mutually exclusive with `layout_rows`. Null (the default) → rows only.
+    layout_raw: ?[]const u8 = null,
 };
 
 /// Serialize components to PNGB format (v0 — see `VERSION`).
@@ -540,6 +601,12 @@ const SerializedSections = struct {
     animation_bytes: []u8,
     /// Device-limits table bytes (empty slice when no limits authored). (§5.3b)
     limits_bytes: []u8,
+    /// Additive host-only identity block bytes, already appended to
+    /// `uniform_bytes` (empty when no rows). (VGPU-05 Task 2b)
+    has_identity: bool,
+    /// Additive host-only layout block in the uniform tail, after identity
+    /// (empty when no rows/bindings). (VGPU-06 Task 3)
+    has_layout: bool,
 
     fn deinit(self: *SerializedSections, gpa: Allocator) void {
         gpa.free(self.string_bytes);
@@ -575,10 +642,19 @@ fn serializeAllSections(
     uniforms: *const UniformTable,
     animation: *const AnimationTable,
     limits: *const LimitsTable,
+    identity_rows: []const identity_section.RowInput,
+    identity_raw: ?[]const u8,
+    layout_rows: []const layout_section.BindingInput,
+    layout_raw: ?[]const u8,
 ) !SerializedSections {
     // Pre-condition: all table pointers are valid (non-null)
     assert(@intFromPtr(strings) != 0);
     assert(@intFromPtr(data) != 0);
+
+    // Two spellings of the same tail: one builds rows, the other carries the
+    // compiler's exact bytes. Never let one silently win.
+    if (identity_raw != null and identity_rows.len != 0) return error.ConflictingIdentityBlock;
+    if (layout_raw != null and layout_rows.len != 0) return error.ConflictingLayoutBlock;
 
     const string_bytes = try strings.serialize(gpa);
     errdefer gpa.free(string_bytes);
@@ -589,13 +665,30 @@ fn serializeAllSections(
     const wgsl_bytes = try wgsl.serialize(gpa);
     errdefer gpa.free(wgsl_bytes);
 
-    const uniform_bytes = try uniforms.serialize(gpa);
+    // The uniform section is the legacy table followed by the identity block,
+    // so the block lives in the tail where the legacy parser's cursor points.
+    const uniform_legacy = try uniforms.serialize(gpa);
+    defer gpa.free(uniform_legacy);
+    const identity_owned = identity_raw == null;
+    const identity_bytes: []const u8 = if (identity_raw) |raw|
+        raw
+    else
+        try identity_section.serialize(gpa, identity_rows, strings);
+    defer if (identity_owned) gpa.free(identity_bytes);
+    const layout_owned = layout_raw == null;
+    const layout_bytes: []const u8 = if (layout_raw) |raw|
+        raw
+    else
+        try layout_section.serialize(gpa, layout_rows);
+    defer if (layout_owned) gpa.free(layout_bytes);
+    const uniform_bytes = try std.mem.concat(gpa, u8, &.{ uniform_legacy, identity_bytes, layout_bytes });
     errdefer gpa.free(uniform_bytes);
 
     const animation_bytes = try animation.serialize(gpa);
     errdefer gpa.free(animation_bytes);
 
     const limits_bytes = try limits.serialize(gpa);
+    errdefer gpa.free(limits_bytes);
 
     // Post-condition: all sections serialized
     assert(string_bytes.len > 0 or strings.count() == 0);
@@ -607,6 +700,8 @@ fn serializeAllSections(
         .uniform_bytes = uniform_bytes,
         .animation_bytes = animation_bytes,
         .limits_bytes = limits_bytes,
+        .has_identity = identity_bytes.len > 0,
+        .has_layout = layout_bytes.len > 0,
     };
 }
 
@@ -641,6 +736,7 @@ fn calculateSectionOffsets(
     // Post-condition: offsets are in ascending order
     assert(string_table_offset >= HEADER_SIZE);
     assert(data_section_offset >= string_table_offset);
+    assert(limits_table_offset >= animation_table_offset);
 
     return .{
         .executor_offset = executor_offset,
@@ -688,7 +784,7 @@ fn bytecodeHasFrameProgramOps(bc: []const u8) bool {
 }
 
 /// Build PNGB header from offsets and options.
-fn buildHeader(offsets: *const SectionOffsets, options: SerializeOptions, animation_bytes_len: usize, limits_bytes_len: usize, has_buffer_names: bool, has_control_names: bool, has_texture_names: bool, has_guards: bool) Header {
+fn buildHeader(offsets: *const SectionOffsets, options: SerializeOptions, animation_bytes_len: usize, limits_bytes_len: usize, has_buffer_names: bool, has_control_names: bool, has_texture_names: bool, has_identity: bool, has_layout: bool, has_guards: bool) Header {
     // Pre-condition: offsets are valid
     assert(offsets.string_table_offset >= HEADER_SIZE);
     assert(offsets.total_size > HEADER_SIZE);
@@ -715,6 +811,8 @@ fn buildHeader(offsets: *const SectionOffsets, options: SerializeOptions, animat
             .has_buffer_names = has_buffer_names,
             .has_control_names = has_control_names,
             .has_texture_names = has_texture_names,
+            .has_uniform_identity = has_identity,
+            .has_layout_block = has_layout,
             .has_guards = has_guards,
         },
         .plugins = options.plugins,
@@ -808,7 +906,7 @@ pub fn serializeWithOptions(
     assert(@intFromPtr(strings) != 0);
 
     // Serialize all tables
-    var sections = try serializeAllSections(gpa, strings, data, wgsl, uniforms, animation, options.limits);
+    var sections = try serializeAllSections(gpa, strings, data, wgsl, uniforms, animation, options.limits, options.identity_rows, options.identity_raw, options.layout_rows, options.layout_raw);
     defer sections.deinit(gpa);
 
     // Calculate offsets
@@ -831,6 +929,8 @@ pub fn serializeWithOptions(
         uniforms.hasBufferNames(),
         uniforms.hasControlNames(),
         uniforms.hasTextureNames(),
+        sections.has_identity,
+        sections.has_layout,
         bytecodeHasFrameProgramOps(bytecode),
     );
 
@@ -929,6 +1029,127 @@ fn validateHeaderAndOffsets(data: []const u8) !Header {
     return header;
 }
 
+/// The additive uniform identity block's declared span and header facts.
+pub const IdentitySpan = struct {
+    offset: u32,
+    length: u32,
+    version: u8,
+    row_count: u16,
+};
+
+/// The additive general layout block's declared span and header facts.
+pub const LayoutSpan = struct {
+    offset: u32,
+    length: u32,
+    version: u8,
+    type_count: u16,
+    leaf_count: u16,
+    binding_count: u16,
+};
+
+/// A no-copy view of a PNGB: the validated header plus the optional identity
+/// block's location. `deserialize` uses it; hosts that only want the identity
+/// block can call this without allocating or deserializing tables.
+pub const Parsed = struct {
+    header: Header,
+    /// Null when the header flag is clear (an old payload). When set, the
+    /// span's offset/length are structurally valid and inside the uniform
+    /// section; the block's own magic/version/rows are validated by
+    /// `parseIdentitySection` (a bad magic there is a typed error, not a
+    /// missing block — flag bit 8 is what makes the absence unambiguous).
+    identity: ?IdentitySpan,
+    /// Null when flag bit 9 is clear (an old payload). When set, the span is
+    /// structurally valid and inside the uniform section; the block's own
+    /// magic/version/tables are validated by `parseLayoutBlock` (a bad magic
+    /// there is a typed error, not a missing block).
+    layout: ?LayoutSpan,
+};
+
+/// Locate the identity block without copying. The header flag is the source of
+/// truth: clear → no block. When set, the block starts at the cursor the
+/// legacy uniform parser has after its last known block — never by scanning
+/// for the magic (which a hostile name or shader blob could forge earlier).
+pub fn parse(data: []const u8) !Parsed {
+    if (data.len < HEADER_SIZE) return error.InvalidFormat;
+    const header = try validateHeaderAndOffsets(data);
+
+    var identity: ?IdentitySpan = null;
+    var layout: ?LayoutSpan = null;
+    if (header.flags.has_uniform_identity or header.flags.has_layout_block) {
+        const uniform_start: usize = header.uniform_table_offset;
+        const uniform_end: usize = header.animation_table_offset;
+        if (uniform_end < uniform_start or uniform_end > data.len) return error.InvalidOffset;
+        const cursor = uniform_table_mod.identityCursor(
+            data[uniform_start..uniform_end],
+            header.flags.has_buffer_names,
+            header.flags.has_control_names,
+            header.flags.has_texture_names,
+        ) catch return error.InvalidIdentitySection;
+        if (header.flags.has_uniform_identity) {
+            const start = uniform_start + cursor;
+            if (start + identity_section.HEADER_SIZE > uniform_end) return error.InvalidIdentitySection;
+            const version = data[start + 4];
+            const row_count = std.mem.readInt(u16, data[start + 6 ..][0..2], .little);
+            const length = std.mem.readInt(u32, data[start + 8 ..][0..4], .little);
+            if (length < identity_section.HEADER_SIZE) return error.InvalidIdentityLength;
+            if (@as(u64, start) + @as(u64, length) > uniform_end) return error.InvalidIdentityLength;
+            identity = .{
+                .offset = @intCast(start),
+                .length = length,
+                .version = version,
+                .row_count = row_count,
+            };
+        }
+        if (header.flags.has_layout_block) {
+            const start: usize = if (identity) |span|
+                @as(usize, span.offset) + span.length
+            else
+                uniform_start + cursor;
+            if (start + layout_section.HEADER_SIZE > uniform_end) return error.InvalidLayoutSection;
+            const version = data[start + 4];
+            const type_count = std.mem.readInt(u16, data[start + 6 ..][0..2], .little);
+            const leaf_count = std.mem.readInt(u16, data[start + 8 ..][0..2], .little);
+            const binding_count = std.mem.readInt(u16, data[start + 10 ..][0..2], .little);
+            const length = std.mem.readInt(u32, data[start + 12 ..][0..4], .little);
+            if (length < layout_section.HEADER_SIZE) return error.InvalidLayoutLength;
+            if (@as(u64, start) + @as(u64, length) > uniform_end) return error.InvalidLayoutLength;
+            layout = .{
+                .offset = @intCast(start),
+                .length = length,
+                .version = version,
+                .type_count = type_count,
+                .leaf_count = leaf_count,
+                .binding_count = binding_count,
+            };
+        }
+    }
+    return .{ .header = header, .identity = identity, .layout = layout };
+}
+
+/// Decode the layout block's typed tables. `span` comes from `format.parse`.
+/// The returned names borrow `data`; the caller frees only the tables.
+pub fn parseLayoutBlock(
+    gpa: Allocator,
+    data: []const u8,
+    span: LayoutSpan,
+) !layout_section.Block {
+    if (@as(u64, span.offset) + span.length > data.len) return error.InvalidLayoutLength;
+    return layout_section.parse(gpa, data[span.offset..][0..span.length]);
+}
+
+/// Decode the identity block's rows. `span` comes from `format.parse`; names
+/// resolve through the payload's main string table. The returned views borrow
+/// `data` and `strings`; the caller frees only the array.
+pub fn parseIdentitySection(
+    gpa: Allocator,
+    data: []const u8,
+    span: IdentitySpan,
+    strings: *const StringTable,
+) ![]identity_section.RowView {
+    if (@as(u64, span.offset) + span.length > data.len) return error.InvalidIdentityLength;
+    return identity_section.parse(gpa, data[span.offset..][0..span.length], strings);
+}
+
 /// Extract executor and bytecode slices from data.
 /// Returns executor (owned, caller must free) and bytecode (slice into data).
 fn extractExecutorAndBytecode(
@@ -1011,7 +1232,7 @@ fn deserializeAllTables(gpa: Allocator, data: []const u8, header: *const Header)
     }
 
     // Deserialize animation table. When a device-limits table follows it, the
-    // animation section ends at the limits offset; otherwise it runs to EOF.
+    // animation section ends at the limits offset; otherwise it ends at EOF.
     // (validateHeaderAndOffsets proved animation_table_offset <= limits_offset
     // <= data.len when the flag is set.) (Arc-3 §5.3b)
     const animation_end: usize = if (header.hasDeviceLimits())
@@ -1063,8 +1284,10 @@ pub fn deserialize(gpa: Allocator, data: []const u8) !Module {
     // Pre-condition: at least header present
     if (data.len < HEADER_SIZE) return error.InvalidFormat;
 
-    // Validate header and offsets
-    const header = try validateHeaderAndOffsets(data);
+    // Validate header and locate the optional host-only identity block
+    // without copying it (VGPU-05 Task 2b).
+    const parsed = try parse(data);
+    const header = parsed.header;
 
     // Extract executor and bytecode
     const extracted = try extractExecutorAndBytecode(gpa, data, &header);
@@ -1086,6 +1309,8 @@ pub fn deserialize(gpa: Allocator, data: []const u8) !Module {
         .uniforms = tables.uniforms,
         .animation = tables.animation,
         .limits = tables.limits,
+        .identity = if (parsed.identity) |span| .{ .offset = span.offset, .length = span.length } else null,
+        .layout = parsed.layout,
     };
 }
 
@@ -1103,6 +1328,16 @@ pub const Builder = struct {
     uniform_table: UniformTable,
     animation_table: AnimationTable,
     limits_table: LimitsTable,
+    /// Wire rows for the additive host-only identity block in the uniform
+    /// table's tail (VGPU-05 Task 2b). Filled by the emitter in the same walk
+    /// that builds the compile-time identity table, AFTER every legacy name is
+    /// interned; `finalize` serializes them (empty → no block). Rows hold main
+    /// string ids, so there is no name copy here.
+    identity: ?identity_section.Builder,
+    /// Reflected binding trees for the additive layout block (VGPU-06 Task 3).
+    /// Borrowed from the emitter's layout builder; this builder never owns
+    /// them. Empty → no block, flag bit 9 clear.
+    layout_bindings: []const layout_section.BindingInput,
     emitter: Emitter,
     /// Header flag bit 3: the author requested a premultiplied canvas. Set by
     /// the frontend (`(canvas :alpha-mode premultiplied)`); folded into the
@@ -1118,6 +1353,8 @@ pub const Builder = struct {
             .uniform_table = .empty,
             .animation_table = .empty,
             .limits_table = .empty,
+            .identity = null,
+            .layout_bindings = &.{},
             .emitter = .empty,
             .canvas_alpha_premultiplied = false,
         };
@@ -1130,6 +1367,7 @@ pub const Builder = struct {
         self.uniform_table.deinit(gpa);
         self.animation_table.deinit(gpa);
         self.limits_table.deinit(gpa);
+        if (self.identity) |*id| id.deinit(gpa);
         self.emitter.deinit(gpa);
         self.* = undefined;
     }
@@ -1199,6 +1437,33 @@ pub const Builder = struct {
         return self.uniform_table.addTextureName(gpa, texture_id, name_string_id, pool, frame_written);
     }
 
+    /// Append one row to the additive host-only identity block. Rows carry
+    /// main-string ids; the builder copies the scalar row, and `serialize`
+    /// resolves the names. Empty rows → no block and header flag bit 8 stays
+    /// clear, so a document with no reflected uniforms is byte-identical to
+    /// pre-block output. (VGPU-05 Task 2b)
+    pub fn addIdentityRow(self: *Self, gpa: Allocator, input: identity_section.RowInput) !void {
+        if (self.identity == null) self.identity = identity_section.Builder.init(gpa);
+        try self.identity.?.addRow(gpa, input);
+    }
+
+    /// Drop every queued identity row (a re-walk or a reload). Keeps the
+    /// capacity, so the emitter's one-shot population pays nothing twice.
+    pub fn clearIdentityRows(self: *Self) void {
+        if (self.identity) |*id| id.clear();
+    }
+
+    fn identityRows(self: *const Self) []const identity_section.RowInput {
+        if (self.identity) |*id| return id.rowsSlice();
+        return &.{};
+    }
+
+    /// Point the builder at the emitter's reflected binding trees. The slices
+    /// are borrowed and must outlive `finalize`.
+    pub fn setLayoutBindings(self: *Self, bindings: []const layout_section.BindingInput) void {
+        self.layout_bindings = bindings;
+    }
+
     /// Get animation table for direct manipulation.
     pub fn getAnimationTable(self: *Self) *AnimationTable {
         return &self.animation_table;
@@ -1232,6 +1497,8 @@ pub const Builder = struct {
         var opts = options;
         opts.limits = &self.limits_table;
         opts.canvas_alpha_premultiplied = self.canvas_alpha_premultiplied;
+        opts.identity_rows = self.identityRows();
+        if (self.layout_bindings.len > 0) opts.layout_rows = self.layout_bindings;
         return serializeWithOptions(
             gpa,
             self.emitter.bytecode(),
@@ -1250,6 +1517,38 @@ pub const Builder = struct {
 // ============================================================================
 
 const testing = std.testing;
+
+/// A minimal reflected binding tree for the format-level layout-block tests.
+fn testLayoutBindings(arena: Allocator) ![]layout_section.BindingInput {
+    const f32_node = try arena.create(layout_section.NodeInput);
+    f32_node.* = .{
+        .kind = .scalar,
+        .type_name = "f32",
+        .size = 4,
+        .alignment = 4,
+        .scalar_kind = .f32,
+    };
+    const members = try arena.alloc(layout_section.MemberInput, 1);
+    members[0] = .{ .name = "x", .offset = 0, .node = f32_node };
+    const root = try arena.create(layout_section.NodeInput);
+    root.* = .{
+        .kind = .@"struct",
+        .type_name = "U",
+        .size = 4,
+        .alignment = 4,
+        .members = members,
+    };
+    const bindings = try arena.alloc(layout_section.BindingInput, 1);
+    bindings[0] = .{
+        .module = "main",
+        .variable = "u",
+        .group = 0,
+        .binding = 0,
+        .address_space = .uniform,
+        .root = root,
+    };
+    return bindings;
+}
 
 // Arc-3 §2.1 — hostile header offsets. The serializer emits section offsets
 // non-decreasing; these craft a valid module then corrupt the header to prove

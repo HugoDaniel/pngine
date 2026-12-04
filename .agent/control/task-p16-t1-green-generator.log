@@ -1,0 +1,37 @@
+▶ known-count assertion
+  ✔ pins the reference-doc and example corpus counts (1.119969ms)
+  ✔ refuses a fact set whose counts moved (1.421123ms)
+✔ known-count assertion (4.361984ms)
+▶ buildFacts
+  ✔ measures the version surface: stderr only, no JSON, package is the source (1.811953ms)
+  ✔ measures the doc surface: 13 reference docs, 10 shipped, no docs index (0.993138ms)
+  ✔ measures the example surface: the plan-15 index answers facts, not prose (0.227961ms)
+  ✔ measures the npm package: no docs, no examples, the schema and README ship (0.433014ms)
+  ✔ measures the version bump: seven manifests and a changelog, zero docs (0.442233ms)
+  ✔ measures compile, validate, types and inspect from a clean cwd (0.617952ms)
+  ✔ measures diagnostics: the root names the file in human output, imports carry `file` in JSON (0.407033ms)
+  ✔ records the GPU-less `--frame` refusal this build has (0.242208ms)
+✔ buildFacts (2573.910885ms)
+▶ gap table
+  ✔ states one four-way decision per plan-16 TDD step and pins the split (2554.332793ms)
+  ✔ renders the four-way legend, all eight rows and the split (2553.531853ms)
+✔ gap table (5109.165643ms)
+▶ artifact render
+  ✔ contains the question table, gap table and version-matching findings (2534.997185ms)
+✔ artifact render (2535.155025ms)
+▶ checkArtifact
+  ✔ skips when the generated artifact is absent (release cut) (1.242889ms)
+  ✔ stale-fails on a mutated row and passes again when restored (10145.672063ms)
+✔ checkArtifact (10147.121122ms)
+▶ committed artifact
+  ✔ is the VGPU-16 fact document and records the known counts (3.635919ms)
+  ✔ has one gap row per plan-16 TDD step (1.592931ms)
+✔ committed artifact (5.417979ms)
+ℹ tests 17
+ℹ suites 6
+ℹ pass 17
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 20502.260994

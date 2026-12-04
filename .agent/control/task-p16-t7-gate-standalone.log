@@ -1,0 +1,1334 @@
+test-standalone
++- run test reflect w
+
+
+[simple] native benchmark (10 iterations):
+  Avg:  0.499 ms
+  Min:  0.397 ms
+  Max:  0.785 ms
+
+
+[complex] native benchmark (10 iterations):
+  Avg:  0.846 ms
+  Min:  0.718 ms
+  Max:  1.354 ms
+
+[BENCHMARK] Running in native Zig mode
+failed command: /var/tmp/zigcache-pngine/o/9c16c78c37101e42f54b272972de75fa/reflect --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test layout-cases w
+layout corpus (wire): 45 cases — 44 block layout(s) matched, 1 declaration(s) not compiled
+layout-case alias-array-bare-uniform: diverged (wire-type-unrepresentable)
+layout-case alias-array-bare: matches target
+layout-case alias-array-field-uniform: diverged (wire-type-unrepresentable)
+layout-case alias-array-field: matches target
+layout-case aliased-matrix: matches target
+layout-case align-override: matches target
+layout-case array-count-over-255: diverged (wire-type-unrepresentable)
+layout-case array-f32-storage: matches target
+layout-case array-f32-uniform-size16: diverged (wire-type-unrepresentable)
+layout-case array-f32-uniform-stride: matches target
+layout-case array-of-structs: diverged (wire-type-unrepresentable)
+layout-case array-vec3f-uniform-2: matches target
+layout-case array-vec4f-uniform: matches target
+layout-case atomic-u32: diverged (host-write-path-present)
+layout-case f16-scalar: diverged (wire-type-unrepresentable)
+layout-case infinity-f32-bits: matches target
+layout-case invalid-array-length: unmeasurable in the Zig half
+layout-case invalid-detached-view: unmeasurable in the Zig half
+layout-case invalid-float32array-for-integer: unmeasurable in the Zig half
+layout-case invalid-infinity: unmeasurable in the Zig half
+layout-case invalid-int32array-for-float: unmeasurable in the Zig half
+layout-case invalid-integer-range: unmeasurable in the Zig half
+layout-case invalid-nan: unmeasurable in the Zig half
+layout-case invalid-unknown-object-key: unmeasurable in the Zig half
+layout-case invalid-write-past-range: unmeasurable in the Zig half
+layout-case mat2x2-column-major: diverged (wire-type-unrepresentable)
+layout-case mat3x2-column-major: diverged (wire-type-unrepresentable)
+layout-case mat3x3-column-major-asymmetric: matches target
+layout-case mat3x3-column-major-symmetric: matches target
+layout-case mat4x3-column-major: diverged (wire-type-unrepresentable)
+layout-case mat4x4-column-major: matches target
+layout-case nan-f32-bits: matches target
+layout-case nested-array: diverged (wire-type-unrepresentable)
+layout-case nested-structs: matches target
+layout-case offset-above-u16: diverged (no-wire-entry)
+layout-case runtime-sized-array: matches target
+layout-case scalar-f32: matches target
+layout-case scalar-i32: matches target
+layout-case scalar-u32: matches target
+layout-case size-override-annotated: diverged (wire-mismatch)
+layout-case size-override: matches target
+layout-case vec2f: matches target
+layout-case vec3f-beside-scalar: matches target
+layout-case vec3f: matches target
+layout-case vec4f: matches target
+layout corpus (zig): 45 cases — 23 matched target, 13 divergent, 9 not measured
+failed command: /var/tmp/zigcache-pngine/o/b4e8d8822c637112bb915ed1bbc6fb07/layout-cases --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test executor-dedicated w
+
+=== simpleTriangle Execution ===
+  PNGB size: 393 bytes
+  Bytecode: 43 bytes
+  GPU calls: 7
+
+failed command: /var/tmp/zigcache-pngine/o/3c3085f75fb1f17bf21aaa9e856294cd/executor-dedicated --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon-arena w
+
+R3-04 — arena at the entry boundary, measured (peaks in KiB)
+
+| fixture | role | allocs | manual peak | ever | arena peak | ratio |
+|---|---|---:|---:|---:|---:|---:|
+| `simple_triangle` | smallest | 131 | 87.5 | 184.9 | 310.3 | 3.54x † |
+| `rotating_cube` | mid | 339 | 297.3 | 859.0 | 1299.6 | 4.37x † |
+| `rotating_cube_min` | mid + minify | 340 | 297.3 | 962.4 | 1299.6 | 4.37x † |
+| `teapot` | mesh (25 KB) | 323 | 445.0 | 1101.7 | 1425.3 | 3.20x † |
+| `dragon` | mesh (222 KB) | 332 | 927.6 | 2320.7 | 1963.7 | 2.12x |
+| `webgpu_shadow_mapping_graph` | heaviest (draw-graph …) | 641 | 1093.6 | 3722.0 | 3575.8 | 3.27x |
+| `webgpu_marching_cubes` | largest source | 1032 | 5689.3 | 12513.4 | 19970.9 | 3.51x |
+| `minifyWgsl` | export, 7303 B WGSL | 11 | 296.1 | 296.1 | 838.3 | 2.83x ‡ |
+
+† peak under 512 KiB: the ratio there is about the arena's chunk
+  granularity, not about anything the pipeline did. Printed, not gated.
+‡ a different entry point, not a fixture — not part of the worst-of.
+
+worst gated ratio: 3.51x (`webgpu_marching_cubes`), ceiling 4.00x
+
+failed command: /var/tmp/zigcache-pngine/o/3089a5f87965b65b6bfdd2dff21d8e97/sjon-arena --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test bytecode-dedicated w
+texture-layout corpus: 146 rows executed (70 valid, 76 invalid)
+failed command: /var/tmp/zigcache-pngine/o/404d9ef9d0e9fe311eca77710b86d649/bytecode-dedicated --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test cli-stdio w
+Error: input exceeds the 16 MiB limit
+Error: unrecognized input format on stdin (expected SJON source, PNGB bytecode, PNG, FLAC, or ZIP bundle)
+Error: 'art.jpg' has no recognized extension (expected .sjon, .pngb, .png, .flac or .zip)
+Error: failed to read 'missing.sjon': error.FileNotFound
+Error: failed to read '<stdin>': error.OutOfMemory
+Error: refusing to write binary output to a terminal; pipe or redirect it
+Error: failed to write 'out.pngb': error.AccessDenied
+Error: failed to write '<stdout>': error.NoSpaceLeft
+Error: only one input may be stdin ('-')
+failed command: /var/tmp/zigcache-pngine/o/1a5d199b2ebff2bcba0d10d4ff66c02e/cli-stdio --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test arg-reader w
+usage: pngine thing
+failed command: /var/tmp/zigcache-pngine/o/136fc0530c7d463da6f1c73ed274b099/arg-reader --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test wamr w
+WAMR is not available
+failed command: /var/tmp/zigcache-pngine/o/efacb9a303a13d8c5635e4beb5a208f4/wamr --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon-golden w
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+failed command: /var/tmp/zigcache-pngine/o/9c4df5e8bc4a92e15819328526539239/sjon-golden --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test once-wire w
+
+warning: buffer 'uniforms' is bound with different struct shapes by modules 'computeCode' and 'renderCode' (@group(0) @binding(0)) — both field maps are listed
+
+warning: binding 'cell' (@group(0) @binding(0)) in module 'gridShader' is bound to 6 different buffers across its pipelines
+failed command: /var/tmp/zigcache-pngine/o/e06b6d86231a72b86c050d97fcf7b2d5/once-wire --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon-invalid w
+
+WGSL error in shader module 'code' at 14:24 (document line 18): use of undeclared identifier 'undefined_var'
+
+entry point 'nonExistentVertex' not found in shader module 'code'
+
+buffer 'tinyBuffer' size (16 bytes) is smaller than data 'largeData' (64 bytes)
+
+SJON validation errors (1 diagnostics):
+  @960 [validation/not_cross_ref]: form `render-pass` keyword `:bind-groups` expects `bind-group-ref-list`, element [0]: got `nonExistentBindGroup` (no `(pngine/bind-group :name …)` form declares this name)
+
+uniform buffer 'uniformBuffer' size (12 bytes) is below WebGPU's 16-byte uniform floor
+
+SJON validation errors (1 diagnostics):
+  @954 [validation/vector_length_mismatch]: form `render-pass` keyword `:scissor-rect` expects `pixel-rect`, got vector of length 5
+
+bind group 'tintGroups' runs this document to bind group #200, but the native backend keeps a fixed table of 128 bind groups — one past it is refused at render with `error.InvalidResourceId` (the browser runtime has no such table, so this document would load there but cannot be rendered with `--frame`)
+
+render pass declares more than 8 (color-attachment …) sub-forms, which is WebGPU's maxColorAttachments and the width of the MRT opcode — the extra attachments cannot be encoded
+
+buffer 'u' size (16 bytes) is smaller than the shader struct it binds (32 bytes)
+
+binding 'u1' (@group(0) @binding(1)) is reached by pipeline 'pipeline' but never bound in SJON
+
+buffer 'u' is bound as var<uniform> but its :usage lacks uniform
+
+compute entry 'main' @workgroup_size(256, 256, 1) exceeds WebGPU limits (x*y*z exceeds maxComputeInvocationsPerWorkgroup)
+
+binding 'tex' (@group(0) @binding(0)) is bound as a buffer in SJON but the shader declares a texture
+
+vertex entry 'vs' reads @location(1) but no vertex-buffer attribute provides it
+
+texture 'tex' (@group(0) @binding(0)) has a float-class :format but the shader samples it as uint
+
+sampler 's' (@group(0) @binding(1)) is a non-comparison sampler in SJON but the shader declares sampler_comparison
+
+vertex attribute @location(0) declares a uint-class :format 'uint32x4' but the shader reads it as vec4<f32>
+
+fragment output @location(0) writes vec4<u32> but color target 0 declares a float-class :format 'rgba8unorm'
+
+fragment entry 'fs' writes @location(1) but the pipeline declares only 1 color target(s)
+
+render-pass 'draw' has 1 color attachment(s) but pipeline 'pipe' declares 2 color target(s)
+
+color attachment 0 of render-pass 'draw' writes texture 'colorTex' with :format 'rgba16float' but pipeline 'pipe' declares color target 0 as :format 'rgba8unorm'
+
+render-pass 'draw' has a depth attachment but pipeline 'pipe' declares no depth-stencil state
+
+pipeline 'pipe' declares a depth-stencil state but render-pass 'draw' has no depth attachment
+
+depth attachment of render-pass 'draw' writes texture 'depth' with :format 'depth24plus' but pipeline 'pipe' declares depth-stencil :format 'depth32float'
+
+resolve-target 'resolveTex' (:format 'rgba16float') of render-pass 'draw' must match color attachment 0's texture 'msaaTex' :format 'rgba8unorm'
+
+color attachment 0 of render-pass 'draw' writes texture 'msaaTex' with :sample-count 4 but pipeline 'pipe' has sample count 1
+
+storage texture 'outTex' (@group(0) @binding(0)) is :format 'rgba8unorm' in SJON but the shader's texture_storage declares 'rgba16float'
+
+the colour target 'attachView' of render-pass 'draw' has no render-attachment usage — add render-attachment to texture 'attachTex': usage is fixed at creation, and a render pass needs render-attachment
+
+texture-view 'attachView' selects 2 mip level(s) from base level 1, but texture 'attachTex' has 2 — lower :base-mip-level or :mip-level-count
+
+texture-view 'depthView' selects 4294967295 mip level(s) from base level 1, but texture 'depthTex' has 2 — lower :base-mip-level or :mip-level-count
+
+texture-view 'attachView' selects 2 array layer(s) from base layer 1, but texture 'attachTex' has 2 — lower :base-array-layer or :array-layer-count
+
+texture-view 'attachView' selects 4294967295 array layer(s) from base layer 1, but texture 'attachTex' has 2 — lower :base-array-layer or :array-layer-count
+
+texture-view 'attachView' selects 2 mip levels, but a render-pass attachment selects exactly one mip level — set :mip-level-count 1
+
+texture-view 'attachView' selects 2 array layers, but a render-pass attachment selects exactly one array layer — set :array-layer-count 1
+
+texture-view 'volumeView' is :dimension 3d — a 3d colour attachment needs GPURenderPassColorAttachment.depthSlice, which PNGine does not model; select a 2d or 2d-array view (a depthSlice key must be designed separately)
+
+texture-view 'depthView' has effective :format 'depth24plus', which is not colour-renderable — a colour attachment takes a colour-renderable format
+
+render-pass 'draw' attaches texture-view 'colourView' (texture 'colourTex') with :format 'rgba8unorm' as its depth/stencil target — a depth-stencil attachment takes a depth or stencil format
+
+SJON validation errors (1 diagnostics):
+  @962 [validation/union_no_branch_matched]: form `depth-stencil-attachment` keyword `:view` expects `depth-attachment-view`, got symbol (no alternative matched: `texture-ref` | `texture-view-ref`)
+
+color attachment 0 of render-pass 'draw' uses texture-view 'msaaView' (texture 'msaaTex') with :sample-count 4 but pipeline 'pipe' has sample count 1
+
+color attachment of render-pass 'draw' names a resolve target, but its texture-view 'colourView' has sample count 1 — a resolve target requires a multisampled attachment
+
+resolve-target 'resolveView' of render-pass 'draw' has sample count 4 — a resolve target has sample count 1
+
+resolve-target 'resolveView' (:format 'rgba16float') of render-pass 'draw' must match color attachment 0's texture 'msaaView' :format 'rgba8unorm'
+
+color attachment 0 of render-pass 'draw' renders at 4x4 but resolve-target 'resolveView' renders at 8x8 — a resolve target must match the attachment's render extent
+
+duplicate name 'shared': already declared as a (texture …) at line 13 — names are one namespace across every form, whatever kind declares them
+
+texture-view 'poolView' is a view into pooled texture 'poolTex', which an attachment-view pass cannot select — no operand chooses a pool member; declare a non-pooled texture
+
+texture-view 'blockView' has effective :format 'bc1-rgba-unorm', which is not colour-renderable — a colour attachment takes a colour-renderable format
+
+pass 'p32' runs this document to pass #33, but the browser executor stores at most 32 passes — passes beyond that are silently dropped at load (native `--frame` has no such cap, so this renders in a preview but not in a browser)
+
+render-pass 'draw' replays 17 bundles, but the execute_bundles opcode carries at most 16 — bundles beyond that are silently dropped at load
+
+SJON validation errors (1 diagnostics):
+  @630 [validation/number_above_max]: form `sampler` keyword `:max-anisotropy` expects `anisotropy`, value 32 above maximum 16
+
+SJON validation errors (1 diagnostics):
+  @711 [validation/wrong_underlying]: form `texture` keyword `:dimension` expects `texture-dimension`, got number
+
+SJON validation errors (1 diagnostics):
+  @843 [validation/not_member]: form `texture-view` keyword `:dimension` expects `view-dimension`, got `4d` (allowed: `1d`, `2d`, `2d-array`, `cube`, `cube-array`, `3d`)
+
+SJON validation errors (1 diagnostics):
+  @693 [validation/not_cross_ref]: form `pipeline-layout` keyword `:bind-group-layouts` expects `bind-group-layout-ref-list`, element [1]: got `missingBgl` (no `(pngine/bind-group-layout :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @756 [validation/not_member]: form `primitive` keyword `:strip-index-format` expects `index-format`, got `uint8` (allowed: `uint16`, `uint32`)
+
+compute entry 'main' @workgroup_size(512, 1, 1) exceeds WebGPU limits (x exceeds maxComputeWorkgroupSizeX)
+
+SJON validation errors (1 diagnostics):
+  @754 [validation/dependent_key_missing]: form `entry` keyword `:offset` requires `:buffer`, which is absent
+
+(entry …) :offset/:size slice ends at byte 640, past the end of buffer 'colors' (512 bytes)
+
+(entry …) :offset 512 is at or past the end of buffer 'colors' (512 bytes) — the rest-of-buffer slice is empty
+
+render-bundle 'b0' references pipeline 'main__pipe', which has no id at bundle-record time — a bundle can only reference resources declared in the source document, not ones synthesized by `(pass …)`/`(init …)` lowering (those are emitted after bundles)
+
+wasm-call ':args' lists 33 arguments, but the call opcode carries at most 32 — the extra 1 cannot be encoded
+
+SJON validation errors (1 diagnostics):
+  @443 [validation/not_member]: form `wasm-call` keyword `:args` expects `wasm-arg-list`, element [0]: got `canvas-widht` (allowed: `canvas-width`, `canvas-height`, `time-total`, `time-delta`)
+
+SJON validation errors (1 diagnostics):
+  @1023 [validation/not_member]: form `color-target` keyword `:write-mask` expects `write-mask`, got `everything` (allowed: `all`)
+
+SJON validation errors (1 diagnostics):
+  @925 [validation/positional_too_many]: form `render-pipeline` accepts at most 1 `primitive` positional child, found 2
+
+SJON validation errors (1 diagnostics):
+  @1144 [validation/positional_too_many]: form `depth-stencil` accepts at most 1 `stencil-front` positional child, found 2
+
+SJON validation errors (1 diagnostics):
+  @1376 [validation/unknown_key]: unknown keyword `:strip-index-format` in form `primitive` — `:topology` must be set before variant-only keys
+
+render-pass 'drawTeapot' draws indexed with pipeline 'teapotPipeline', whose :topology is 'triangle-strip' — a strip needs (primitive … :strip-index-format uint16|uint32) so WebGPU knows the primitive-restart value
+
+color attachment 0 of render-pass 'draw' states a :clear-value beside ':load-op load' — WebGPU loads the existing contents and never reads the value
+
+depth attachment of render-pass 'draw' clears without a :depth-clear-value — WebGPU has no default for it, so the depth every fragment tests against would be PNGine's guess
+
+the depth/stencil attachment of render-pass 'draw' omits :depth-store-op, but attachment 'depth' is :format 'depth24plus', which has a depth aspect — WebGPU requires both depth ops and defaults neither
+
+render-pipeline 'pipe' enables :alpha-to-coverage-enabled at :count 1 — alpha to coverage spreads the fragment's alpha across a pixel's samples, so WebGPU needs more than one
+
+render-pass 'draw' has no (color-attachment …) and no (depth-stencil-attachment …) — WebGPU needs at least one attachment to begin a render pass
+
+render-pass 'draw' brackets draws in an (occlusion-query …) but states no :occlusion-query-set — WebGPU has no query pool to count the passing samples into
+
+sampler 'samp' sets :max-anisotropy 4 but :mag-filter is nearest — WebGPU allows anisotropy above 1 only when the mag, min and mipmap filters are all linear
+
+buffer 'readback' is :usage [map-read … storage …] — WebGPU allows map-read to combine with copy-dst and nothing else
+
+render-pipeline 'pipe' declares (depth-stencil :format rgba8unorm) — GPUDepthStencilState.format must be a depth or stencil format
+
+render-pipeline 'pipe' sets :depth-write-enabled true on :format stencil8, which has no depth aspect
+
+render-pipeline 'pipe' states a stencil face state on :format depth24plus, which has no stencil aspect
+
+render-pipeline 'pipe' declares (depth-stencil :format depth24plus) without :depth-write-enabled — WebGPU requires it for a depth format and has no default
+
+render-pipeline 'pipe' omits :depth-compare, but the pipeline writes depth — WebGPU requires the comparison and has no default
+
+render-pipeline 'pipe' sets :depth-bias 1 under :topology line-list — depth bias is derived from a triangle's depth slope, so WebGPU requires 0 for points and lines
+
+render-pipeline 'pipe' gives color target 0 a (blend …) but its :format r32uint is uint-class — WebGPU blends only blendable formats, and no integer format is
+
+render-pipeline 'pipe' enables :alpha-to-coverage-enabled but color target 0 is :format rg8unorm, which has no alpha channel to derive the coverage mask from
+
+render-pipeline 'pipe' enables :alpha-to-coverage-enabled with no (fragment …) — the coverage mask is the fragment's alpha, and there is no fragment stage to produce one
+
+the depth/stencil attachment of render-pass 'draw' states :depth-load-op, but attachment 'ds' is :format 'stencil8', which has no depth aspect
+
+the depth/stencil attachment of render-pass 'draw' omits :stencil-load-op, but attachment 'ds' is :format 'depth24plus-stencil8', which has a stencil aspect — WebGPU requires both stencil ops and defaults neither
+
+the depth/stencil attachment of render-pass 'draw' states :stencil-load-op, but attachment 'ds' is :format 'depth24plus', which has no stencil aspect
+
+texture 'msaa' sets :sample-count 4 with :mip-level-count 4 — a multisampled texture has one level, because N samples per texel cannot be filtered down a mip chain
+
+texture 'msaa' is :sample-count 4 without render-attachment usage — multisampling happens during rasterization, so a multisampled texture has to be attachable
+
+texture 'msaa' sets :sample-count 2 — WebGPU takes 1 or 4 and nothing between
+
+texture 'vol' sets :sample-count 4 on a 3d texture — multisampling is defined for 2d textures only
+
+texture 'strip' is :dimension 1d with render-attachment usage — a render pass rasterizes into a 2d or 3d target
+
+buffer 'src' is the :source of a copy but its :usage has no copy-src — a buffer's usage is fixed when it is created
+
+buffer 'dst' is the :destination of a copy but its :usage has no copy-dst — a buffer's usage is fixed when it is created
+
+the copy reads 16 bytes from offset 8 of source buffer 'src', which is 16 bytes long
+
+buffer 'inputs' is the :buffer of a copy but its :usage has no copy-dst — a buffer's usage is fixed when it is created
+
+texture 'a' is the source of a copy but its :usage has no copy-src (missing-copy-src) — a texture's usage is fixed when it is created
+
+render-bundle 'tri' lists 'depth24plus' at :color-formats slot 0 — that list holds COLOR attachment formats, and a depth/stencil format can only be the :depth-stencil-format
+
+render-bundle 'tri' sets :depth-stencil-format 'rgba8unorm', which has neither a depth nor a stencil aspect
+
+render-bundle 'tri' records :color-formats slot 0 as 'bgra8unorm' but pipeline 'pipe' declares color target 0 as :format 'rgba8unorm'
+
+render-bundle 'tri' records 1 sample(s) but pipeline 'pipe' has sample count 4 — sampleCount is part of the layout, so the two must be equal
+
+pipeline 'pipe' declares a depth-stencil state but render-bundle 'tri' records no :depth-stencil-format — an absent format is a value ('no depth attachment'), not a wildcard
+
+color attachment 0 of render-pass 'draw' writes texture 'colorTex' with :format 'bgra8unorm' but replayed render-bundle 'tri' was recorded against 'rgba8unorm'
+
+render-pass 'draw' has 2 color attachment(s) but replays render-bundle 'tri', recorded against 1 color format(s)
+
+render-pass 'draw' has no depth attachment but replays render-bundle 'tri', recorded against :depth-stencil-format 'depth24plus'
+
+render-pass 'draw' writes texture 'msaaTex' with :sample-count 4 but replays render-bundle 'tri', recorded against 1 sample(s)
+
+SJON validation errors (1 diagnostics):
+  @244 [lowering/lowering_hook_failed]: pass `main`: its WGSL declares both `@fragment` and `@compute` entry points — a pass must be one or the other
+
+SJON validation errors (1 diagnostics):
+  @223 [lowering/lowering_hook_failed]: pass `main`: its WGSL declares no entry point — a pass needs an `@fragment` or a `@compute` function
+
+SJON validation errors (1 diagnostics):
+  @179 [lowering/lowering_hook_failed]: `(pass-graph …)` declares no `(pass …)` — a pass graph needs at least one
+
+SJON validation errors (1 diagnostics):
+  @228 [lowering/lowering_hook_failed]: pass `main`: more than 16 entry points — the scan stops there, and lowering a prefix would silently drop the rest
+
+SJON validation errors (2 diagnostics):
+  @2147 [lowering/lowering_hook_failed]: init `initParticles`: `:workgroups` element 0 did not evaluate to a workgroup count — each element is a literal, a `(define …)` constant, or a bounded expression over them, and it has to be a non-negative integer
+  @2456 [validation/not_cross_ref]: form `frame` keyword `:init` expects `init-step-list`, element [0]: got `initParticles` (no `(pngine/compute-pass | pngine/draw-graph | pngine/mip-chain | pngine/pass-graph | pngine/queue | pngine/render-pass | pngine/select | pngine/step-group :name …)` form declares this name)
+
+entry point 'fs' reads WGSL override 'SCALE', which declares no default — this pipeline cannot be created, and pngine has no way to supply a value
+
+entry point 'cs' reads WGSL override 'NEEDED', which declares no default — this pipeline cannot be created, and pngine has no way to supply a value
+
+shader module 'code' declares no override 'SCAEL' to specialise
+
+override 'QUALITY' of shader module 'code' is declared 'u32', which cannot hold the given value
+
+override 'TINT' of shader module 'code' is specialised twice with different values (0.5 and 0.9) — pngine substitutes the value into the shader text, so one module cannot hold both
+
+SJON validation errors (1 diagnostics):
+  @317 [validation/number_above_max]: form `buffer` keyword `:pool` expects `pool-size`, value 300 above maximum 255
+
+'particles' declares :pool 300, but a pool holds at most 255 instances (the pool index is a byte everywhere the wire encodes it)
+
+(sphere …) :segments is 0, outside the generatable range 3..4096 — no mesh with that many subdivisions fits the 65536-index cap
+
+(truncated_cone …) describes a mesh larger than the 65536-index cap on generated shapes
+
+`:size` evaluates to 10000000000, above the u32 ceiling 4294967295
+
+SJON validation errors (1 diagnostics):
+  @303 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `main__shader` on form `pngine/shader-module`
+
+SJON validation errors (1 diagnostics):
+  @1631 [validation/positional_missing]: form `fragment` requires at least 1 `color-target` positional child, found 0
+
+SJON validation errors (1 diagnostics):
+  @549 [validation/positional_missing]: form `render-pipeline` requires at least 1 `vertex` positional child, found 0
+
+SJON validation errors (1 diagnostics):
+  @1284 [validation/missing_required_key]: form `vertex` is missing required keyword `:module`
+
+SJON validation errors (1 diagnostics):
+  @1204 [validation/missing_required_key]: form `depth-stencil` is missing required keyword `:format`
+
+SJON validation errors (1 diagnostics):
+  @1333 [validation/missing_required_key]: form `texture` is missing required keyword `:size`
+
+buffer 'ub' names no size: give it :size (bytes or an expression), or :data a (data …) entry, or :index-of an indexed shape, or :file a data WASM
+
+SJON validation errors (1 diagnostics):
+  @1320 [validation/missing_required_key]: form `render-pipeline` is missing required keyword `:layout`
+
+SJON validation errors (1 diagnostics):
+  @815 [validation/missing_required_key]: form `compute` is missing required keyword `:module`
+
+SJON validation errors (1 diagnostics):
+  @1061 [validation/missing_required_key]: form `render-bundle` is missing required keyword `:color-formats`
+
+SJON validation errors (2 diagnostics):
+  @1017 [validation/missing_required_key]: form `color-attachment` is missing required keyword `:load-op`
+  @1017 [validation/missing_required_key]: form `color-attachment` is missing required keyword `:store-op`
+
+SJON validation errors (1 diagnostics):
+  @928 [validation/positional_too_many]: form `render-pipeline` accepts at most 1 `vertex` positional child, found 2
+
+SJON validation errors (1 diagnostics):
+  @941 [validation/positional_missing]: form `blend` requires at least 1 `alpha` positional child, found 0
+
+SJON validation errors (1 diagnostics):
+  @1234 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `same` across forms `pngine/bind-group-layout | pngine/compute-pipeline | pngine/render-pipeline`
+
+SJON validation errors (1 diagnostics):
+  @1191 [validation/not_cross_ref]: form `draw` keyword `:vertex-count` expects `count`, got `NUMM` (no `(pngine/define :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @1009 [validation/number_not_multiple]: form `write-buffer` keyword `:offset` expects `byte-count-4-aligned`, value 2 is not a multiple of 4
+
+SJON validation errors (1 diagnostics):
+  @1067 [validation/positional_too_many]: form `entry` accepts at most 1 positional child from [buffer | sampler | texture | storage-texture], found 2
+
+SJON validation errors (1 diagnostics):
+  @932 [validation/positional_missing]: form `entry` requires at least 1 positional child from [buffer | sampler | texture | storage-texture], found 0
+
+SJON validation errors (1 diagnostics):
+  @777 [validation/positional_too_many]: form `data` accepts at most 1 positional child from [cube | plane | sphere | torus | truncated-cone | cylinder | teapot | dragon | wasm-data | bytes], found 2
+
+duplicate name 'shared': already declared as a (buffer …) at line 24 — names are one namespace across every form, whatever kind declares them
+
+'canvas' is a builtin symbol and cannot name a (texture …) — pngine reads it as the builtin wherever it appears, so this declaration can never be referenced
+
+cannot read 'does_not_exist.wasm': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+cannot read 'does_not_exist.png': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+(data :name palette) has a `(bytes …)` source AND `:float32` — a data entry has one source
+
+SJON validation errors (1 diagnostics):
+  @306 [validation/mutually_exclusive_keys_present]: form `bytes`: at most one of :file | :base64 may be present
+
+(data :name palette) `:base64` is not valid base64 (InvalidPadding) — 17 non-whitespace characters, which must be a multiple of 4 with standard `+/` and `=` padding
+
+cannot read 'does_not_exist.bin': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+(data :name palette) `(bytes …)` decoded to zero bytes — a data entry with no bytes cannot size or fill a buffer
+
+SJON validation errors (1 diagnostics):
+  @1376 [validation/positional_missing]: form `copy-texture-to-texture` requires at least 1 `destination` positional child, found 0
+
+SJON validation errors (1 diagnostics):
+  @1308 [validation/positional_missing]: form `compute-pass` requires at least 1 positional child from [dispatch | dispatch-indirect], found 0
+
+SJON validation errors (1 diagnostics):
+  @1090 [validation/missing_required_key]: form `dispatch` is missing required keyword `:workgroups`
+
+SJON validation errors (1 diagnostics):
+  @1041 [validation/positional_missing]: form `render-bundle` requires at least 1 positional child from [draw | draw-indexed], found 0
+
+`:vertex-count` evaluates to 0.5, and this slot takes an integer — wrap the expression in (floor …) or (ceil …)
+
+`(define :name A)` depends on itself — directly, or through another constant that names it — and a constant cannot refer back to itself
+
+`:size` evaluates to -5, and this slot takes a non-negative integer
+
+`:vertex-count` evaluates to 10000000000, above the u32 ceiling 4294967295
+
+`(draw …)` is a child of `(occlusion-query …)` / `(render-pass …)` / `(geometry …)` / `(render-bundle …)`, not a document form — at the root it would be silently skipped
+
+`(pass …)` is a child of `(pass-graph …)`, not a document form — at the root it would be silently skipped
+
+SJON validation errors (1 diagnostics):
+  @641 [validation/missing_required_key]: form `render-bundle` is missing required keyword `:pipeline`
+
+SJON validation errors (1 diagnostics):
+  @322 [validation/missing_required_key]: form `pass` is missing required keyword `:code`
+
+SJON validation errors (1 diagnostics):
+  @501 [lowering/lowering_hook_failed]: pass `trail`: the last pass of a (pass-graph …) renders to the canvas and cannot feed back — feed back in an earlier pass and read it from this one (`textureLoad(trail, …)` or `textureSample(trail, samp, uv)`)
+
+SJON validation errors (1 diagnostics):
+  @831 [lowering/lowering_hook_failed]: pass `main`: its WGSL names `controls`, the prelude's controls binding, but this document declares no `(control …)` — declare one, or rename the variable
+
+SJON validation errors (1 diagnostics):
+  @534 [lowering/lowering_hook_failed]: pass `main`: `:format rgba16float` names the intermediate this pass renders into, and this pass renders to the CANVAS — its format is the context's. Add a `post()` (which makes this pass write an intermediate) or move the key to an earlier pass
+
+SJON validation errors (1 diagnostics):
+  @382 [lowering/lowering_hook_failed]: pass `shadowish`: `:format depth32float` is a depth/stencil format, and a `(pass …)` renders a COLOR attachment — a depth target is a `(depth-stencil-attachment …)` on a hand-authored `(render-pass …)`
+
+SJON validation errors (1 diagnostics):
+  @492 [lowering/lowering_hook_failed]: pass `main`: `:format` names the format of the texture a FRAGMENT pass renders into, and this pass is a compute one — its `screen` is a storage texture, whose format the prelude writes into `texture_storage_2d<…, write>` and pngine's blit reads as `texture_2d<f32>`
+
+SJON validation errors (1 diagnostics):
+  @718 [lowering/lowering_hook_failed]: pass `main`: it samples pass `field` through `samp`, a linear sampler, and `field` renders an unfilterable-float `:format` — read it with `textureLoad(field, …)` or give `field` a filterable format
+
+SJON validation errors (1 diagnostics):
+  @566 [lowering/lowering_hook_failed]: pass `main`: `:reads` names `noise` and this pass's WGSL never uses it — the pipeline's `:layout auto` holds only the bindings its entry points reach, so binding one they do not is a bind group WebGPU refuses (a blank canvas, at render time). Use it or drop it from the list
+
+SJON validation errors (1 diagnostics):
+  @277 [lowering/lowering_hook_failed]: texture `gColor` is read by pass `main` and its `:usage` has no `texture-binding` — a texture a shader samples must be created with it
+
+SJON validation errors (1 diagnostics):
+  @303 [lowering/lowering_hook_failed]: texture `msaaColor` is read by pass `main` and is multisampled — the prelude declares a plain `texture_2d`, and a multisampled texture needs `texture_multisampled_2d`, which cannot be sampled at all. Resolve it first
+
+SJON validation errors (1 diagnostics):
+  @288 [lowering/lowering_hook_failed]: texture `volume` is read by pass `main` and is `3d` — the prelude declares a plain `texture_2d`, whose default view a 1d or 3d texture does not give
+
+SJON validation errors (1 diagnostics):
+  @257 [lowering/lowering_hook_failed]: texture `shadowCascades` is read by pass `main` and has more than one layer — the prelude declares a plain `texture_2d`, and an array texture's default view is `2d-array`
+
+SJON validation errors (1 diagnostics):
+  @255 [lowering/lowering_hook_failed]: texture `mask` is read by pass `main` and is a stencil-only format — WGSL samples stencil as `texture_2d<u32>` through a view whose `:aspect` is stencil-only, which this prelude does not build
+
+SJON validation errors (1 diagnostics):
+  @760 [lowering/lowering_hook_failed]: pass `main`: `gDepth` is a depth texture and this pass SAMPLES it — a sampler used with a depth texture is `non-filtering` in the pipeline's auto layout, and the one this prelude binds (`samp`) is linear, which Chrome refuses at bind-group creation. Read it with `textureLoad(gDepth, vec2i(pos.xy), 0)`, which needs no sampler
+
+SJON validation errors (1 diagnostics):
+  @642 [lowering/lowering_hook_failed]: pass `main`: `:reads` names `blur`, and a pass in this graph is called `blur` too — the prelude binds a prior pass by its name, so one of the two would shadow the other. Rename the texture or the pass
+
+SJON validation errors (1 diagnostics):
+  @563 [lowering/lowering_hook_failed]: a `(pass-graph …)` with no `:name` emits the document's `(frame …)` itself, so this one is a SECOND frame and the runtime runs only the first — give the graph a `:name` and run it as a step of this frame, or delete this form and use `(pass-graph :before […])`
+
+SJON validation errors (1 diagnostics):
+  @283 [lowering/lowering_hook_failed]: `:expose` names `ghost`, and no `(pass …)` in this graph carries that name: the list names the graph's own passes, and only one of those has an intermediate to blit
+
+SJON validation errors (1 diagnostics):
+  @350 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `warp__blit` across forms `pngine/compute-pass | pngine/draw-graph | pngine/mip-chain | pngine/pass-graph | pngine/queue | pngine/render-pass | pngine/select | pngine/step-group`
+
+SJON validation errors (1 diagnostics):
+  @452 [lowering/lowering_hook_failed]: pass `main`: `:scale` sizes the texture a FRAGMENT pass renders into, and this pass is a compute one — its `screen` is a storage texture written at the dispatch grid pngine chooses and blitted to the canvas, so a fraction here would size nothing the shader knows about
+
+SJON validation errors (1 diagnostics):
+  @631 [lowering/lowering_hook_failed]: pass `main`: `:scale 0.5` sizes the intermediate this pass renders into, and this pass renders to the CANVAS — its size is the one the page gives it. Add a `post()` (which makes this pass write an intermediate) or move the key to an earlier pass
+
+texture 'half' sets :scale without `:size canvas` — the key is a FRACTION of the canvas, and this texture's size is already fixed by its own :size
+
+texture 'tiny' sets :scale 1e-308 — a canvas fraction is greater than 0 and at most 8, as an f32 (the wire carries it as one, so a value that narrows to zero is refused here)
+
+render-pass 'draw' has a (draw …) and no :pipeline — a draw runs under the pass's pipeline, so name one (a pass that only replays bundles may omit it; the bundles carry theirs)
+
+SJON validation errors (1 diagnostics):
+  @1111 [validation/number_not_multiple]: form `draw-indirect` keyword `:offset` expects `byte-count-4-aligned`, value 2 is not a multiple of 4
+
+SJON validation errors (1 diagnostics):
+  @348 [validation/number_above_max]: form `query-set` keyword `:count` expects `query-count`, value 5000 above maximum 4096
+
+`:size` does not evaluate to a number — `NUMM` is not a (define …) constant
+
+`(define :name A)`: `BB` is not a (define …) constant
+
+`:group` evaluates to 1000, outside this slot's range 0..255 — the wire encodes it in one byte
+
+`:binding` evaluates to 256, outside this slot's range 0..255 — the wire encodes it in one byte
+
+`:max-anisotropy` evaluates to 70000, outside this slot's range 1..16 — GPUSamplerDescriptor.maxAnisotropy is 1..16
+
+`:max-compute-workgroup-size-x` evaluates to -5, and this slot takes a non-negative integer
+
+the value evaluates to 0, outside this slot's range 1..4294967295 — WebGPU requires at least 1
+
+the value evaluates to 300, outside this slot's range 0..255 — the wire encodes it in one byte
+
+`:count` evaluates to 70000, outside this slot's range 1..4096 — GPUQuerySetDescriptor.count is 1..4096
+
+':bind-groups-pool-offsets' names instance 2 of 'g', but its pool has 2 instances (offsets count from 0)
+
+the import graph has a cycle: mesh → material → mesh
+
+fragment 'bad' declares entry point 'vs' — entry points belong to the (shader-module …) or (pass …) that imports the fragment, not to the fragment
+
+SJON validation errors (1 diagnostics):
+  @130 [validation/mutually_exclusive_keys_present]: form `wgsl`: at most one of :code | :file | :package may be present
+
+SJON validation errors (1 diagnostics):
+  @81 [validation/required_one_of_missing]: form `wgsl`: exactly one of :code | :file | :package must be present
+
+SJON validation errors (1 diagnostics):
+  @219 [validation/not_cross_ref]: form `shader-module` keyword `:imports` expects `wgsl-ref-list`, element [0]: got `nothingDeclaresThis` (no `(pngine/wgsl :name …)` form declares this name)
+
+fragment 'fbm' requires 'noise2', which nothing in module 'm' declares — the module that imports a fragment must supply every name the fragment leaves open, whether or not it reaches it (validation runs before dead-code elimination)
+
+SJON validation errors (1 diagnostics):
+  @406 [lowering/lowering_hook_failed]: `(pass-graph :name g …)` is a `(step-group …)`, not a frame, and this document declares no `(frame …)` to perform it — so nothing it builds ever runs. Add `(frame :name main :perform [g])`, or drop the `:name` and let the graph own the frame
+
+WGSL error in fragment 'broken' at 3:27 (document line 17; assembled into shader module 'm'): 'notAThingAtAll' is not a function or type constructor
+
+binding 'extra' (@group(0) @binding(1)) is reached by pipeline 'litPipe' but never bound in SJON
+
+bind-group 'g' sets :prune-unused but its :layout names an explicit (bind-group-layout …) — there is no auto-derived layout to prune against, since that layout IS the one being bound
+
+warning: bind-group 'g': dropped the entry at @group(0) @binding(0) — no entry point of pipeline 'pipe' reaches it, so its auto-derived layout has no slot for it (:prune-unused)
+
+bind-group 'g': :prune-unused would drop every entry, because no entry point of pipeline 'pipe' reaches any of them — remove the group from the pass's :bind-groups instead
+
+binding 'tex' (@group(0) @binding(0)) is bound as a buffer in SJON but the shader declares a texture
+
+bind-group 'g' sets :prune-unused but names no :layout — a group with no :layout is already pruned for each pipeline that binds it, so the key is redundant; drop it, or name a :layout
+
+bind-group 'g' names no :layout, but pipeline 'pipe' binds it through an explicit (pipeline-layout …) — there is no auto-derived layout to derive an instance from; name the (bind-group-layout …) as this group's :layout instead
+
+bind-group 'g0' derives an empty instance for pipeline 'pipe': no entry point of it reaches any entry at @group(0), while the pipeline does reach @group(1) — WebGPU requires an empty group to be set at the lower index and this emitter does not build one; renumber that pipeline's bindings so it reaches every group index up to its highest
+
+warning: bind-group 'mat': the entry at @group(1) @binding(0) is reached by no entry point of any pipeline that binds the group, so every derived instance drops it
+
+render-bundle 'b' lists bind-group 'mat', which derives nothing for the bundle's pipeline (no entry point of it reaches the group's index) — a bundle's list is dense, so remove the group from this bundle's :bind-groups
+
+SJON validation errors (1 diagnostics):
+  @438 [lowering/lowering_hook_failed]: `(draw-graph …)` declares no `(stage …)` — a draw graph needs at least one stage to draw into
+
+SJON validation errors (1 diagnostics):
+  @436 [lowering/lowering_hook_failed]: `(draw-graph …)` declares no `(geometry …)` — a draw graph needs at least one thing to draw
+
+SJON validation errors (2 diagnostics):
+  @690 [lowering/lowering_hook_failed]: geometry 'a': `(in :stage typo)` names no stage of this graph — it declares 's'
+  @701 [validation/not_cross_ref]: form `in` keyword `:stage` expects `stage-ref`, got `typo` (no `(pngine/stage :name …)` form declares this name)
+
+SJON validation errors (2 diagnostics):
+  @672 [lowering/lowering_hook_failed]: `(draw-graph …)` declares two stages named 's' — an `(in :stage s)` could not say which
+  @685 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `s` on form `pngine/stage`
+
+SJON validation errors (1 diagnostics):
+  @780 [lowering/lowering_hook_failed]: geometry 'orphan' names no `(in :stage …)`, so it is drawn nowhere and emits nothing
+
+SJON validation errors (1 diagnostics):
+  @673 [lowering/lowering_hook_failed]: stage 'lonely' is named by no `(in …)`, so no geometry draws in it and it emits no pass — its attachments are never cleared
+
+SJON validation errors (1 diagnostics):
+  @621 [lowering/lowering_hook_failed]: geometry 'a' has no draw command — add a `(draw …)`, `(draw-indexed …)`, `(draw-indirect …)` or `(draw-indexed-indirect …)`
+
+SJON validation errors (1 diagnostics):
+  @688 [lowering/lowering_hook_failed]: geometry 'a' has two draw commands, `(draw …)` and `(draw-indexed …)` — a geometry is one draw
+
+SJON validation errors (1 diagnostics):
+  @468 [lowering/lowering_hook_failed]: stage 's' has no attachment — a render pass writes somewhere, so a stage needs a `(color-attachment …)` or a `(depth-stencil-attachment …)`
+
+SJON validation errors (2 diagnostics):
+  @471 [lowering/lowering_hook_failed]: stage 's': attachment `:view absentTex` names no `(texture …)` in this document
+  @495 [validation/union_no_branch_matched]: form `color-attachment` keyword `:view` expects `attachment-view`, got symbol (no alternative matched: `view-source` | `texture-ref` | `texture-view-ref`)
+
+SJON validation errors (1 diagnostics):
+  @712 [lowering/lowering_hook_failed]: stage 's': texture 'msaaDepth' is `:sample-count 4`, and a `(draw-graph …)` emits no `(multisample …)` — the generated pipeline would be single-sampled against a multisampled attachment; write this stage as hand-authored passes
+
+SJON validation errors (1 diagnostics):
+  @829 [lowering/lowering_hook_failed]: stage 's' declares 2 `(color-target …)` child(ren) and 1 `(color-attachment …)` child(ren) — a stage's color-targets pair with its attachments by POSITION, so it needs one color-target per attachment or none at all
+
+SJON validation errors (1 diagnostics):
+  @867 [lowering/lowering_hook_failed]: geometry 'a': the `(in :stage s)` has a `(fragment …)`, but stage 's' has no `(color-attachment …)` for it to write — drop the fragment stage, or give the stage a color attachment
+
+SJON validation errors (1 diagnostics):
+  @736 [lowering/lowering_hook_failed]: stage 's': a `(bind-group …)` here may not name a `:layout` — the graph derives one instance per (stage, geometry) pipeline and fills the layout in
+
+SJON validation errors (1 diagnostics):
+  @657 [lowering/lowering_hook_failed]: stage 's': a `(bind-group …)` here may not set `:prune-unused` — the graph sets it on every instance it emits, so the key is redundant
+
+SJON validation errors (1 diagnostics):
+  @613 [lowering/lowering_hook_failed]: stage 's': bind group 'g' is `:group 1`, but the stage declares 1 group(s) — a pass binds groups 0..N-1 as a dense list, so the indices must be 0 to 0
+
+SJON validation errors (1 diagnostics):
+  @815 [lowering/lowering_hook_failed]: a `(draw-graph …)` with no `:name` emits the document's `(frame …)` itself, so this one is a SECOND frame and the runtime runs only the first — give the graph a `:name` and run it as a step of this frame, or delete this form and use `(draw-graph :before […])`
+
+SJON validation errors (2 diagnostics):
+  @785 [lowering/lowering_hook_failed]: this `(pass-graph …)` and the `(draw-graph …)` beside it would each emit the document's `(frame …)`, so two compile and the runtime runs the first — give BOTH a `:name` and write one `(frame …)` that performs them in the order you want
+  @452 [lowering/lowering_hook_failed]: this `(draw-graph …)` and the `(pass-graph …)` beside it would each emit the document's `(frame …)`, so two compile and the runtime runs the first — give BOTH a `:name` and write one `(frame …)` that performs them in the order you want
+
+SJON validation errors (2 diagnostics):
+  @1172 [lowering/lowering_hook_failed]: stage 's': texture 'msaaDepth' is `:sample-count 4294967295`, and a `(draw-graph …)` emits no `(multisample …)` — the generated pipeline would be single-sampled against a multisampled attachment; write this stage as hand-authored passes
+  @984 [validation/repr_out_of_range]: form `texture` keyword `:sample-count` expects `u32`, value 99999999999 is out of range for :repr `u32`
+
+SJON validation errors (1 diagnostics):
+  @1523 [lowering/lowering_hook_failed]: stage 's': bind group 'g' is `:group 4`, but the stage declares 1 group(s) — a pass binds groups 0..N-1 as a dense list, so the indices must be 0 to 0
+
+bind-group 'big' has 256 entries, but the descriptor encodes its count in ONE byte — at most 255 fit
+
+'pngine-frame-inputs' writes 20 bytes at offset 0 of buffer 'uniforms', which is 16 bytes long
+
+SJON validation errors (2 diagnostics):
+  @3243 [lowering/lowering_hook_failed]: this `(pass-graph …)` and the `(draw-graph …)` beside it would each emit the document's `(frame …)`, so two compile and the runtime runs the first — give BOTH a `:name` and write one `(frame …)` that performs them in the order you want
+  @2171 [lowering/lowering_hook_failed]: this `(draw-graph …)` and the `(pass-graph …)` beside it would each emit the document's `(frame …)`, so two compile and the runtime runs the first — give BOTH a `:name` and write one `(frame …)` that performs them in the order you want
+
+SJON validation errors (2 diagnostics):
+  @2171 [lowering/lowering_hook_failed]: `(draw-graph :name scene …)` is a `(step-group …)`, not a frame, and this document declares no `(frame …)` to perform it — so nothing it builds ever runs. Add `(frame :name main :perform [scene])`, or drop the `:name` and let the graph own the frame
+  @3255 [lowering/lowering_hook_failed]: `(pass-graph :name post …)` is a `(step-group …)`, not a frame, and this document declares no `(frame …)` to perform it — so nothing it builds ever runs. Add `(frame :name main :perform [post])`, or drop the `:name` and let the graph own the frame
+
+SJON validation errors (1 diagnostics):
+  @3275 [lowering/lowering_hook_failed]: `(pass-graph :name post …)` does not emit the frame, so `:before` has nothing to sit before or after — put the step in the `(frame …)` that performs 'post', on the side you want it
+
+step group 'a' names its way back to itself — a group is inlined where it is named, so this chain has no expansion (a → b → a)
+
+step group 'a' names its way back to itself — a group is inlined where it is named, so this chain has no expansion (a → b → a)
+
+SJON validation errors (1 diagnostics):
+  @1063 [validation/union_no_branch_matched]: form `step-group` keyword `:when` expects `control-source`, got symbol (no alternative matched: `builtin-control` | `control-ref`)
+
+SJON validation errors (1 diagnostics):
+  @1060 [validation/unit_forbidden]: form `step-group` keyword `:below` expects `real`, got number with unit `s` (slot rejects units — bare number required)
+
+SJON validation errors (1 diagnostics):
+  @1035 [validation/not_cross_ref]: form `step-group` keyword `:below` expects `real`, got `BAR` (no `(pngine/define :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @998 [validation/dependent_key_missing]: form `step-group` keyword `:below` requires `:when`, which is absent
+
+SJON validation errors (1 diagnostics):
+  @923 [validation/dependent_key_missing]: form `step-group` keyword `:else` requires `:when`, which is absent
+
+SJON validation errors (1 diagnostics):
+  @740 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `scene` on form `pngine/control`
+
+control name 'struct' is a reserved word in WGSL — it matches the identifier grammar but the language will not accept it as the struct member the prelude declares, so every shader reading `controls.struct` would fail to create. The keyword and reserved-word lists are case-sensitive: `Struct` is free
+
+SJON validation errors (1 diagnostics):
+  @972 [validation/positional_missing]: form `select` requires at least 1 `case` positional child, found 0
+
+SJON validation errors (1 diagnostics):
+  @3118 [validation/positional_too_many]: form `select` accepts at most 64 `case` positional children, found 65
+
+SJON validation errors (1 diagnostics):
+  @1056 [validation/union_no_branch_matched]: form `step-group` keyword `:when` expects `control-source`, got symbol (no alternative matched: `builtin-control` | `control-ref`)
+
+SJON validation errors (1 diagnostics):
+  @239 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has 2 array layers — unsupported-shape: the chain generates one 2d level at a time, so the texture must have exactly one layer
+
+SJON validation errors (1 diagnostics):
+  @261 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` is `:dimension 1d` — unsupported-shape: the chain generates 2d mip levels, one render target at a time, so a 1d texture has no level to write
+
+SJON validation errors (1 diagnostics):
+  @256 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` is `:dimension 3d` — unsupported-shape: the chain generates 2d mip levels, one render target at a time, so a 3d texture has no level to write
+
+SJON validation errors (1 diagnostics):
+  @320 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:format bc1-rgba-unorm`, which is a compressed format (copy-only, never a render target) — format-unsupported: the generated passes sample the previous level through a linear sampler and render into the next, so the format must be both filterable and color-renderable. There is no fallback shader; pick a format that supports both (rgba8unorm, rgba16float, …)
+
+SJON validation errors (1 diagnostics):
+  @344 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:format depth24plus`, which is a depth/stencil format — format-unsupported: the generated passes sample the previous level through a linear sampler and render into the next, so the format must be both filterable and color-renderable. There is no fallback shader; pick a format that supports both (rgba8unorm, rgba16float, …)
+
+SJON validation errors (1 diagnostics):
+  @275 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:format rgba8snorm`, which is not color-renderable — format-unsupported: the generated passes sample the previous level through a linear sampler and render into the next, so the format must be both filterable and color-renderable. There is no fallback shader; pick a format that supports both (rgba8unorm, rgba16float, …)
+
+SJON validation errors (1 diagnostics):
+  @264 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:format r32float`, which is not filterable — format-unsupported: the generated passes sample the previous level through a linear sampler and render into the next, so the format must be both filterable and color-renderable. There is no fallback shader; pick a format that supports both (rgba8unorm, rgba16float, …)
+
+SJON validation errors (1 diagnostics):
+  @442 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:mip-level-count 4294967295` — too many levels to lower: the chain emits eight forms per generated level and the compiler's per-invocation lowering budget admits at most 128 levels. A valid 2D mip chain is far shorter; lower the count
+
+SJON validation errors (1 diagnostics):
+  @344 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:sample-count 4` — unsupported-shape: a multisampled texture has one level and cannot be filtered down a chain; the target must be one-sample
+
+SJON validation errors (1 diagnostics):
+  @340 [lowering/lowering_hook_failed]: mip-chain `fillMips`: this `(texture …)` is named `fillMips__view1`, and the chain's deterministic `<name>__…` resources would intern to that name — authored-name collision: rename one of the two; a synthetic resource must never silently replace an authored one
+
+SJON validation errors (1 diagnostics):
+  @309 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` must be both sampled and rendered into, but its `:usage` does not list `render-attachment` — add `render-attachment` to the texture's `:usage` (each generated level is a render target)
+
+SJON validation errors (1 diagnostics):
+  @292 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` must be both sampled and rendered into, but its `:usage` does not list `texture-binding` — add `texture-binding` to the texture's `:usage` (the chain samples each previous level)
+
+SJON validation errors (1 diagnostics):
+  @361 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has 1 mip level — nothing-to-generate: level 0 is the input and there is no level 1 to write. Raise the texture's `:mip-level-count` above 1, or delete the `(mip-chain …)`
+
+SJON validation errors (1 diagnostics):
+  @325 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:pool 2` — unsupported-shape: a pooled texture rotates members per frame, and the chain's views and passes name one texture; give it a single member
+
+SJON validation errors (2 diagnostics):
+  @296 [lowering/lowering_hook_failed]: mip-chain `fillMips`: texture `mipTex` has `:mip-level-count 0` — invalid mip count: a texture has at least one level. Fix the texture's `:mip-level-count`; the chain generates only levels 1..N-1
+  @296 [validation/number_below_min]: form `texture` keyword `:mip-level-count` expects `subresource-count`, value 0 below minimum 1
+
+SJON validation errors (1 diagnostics):
+  @461 [lowering/lowering_hook_failed]: this (buffer …) is named 's__a', which is also a name `(draw-graph …)` gives one of the forms it generates — the two would intern to one id; rename one of them
+
+write-texture :texture 'tex' refused: missing-copy-dst (usage) — texture :usage; actual 4, limit 2
+
+write-texture :texture 'tex' refused: multisampled-destination (sample-count) — texture :sample-count; actual 4, limit 1
+
+write-texture :texture 'tex' refused: unsupported-dimension (:dimension) — the declared texture is 1d; the first slice writes 2d, 2d-array and 3d textures only
+
+write-texture :texture 'tex' refused: pooled-texture — a static write cannot pick a pool member (the base id would be an arbitrary instance); write each member explicitly
+
+SJON validation errors (1 diagnostics):
+  @365 [validation/not_cross_ref]: form `write-texture` keyword `:texture` expects `texture-ref`, got `view` (no `(pngine/texture :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @311 [validation/not_cross_ref]: form `write-texture` keyword `:texture` expects `texture-ref`, got `context-current-texture` (no `(pngine/texture :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @182 [validation/not_cross_ref]: form `write-texture` keyword `:texture` expects `texture-ref`, got `missingTex` (no `(pngine/texture :name …)` form declares this name)
+
+SJON validation errors (1 diagnostics):
+  @240 [validation/not_cross_ref]: form `write-texture` keyword `:data` expects `data-ref`, got `missingData` (no `(pngine/data :name …)` form declares this name)
+
+write-texture :texture 'tex' refused: insufficient-data (data) — :data; actual 64, limit 8
+
+write-texture :texture 'tex' refused: insufficient-data (data) — :data; actual 24, limit 23
+
+write-texture :texture 'tex' refused: bytes-per-row-too-small (bytes-per-row) — :bytes-per-row; actual 8, limit 16
+
+write-texture :texture 'tex' refused: missing-bytes-per-row (bytes-per-row) — :bytes-per-row; actual 0, limit 16
+
+write-texture :texture 'tex' refused: missing-rows-per-image (rows-per-image) — :rows-per-image; actual 0, limit 4
+
+write-texture :texture 'tex' refused: bytes-per-row-too-small (bytes-per-row) — :bytes-per-row; actual 0, limit 16
+
+write-texture :texture 'tex' refused: rows-per-image-too-small (rows-per-image) — :rows-per-image; actual 0, limit 4
+
+write-texture :texture 'tex' refused: mip-out-of-range (mip-level) — :mip-level; actual 2, limit 2
+
+write-texture :texture 'tex' refused: origin-out-of-bounds (origin-x) — :origin; actual 5, limit 4
+
+write-texture :texture 'tex' refused: extent-out-of-bounds (size-width) — :size; actual 6, limit 4
+
+write-texture :texture 'tex' refused: invalid-aspect (aspect) — :aspect 'depth-only' on format 'rgba8unorm'; plan 01 requires one aspect the format has and a texel copy may write
+
+write-texture :texture 'tex' refused: invalid-aspect (aspect) — :aspect 'stencil-only' on format 'rgba8unorm'; plan 01 requires one aspect the format has and a texel copy may write
+
+write-texture :texture 'tex' refused: arithmetic-overflow (offset) — :offset; actual 4294967299, limit 4294967295
+
+SJON validation errors (1 diagnostics):
+  @353 [validation/union_no_branch_matched]: form `write-texture` keyword `:origin` expects `origin3`, element [1]: got string (no alternative matched: `u32-value` | `define-ref`)
+
+SJON validation errors (1 diagnostics):
+  @331 [validation/union_no_branch_matched]: form `write-texture` keyword `:size` expects `copy-extent`, element [0]: got string (no alternative matched: `u32-value` | `define-ref`)
+
+SJON validation errors (1 diagnostics):
+  @341 [validation/duplicate_key]: duplicate keyword `:size` in form `write-texture`
+
+write-texture :texture 'depth' refused: invalid-aspect (aspect) — :aspect 'all' on format 'depth16unorm'; plan 01 requires one aspect the format has and a texel copy may write
+
+write-texture :texture 'depth' refused: aspect-not-writable (aspect) — :aspect 'depth-only' on format 'depth24plus'; plan 01 requires one aspect the format has and a texel copy may write
+
+write-texture :texture 'depth' refused: aspect-not-writable (aspect) — :aspect 'depth-only' on format 'depth32float'; plan 01 requires one aspect the format has and a texel copy may write
+
+write-texture :texture 'depth' refused: partial-depth-stencil-write (size-width) — :size; actual 2, limit 4
+
+copy-buffer-to-texture :source buffer 'staging' needs :usage [copy-src] — a buffer's usage is fixed when it is created
+
+copy-buffer-to-texture :destination texture 'target' needs :usage [copy-dst] — a texture's usage is fixed when it is created
+
+copy-texture-to-buffer :source texture 'source' needs :usage [copy-src] — a texture's usage is fixed when it is created
+
+copy-texture-to-buffer :destination buffer 'readback' needs :usage [copy-dst] — a buffer's usage is fixed when it is created
+
+copy-buffer-to-texture :texture 'target' / :buffer 'staging' refused: bytes-per-row-alignment (bytes-per-row) — :bytes-per-row; actual 12, limit 256
+
+copy-texture-to-buffer :texture 'depth' / :buffer 'readback' refused: buffer-offset-alignment (offset) — :offset; actual 1, limit 4
+
+copy-buffer-to-texture :texture 'target' / :buffer 'staging' refused: buffer-out-of-bounds (data) — :data; actual 264, limit 263
+
+copy-texture-to-buffer :texture 'source' / :buffer 'readback' refused: buffer-out-of-bounds (data) — :data; actual 264, limit 263
+
+copy-buffer-to-texture :texture 'target' / :buffer 'staging' refused: extent-out-of-bounds (size-width) — :size; actual 3, limit 2
+
+texture 'src' is the source of a copy but its :usage has no copy-src (missing-copy-src) — a texture's usage is fixed when it is created
+
+texture 'dst' is the destination of a copy but its :usage has no copy-dst (missing-copy-dst) — a texture's usage is fixed when it is created
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: invalid-format (format) — formats must be identical or differ only by the -srgb suffix
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: mip-out-of-range (mip-level) — actual 1, limit 1
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: origin-out-of-bounds (origin-x) — actual 5, limit 4
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: extent-out-of-bounds (size-width) — actual 5, limit 4
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: invalid-aspect (aspect) — source aspect 'depth-only', destination aspect 'all'; a texture→texture copy requires aspect all on BOTH endpoints (the opposite of the write path)
+
+copy-texture-to-texture :source 'both' / :destination 'both' refused: overlapping-subresources (mip-level) — a same-texture copy requires disjoint source and destination subresource sets, even when the texel ranges do not overlap
+
+copy-texture-to-texture :source texture 'src' refused: pooled-texture — a static copy cannot pick a pool member (the base id would be an arbitrary instance); select a member explicitly by copying a single (texture …) each
+
+copy-texture-to-texture :destination 'context-current-texture' refused: canvas-target — the canvas is configured with copy-src only, so it cannot be a copy destination; copy into a declared (texture …) with :usage [copy-dst]
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: sample-count-mismatch (sample-count) — actual 4, limit 1
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: partial-subresource-copy (size-width) — actual 2, limit 4
+
+copy-texture-to-texture :source 'src' / :destination 'dst' refused: partial-subresource-copy (size-width) — actual 2, limit 4
+
+one-time render-pass 'draw': :view names context-current-texture — the canvas is redrawn every frame and cannot be filled once; target an offscreen (texture …) instead
+
+one-time step 'bake': :view 'canvasTarget' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring
+
+one-time compute-pass 'bake': binding 0 :texture 'canvasSink' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring
+
+one-time render-pass 'bake': binding 0 :texture 'canvasSink' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring
+
+one-time render-pass 'bake': render-bundle 'replay' binding 0 :texture 'canvasSink' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write through the bundle would be stale after the first resize; use a fixed size, or keep the step recurring
+
+one-time queue 'upload': :destination :texture names context-current-texture — a canvas copy cannot run once per load; Slice 1 refuses it until resize semantics exist
+
+one-time step 'seed' is reached twice in frame 'main' at :init — through 'seed' and again through 'seed'; a one-time step runs once per loaded payload, so the second naming can never run
+
+one-time step 'seed' is also listed by the frame's :perform — one step cannot be once-per-load and recurring; remove one of the two namings
+
+one-time step 'seed' is reached twice in frame 'main' at :init — through 'g' and again through 'seed'; a one-time step runs once per loaded payload, so the second naming can never run
+
+one-time step 'seed' is also listed by the frame's :perform — one step cannot be once-per-load and recurring; remove one of the two namings
+
+one-time step 'a' names its way back to itself at :perform — a → b → a; a group named in :init is inlined, so this chain has no expansion
+
+one-time group 'maybe' carries :when — a guard can run its steps zero times or many times, which contradicts one-time; remove the guard, or move the group to :before/:perform
+
+one-time group 'choose' carries :on — a guard can run its steps zero times or many times, which contradicts one-time; remove the guard, or move the group to :before/:perform
+
+one-time step 'seed' also runs inside a guarded group (:when) at :perform — a guard can run it zero times or many times, which contradicts one-time; remove it from the guarded arm, or from :init
+
+one-time queue 'upload': :name generates the one-shot pass 'upload__once', which this document already declares as a (queue …) — rename one of the two; a synthetic step must never replace an authored one
+
+one-time upload 'upload': :image 'bmp' (data 'missing') is a (data …) source naming file './once-no-such-image.png', which the compiler could not read — a one-time step needs its bytes before recurring work starts
+
+one-time upload 'upload': :data 'blob' is a (bytes …) source naming file './once-no-such-bytes.bin', which the compiler could not read — a one-time step needs its bytes before recurring work starts
+
+one-time upload 'upload': :data 'mesh' is a (wasm-data …) source naming file './once-no-such-mesh.wasm', which the compiler could not read — a one-time step needs its bytes before recurring work starts
+
+one-time upload 'upload': :data 'produce' is a (wasm-call …) source naming file './once-no-such-call.wasm', which the compiler could not read — a one-time step needs its bytes before recurring work starts
+
+one-time queue 'seedInputs': :data 'scene-time-inputs' is a runtime-provided time/canvas window the player rewrites every frame — a one-time write would freeze a value the runtime is about to overwrite; name the step in :before/:perform instead
+
+one-time group 'g9' at :perform would nest more than 8 authored groups deep — split the chain, or lift the shared steps into the frame
+
+frame 'main': one-time step 'p2048' takes ':init' past 2048 steps (reached through :perform) — the 64 KB command buffer cannot describe them all
+
+frame 'main': one-time step 'hollow' at :init: the ':init' expansion did not finish within the emitter's 3092-iteration walk budget — a legal fan-out of named groups can exceed it, so the budget is a refusal, not an invariant; name fewer group references, or flatten the repeated ones
+
+one-time step 'hollow' at :perform: the ':init' recurrence scan did not finish within the emitter's 3092-iteration walk budget — a legal list can repeat a group past it, so the budget is a refusal, not an invariant; name fewer group references, or flatten the repeated ones
+
+SJON validation errors (1 diagnostics):
+  @971 [validation/duplicate_cross_ref_target]: duplicate cross-ref name `shared` across forms `pngine/compute-pass | pngine/draw-graph | pngine/mip-chain | pngine/pass-graph | pngine/queue | pngine/render-pass | pngine/select | pngine/step-group`
+
+@group(0) @binding(0) in module 'code' resolves to 9 distinct destinations across the pipelines that instantiate it (b0, b1, b2, b3, b4, b5, b6, b7); :auto-uniforms would add buffer 'auto_uniforms__g0_b0' as the next, but a slot past the compiler's 8-way join cap cannot be inferred by name — name the destinations with explicit (entry …) entries instead
+
+bind-group 'scene': :auto-uniforms cannot infer one buffer for @group(0) @binding(0) — pipeline 'pSmall' (module 'small', binding 's') has size 16 B, alignment 16, member layout [x@0], but pipeline 'pLarge' (module 'large', binding 'l') has size 64 B, alignment 16, member layout [m@0]; incompatible variants of one slot are refused rather than picking one
+
+bind-group 'scene': :auto-uniforms synthesizes only fixed-size uniform buffers, but @group(0) @binding(1) in module 'code' (pipeline 'pipe', binding 'tex') is a texture handle binding; give the slot an explicit (entry …) or drop :auto-uniforms
+
+bind-group 'scene': :auto-uniforms cannot infer one buffer for @group(0) @binding(0) — pipeline 'pWide' (module 'wide', binding 'w') has size 16 B, alignment 16, member layout [v@0], but pipeline 'pNarrow' (module 'narrow', binding 'n') has size 16 B, alignment 8, member layout [a@0, b@8]; incompatible variants of one slot are refused rather than picking one
+
+bind-group 'scene': :auto-uniforms cannot infer one buffer for @group(0) @binding(0) — pipeline 'pFirst' (module 'first', binding 'f') has size 32 B, alignment 16, member layout [a@0, b@16, c@24], but pipeline 'pSecond' (module 'second', binding 's') has size 32 B, alignment 16, member layout [a@0, b@8, c@16]; incompatible variants of one slot are refused rather than picking one
+
+bind-group 'scene': :auto-uniforms would synthesize buffer 'auto_uniforms__g0_b0', but the document already declares that name as a (texture …) — any form kind shares one namespace, and the deterministic synthetic spelling is reserved for inference; rename the authored resource
+
+@group(0) @binding(0) in module 'code' resolves to 9 distinct destinations across the pipelines that instantiate it (b0, b1, b2, b3, b4, b5, b6, b7); :auto-uniforms would add buffer 'auto_uniforms__g0_b0' as the next, but a slot past the compiler's 8-way join cap cannot be inferred by name — name the destinations with explicit (entry …) entries instead
+
+bind-group 'scene' sets :auto-uniforms but no reachable unclaimed fixed-size uniform binding needs a buffer — there is nothing to infer; drop the key or write the (entry …) forms
+
+bind-group 'scene' sets :auto-uniforms but its :layout names an explicit (bind-group-layout …) — that layout IS the binding set, so there is no reflected reach to synthesize from; give the group the ordinary (entry …) forms
+
+bind-group 'scene': :auto-uniforms cannot synthesize @group(0) @binding(0) in module 'code' — the shader struct is 4 bytes, below WebGPU's 16-byte uniform floor; bind the slot explicitly
+
+bind-group 'scene': :auto-uniforms cannot synthesize @group(0) @binding(0) in module 'code' — the shader struct is 65552 bytes, past the 65536-byte uniform table bound; bind the slot explicitly
+
+bind-group 'scene': :auto-uniforms synthesizes only fixed-size uniform buffers, but @group(0) @binding(0) in module 'code' (pipeline 'pipe', binding 'data') is a var<storage> binding; give the slot an explicit (entry …) or drop :auto-uniforms
+
+bind-group 'scene': :auto-uniforms needs a fixed-size uniform, but @group(0) @binding(0) in module 'code' (binding 'data') reflects size 0 (a runtime-sized array); bind the slot explicitly
+
+vertex entry 'vs' input 'pos' has neither @location nor @builtin — WebGPU cannot provide it; give it a @location that a vertex-buffer attribute provides
+
+WGSL error in shader module 'code' at 2:51 (document line 9): duplicate input @location(0)
+
+vertex entry 'vs' reads @location(0) but no vertex-buffer attribute provides it
+
+vertex entry 'vs' reads @location(0) but no vertex-buffer attribute provides it
+
+SJON validation errors (1 diagnostics):
+  @542 [validation/number_above_max]: form `entry` keyword `:binding` expects `binding-index`, value 256 above maximum 255
+
+SJON validation errors (1 diagnostics):
+  @567 [validation/vector_too_long]: form `frame` keyword `:perform` expects `frame-step-list`, got vector of length 2049, above :max-len 2048
+
+queue 'writes' holds 2049 actions, but a frame carries at most 2048 steps — the 64 KB command buffer cannot describe them all
+
+one-time step 'spawn' is reached twice in frame 'main' at :init — through 'spawn' and again through 'spawn'; a one-time step runs once per loaded payload, so the second naming can never run
+
+schema upload-source family '(future-upload …)' has no once_unresolved_asset fixture — add one and its case to once_asset_families
+failed command: /var/tmp/zigcache-pngine/o/ade5941365e48cb34847ff9b4d8b5924/sjon-invalid --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test bytecode-identity w
+
+warning: binding 'flip' (@group(1) @binding(3)) in module 'blurCode' is bound to 2 different buffers across its pipelines
+
+warning: buffer 'uniforms' is bound with different struct shapes by modules 'computeCode' and 'renderCode' (@group(0) @binding(0)) — both field maps are listed
+
+warning: bind-group 'depthGroup': dropped the entry at @group(0) @binding(1) — no entry point of pipeline 'depthPipe' reaches it, so its auto-derived layout has no slot for it (:prune-unused)
+
+warning: buffer 'heads' is bound with different struct shapes by modules 'clearCode' and 'translucentCode' (@group(0) @binding(2)) — both field maps are listed
+
+warning: buffer 'heads' is bound with different struct shapes by modules 'translucentCode' and 'compositeCode' (@group(0) @binding(1)) — both field maps are listed
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'cell' (@group(0) @binding(0)) in module 'gridShader' is bound to 6 different buffers across its pipelines
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'text' (@group(1) @binding(1)) in module 'textCode' is bound to 8 different buffers across its pipelines
+failed command: /var/tmp/zigcache-pngine/o/145b7cc756ebd18bfa92e2940c60b470/bytecode-identity --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon-mutate w
+[mutate] seed 0x44bca41f: 230 fixtures × 16 mutants
+failed command: /var/tmp/zigcache-pngine/o/0ed543acc77e23dd9f673fcf199ca1ad/sjon-mutate --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon w
+
+SJON validation errors (1 diagnostics):
+  @34 [validation/not_cross_ref]: form `render-pass` keyword `:pipeline` expects `render-pipeline-ref`, got `missingPipe` (no `(pngine/render-pipeline :name …)` form declares this name)
+
+compute entry 'main' @workgroup_size(512, 1, 1) exceeds WebGPU limits (x exceeds maxComputeWorkgroupSizeX)
+
+duplicate (limits …) form — declare device limits at most once
+error: 'a.sjon' imports itself, directly or through a chain — a document cannot extend something that extends it
+error: 'base.sjon' declares no `(define :name TYPO …)` — an import may only rebind constants and fragments the imported document declares, under the same head
+error: './base.sjon' is imported more than once and this import rebinds something in it — a document is composed once, so a second binding could only silently win or silently lose
+error: cannot read './absent.sjon': no such file — the path is resolved against the document's directory (the cwd for piped source)
+error: cannot read './base.sjon': this host has no file resolver, so it cannot follow an import — compiling the source directly would silently drop every form the imported document declares
+error: cannot read '../escape.sjon': the path must be relative and stay inside the document's directory — no leading '/', no drive letter, no '..' that climbs out
+error: 'base.sjon' declares no `(wgsl :name typo …)` — an import may only rebind constants and fragments the imported document declares, under the same head
+error: 'base.sjon' declares no `(wgsl :name N …)` — an import may only rebind constants and fragments the imported document declares, under the same head
+
+the value does not evaluate to a number — `NOPE` is not a (define …) constant
+
+warning: bind-group 'g1' names an explicit (bind-group-layout …) as its :layout, so :group 1 selects nothing — an index picks a @group out of a PIPELINE's layout, and an explicit layout is already the one being bound
+
+render pass declares more than 8 (color-attachment …) sub-forms, which is WebGPU's maxColorAttachments and the width of the MRT opcode — the extra attachments cannot be encoded
+
+shader module 'code' declares 2 vertex entry points, so pngine cannot infer which one this stage uses — name it explicitly
+
+cannot read './a.png': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+cannot read './lib/perspective.wgsl': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+cannot read './same.png': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)
+
+cannot read './absent.png': it is not in the file table given to the compiler — a host with no filesystem must supply every file the document names
+
+internal: `(pass-graph …)` reached the emitter, so its lowering hook never ran and this document holds no pipeline, pass or frame at all — a child of it failed the sub-tree pass SJON runs before calling a container's hook, and that failure was reported nowhere
+
+the import graph has a cycle: a → b → a — this cycle is unreachable: no shader root imports it, so it contributes nothing to any module, but a declared fragment graph must still be acyclic
+
+warning: control 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb' is left unnamed in the control-name block: the string table is full (64 KiB of names), so a host cannot address it by name — its slot is reserved (later controls keep theirs) and its slot and default still work
+
+SJON validation errors (1 diagnostics):
+  @712 [validation/unknown_key]: unknown keyword `:init` in form `step-group`
+subresource route case: source mip
+subresource route case: source origin
+subresource route case: source aspect
+subresource route case: destination mip
+subresource route case: destination origin
+subresource route case: destination aspect
+subresource route case: outer size
+
+warning: texture 'xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx' is left unnamed in the texture-name block: the string table is full (64 KiB of names), so a host write or reflection by that name will be refused as unknown — its entry is reserved (later textures keep their own names)
+failed command: /var/tmp/zigcache-pngine/o/b1e35b181e5f7f7126e4129cfac20330/sjon --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test sjon-oom w
+[oom] pass_shader_art: 221 allocations
+[oom] pipeline_constants: 183 allocations
+[oom] rotating_cube_min: 340 allocations
+[oom] rotating_cube_lint: 348 allocations
+[oom] pass_fbm_noise_fragments_lint: 743 allocations
+[oom] pass_shader_art_png: 232 allocations
+[oom] rotating_cube_png: 350 allocations
+[oom] boids: 538 allocations
+[oom] frame_guards: 186 allocations
+[oom] normal_map: 526 allocations
+[oom] pass_acid_lattice: 348 allocations
+[oom] teapot: 323 allocations
+[oom] test_data_pass: 189 allocations
+[oom] test_wasm_data: 172 allocations
+[oom] texture_copy_buffer_to_texture: 117 allocations
+[oom] texture_copy_subresource: 117 allocations
+[oom] texture_copy_texture_to_buffer: 118 allocations
+[oom] texture_write_array_spans: 135 allocations
+[oom] texture_write_depth_combined: 107 allocations
+[oom] texture_write_formats_wide: 188 allocations
+[oom] texture_write_layout_edges: 136 allocations
+[oom] texture_write_ordering: 234 allocations
+[oom] texture_write_origin: 110 allocations
+[oom] webgpu_deferred_rendering: 717 allocations
+[oom] webgpu_indirect_draw: 212 allocations
+[oom] webgpu_occlusion_query: 415 allocations
+[oom] webgpu_render_bundles: 493 allocations
+[oom] webgpu_stencil_mask: 1107 allocations
+[oom] webgpu_textured_cube: 376 allocations
+[oom] webgpu_timestamp_query: 382 allocations
+[oom] corpus lane: 23 fixtures swept (sample)
+[oom] read side pass_shader_art: 19 allocations
+[oom] read side pipeline_constants: 12 allocations
+[oom] read side rotating_cube_min: 21 allocations
+[oom] read side rotating_cube_lint: 21 allocations
+[oom] read side pass_fbm_noise_fragments_lint: 32 allocations
+[oom] read side boids: 26 allocations
+[oom] read side frame_guards: 14 allocations
+[oom] read side normal_map: 30 allocations
+[oom] read side pass_acid_lattice: 20 allocations
+[oom] read side teapot: 22 allocations
+[oom] read side test_data_pass: 17 allocations
+[oom] read side test_wasm_data: 15 allocations
+[oom] read side texture_copy_buffer_to_texture: 9 allocations
+[oom] read side texture_copy_subresource: 9 allocations
+[oom] read side texture_copy_texture_to_buffer: 9 allocations
+[oom] read side texture_write_array_spans: 10 allocations
+[oom] read side texture_write_depth_combined: 9 allocations
+[oom] read side texture_write_formats_wide: 15 allocations
+[oom] read side texture_write_layout_edges: 10 allocations
+[oom] read side texture_write_ordering: 19 allocations
+[oom] read side texture_write_origin: 9 allocations
+[oom] read side webgpu_deferred_rendering: 34 allocations
+[oom] read side webgpu_indirect_draw: 17 allocations
+[oom] read side webgpu_occlusion_query: 23 allocations
+[oom] read side webgpu_render_bundles: 26 allocations
+[oom] read side webgpu_stencil_mask: 42 allocations
+[oom] read side webgpu_textured_cube: 24 allocations
+[oom] read side webgpu_timestamp_query: 22 allocations
+[oom] schema preload: 2145 allocations
+failed command: /var/tmp/zigcache-pngine/o/b75cc4f9a12aa360e30f8b9b57bd6387/sjon-oom --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+test-standalone
++- run test core w
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+test-core: 177 core / 53 sugar across 230 fixtures
+failed command: /var/tmp/zigcache-pngine/o/9dfa10316baa24fad6cc615b9bf9d201/core --cache-dir=/var/tmp/zigcache-pngine --seed=0x44bca41f --listen=-
+
+Build Summary: 106/106 steps succeeded; 1911/1911 tests passed
+test-standalone success
++- run test build-script 1 pass (1 total) 41ms MaxRSS:20M
+|  +- compile test build-script Debug native cached 12ms MaxRSS:39M
++- run test types 30 pass (30 total) 15ms MaxRSS:21M
+|  +- compile test types Debug native cached 19ms MaxRSS:39M
++- run test capabilities 16 pass (16 total) 12ms MaxRSS:19M
+|  +- compile test capabilities Debug native cached 20ms MaxRSS:39M
++- run test png 127 pass (127 total) 818ms MaxRSS:65M
+|  +- compile test png Debug native cached 26ms MaxRSS:39M
++- run test payload 21 pass (21 total) 20ms MaxRSS:20M
+|  +- compile test payload Debug native cached 12ms MaxRSS:39M
++- run test bytecode 169 pass (169 total) 854ms MaxRSS:20M
+|  +- compile test bytecode Debug native cached 34ms MaxRSS:39M
++- run test bytecode-dedicated 104 pass (104 total) 146ms MaxRSS:19M
+|  +- compile test bytecode-dedicated Debug native cached 55ms MaxRSS:39M
++- run test reflect 55 pass (55 total) 82ms MaxRSS:15M
+|  +- compile test reflect Debug native cached 174ms MaxRSS:39M
+|     +- options cached
++- run test layout-wire 4 pass (4 total) 17ms MaxRSS:16M
+|  +- compile test layout-wire Debug native cached 185ms MaxRSS:37M
+|     +- options (reused)
++- run test layout-cases 6 pass (6 total) 208ms MaxRSS:16M
+|  +- compile test layout-cases Debug native cached 201ms MaxRSS:38M
+|     +- options (reused)
++- run test executor 80 pass (80 total) 24ms MaxRSS:24M
+|  +- compile test executor Debug native cached 54ms MaxRSS:39M
+|     +- options cached
++- run test zip 11 pass (11 total) 13ms MaxRSS:19M
+|  +- compile test zip Debug native cached 24ms MaxRSS:39M
++- run test zip-dedicated 31 pass (31 total) 48ms MaxRSS:19M
+|  +- compile test zip-dedicated Debug native cached 25ms MaxRSS:39M
++- run test verify 68 pass (68 total) 769ms MaxRSS:15M
+|  +- compile test verify Debug native cached 19ms MaxRSS:39M
++- run test verify-runner 10 pass (10 total) 234ms MaxRSS:19M
+|  +- compile test verify-runner Debug native cached 73ms MaxRSS:39M
+|     +- options (reused)
++- run test sjon 567 pass (567 total) 56s MaxRSS:65M
+|  +- compile test sjon Debug native cached 263ms MaxRSS:39M
+|     +- options (reused)
+|     +- options cached
+|     +- options (reused)
++- run test descriptor-encoder 17 pass (17 total) 14ms MaxRSS:18M
+|  +- compile test descriptor-encoder Debug native cached 20ms MaxRSS:39M
++- run test wasm-data 18 pass (18 total) 13ms MaxRSS:19M
+|  +- compile test wasm-data Debug native cached 17ms MaxRSS:39M
++- run test wgsl-scan 19 pass (19 total) 17ms MaxRSS:20M
+|  +- compile test wgsl-scan Debug native cached 17ms MaxRSS:39M
++- run test shapes 23 pass (23 total) 24ms MaxRSS:20M
+|  +- compile test shapes Debug native cached 21ms MaxRSS:39M
++- run test flat 14 pass (14 total) 903ms MaxRSS:24M
+|  +- compile test flat Debug native cached 408ms MaxRSS:39M
+|     +- options cached
+|     +- options (reused)
+|     +- options (reused)
++- run test split 5 pass (5 total) 9ms MaxRSS:15M
+|  +- compile test split Debug native cached 399ms MaxRSS:39M
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test types-gen 40 pass (40 total) 71ms MaxRSS:20M
+|  +- compile test types-gen Debug native cached 34ms MaxRSS:39M
++- run test arg-reader 11 pass (11 total) 10ms MaxRSS:20M
+|  +- compile test arg-reader Debug native cached 17ms MaxRSS:39M
++- run test cli-stdio 25 pass (25 total) 36ms MaxRSS:42M
+|  +- compile test cli-stdio Debug native cached 17ms MaxRSS:39M
++- run test cli-utils 2 pass (2 total) 11ms MaxRSS:21M
+|  +- compile test cli-utils Debug native cached 12ms MaxRSS:39M
++- run test manifest 9 pass (9 total) 775ms MaxRSS:20M
+|  +- compile test manifest Debug native cached 13ms MaxRSS:38M
++- run test wamr 4 pass (4 total) 10ms MaxRSS:20M
+|  +- compile test wamr Debug native cached 14ms MaxRSS:38M
+|     +- options cached
++- compile obj sjon-wasm-smoke ReleaseSmall wasm32-freestanding cached 96ms MaxRSS:39M
+|  +- options cached
++- run test sjon-golden 20 pass (20 total) 1m MaxRSS:31M
+|  +- compile test sjon-golden Debug native cached 1s MaxRSS:41M
+|     +- WriteFile golden_fixtures.zig cached
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test sjon-invalid 26 pass (26 total) 1m MaxRSS:49M
+|  +- compile test sjon-invalid Debug native cached 980ms MaxRSS:41M
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test sjon-oom 5 pass (5 total) 2m MaxRSS:31M
+|  +- compile test sjon-oom Debug native cached 678ms MaxRSS:40M
+|     +- options cached
+|     +- WriteFile golden_fixtures.zig (reused)
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test sjon-arena 5 pass (5 total) 901ms MaxRSS:33M
+|  +- compile test sjon-arena Debug native cached 336ms MaxRSS:39M
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test sjon-mutate 3 pass (3 total) 34s MaxRSS:32M
+|  +- compile test sjon-mutate Debug native cached 873ms MaxRSS:40M
+|     +- options cached
+|     +- WriteFile golden_fixtures.zig (reused)
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test core 4 pass (4 total) 39s MaxRSS:29M
+|  +- compile test core Debug native cached 695ms MaxRSS:40M
+|     +- WriteFile golden_fixtures.zig (reused)
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test bytecode-identity 1 pass (1 total) 17s MaxRSS:29M
+|  +- compile test bytecode-identity Debug native cached 673ms MaxRSS:40M
+|     +- WriteFile golden_fixtures.zig (reused)
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run exe pngine-schema-export success 132ms
+|  +- compile exe pngine-schema-export Debug native cached 98ms MaxRSS:39M
+|     +- options (reused)
++- run exe pngine-capabilities-export success 14ms
+|  +- compile exe pngine-capabilities-export Debug native cached 27ms MaxRSS:39M
++- run test executor-dedicated 214 pass (214 total) 406ms MaxRSS:36M
+|  +- compile test executor-dedicated Debug native cached 97ms MaxRSS:39M
+|     +- options (reused)
++- run test wasm-entry 59 pass (59 total) 148ms MaxRSS:19M
+|  +- compile test wasm-entry Debug native cached 52ms MaxRSS:39M
+|     +- options cached
+|     +- options cached
++- run test wasm-entry-core 59 pass (59 total) 174ms MaxRSS:19M
+|  +- compile test wasm-entry-core Debug native cached 54ms MaxRSS:39M
+|     +- options (reused)
+|     +- options cached
++- run test once-wire 6 pass (6 total) 4s MaxRSS:29M
+|  +- compile test once-wire Debug native cached 888ms MaxRSS:40M
+|     +- WriteFile golden_fixtures.zig (reused)
+|     +- options (reused)
+|     +- options (reused)
+|     +- options (reused)
++- run test once-wire-reference 2 pass (2 total) 10ms MaxRSS:24M
+|  +- compile test once-wire-reference Debug native cached 73ms MaxRSS:39M
+|     +- options (reused)
++- run test once-wire-shipping 2 pass (2 total) 13ms MaxRSS:19M
+|  +- compile test once-wire-shipping Debug native cached 41ms MaxRSS:39M
+|     +- options (reused)
+|     +- options (reused)
++- run test init-parity 3 pass (3 total) 16ms MaxRSS:19M
+|  +- compile test init-parity Debug native cached 83ms MaxRSS:38M
+|     +- options (reused)
++- run test wasm-compiler-io 11 pass (11 total) 24ms MaxRSS:21M
+|  +- compile test wasm-compiler-io Debug native cached 14ms MaxRSS:39M
++- run test ancillary 4 pass (4 total) 8ms MaxRSS:18M
+   +- compile test ancillary Debug native cached 18ms MaxRSS:39M
+

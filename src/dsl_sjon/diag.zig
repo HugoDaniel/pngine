@@ -81,13 +81,13 @@ pub const Diag = struct {
         /// the document. Empty for the ordinary case, which is every position
         /// the author can see in their own source.
         ///
-        /// A `(wgsl :file …)` fragment's text lives outside the document, so an
-        /// advisory in it has a real position that is real *somewhere else*.
-        /// Dropping the location instead (what the ERROR path does) costs
-        /// nothing there — a refusal surfaces through the headline — but an
-        /// advisory on a successful compile has no headline to fall back to, so
-        /// dropping it means `--strict` can exit 1 with an empty `diagnostics`
-        /// array. Carrying the path keeps the entry and keeps it honest.
+        /// A `(wgsl :file …)` fragment's text lives outside the document, so a
+        /// finding in it has a real position that is real *somewhere else*.
+        /// An advisory on a successful compile has no headline to fall back to,
+        /// so dropping it means `--strict` can exit 1 with an empty
+        /// `diagnostics` array; an ERROR had a headline, but dropping its
+        /// location still lost what the human message carries. Carrying the
+        /// path keeps both entries and keeps them honest.
         file: []const u8 = "",
     };
 
@@ -106,6 +106,11 @@ pub const Diag = struct {
         end_col: u32 = 0,
         code_off: u32 = 0,
         code_len: u32 = 0, // 0 == absent
+        /// A structured field path (`$.dependencies.foo.version`), for a
+        /// diagnostic whose evidence is a location in a non-SJON document
+        /// (the package manifest). Empty for the ordinary diagnostic.
+        path_off: u32 = 0,
+        path_len: u32 = 0, // 0 == absent
         shader_off: u32 = 0,
         shader_len: u32 = 0, // 0 == absent (WGSL module name, routes to WGSL view)
         file_off: u32 = 0,
@@ -181,7 +186,78 @@ pub const Diag = struct {
             self.domain = domain;
             self.set = true;
         }
-        self.collect(domain, .err, loc, shader, s);
+        self.collect(domain, .err, loc, shader, "", "", s);
+    }
+
+    /// `reportAtCode` for a refusal whose evidence is a FIELD PATH in another
+    /// document (a package manifest). The path is composed into the headline
+    /// (so the author sees it in both `diagnose`'s stderr fallback and
+    /// `validate`'s human line) and interned as a structured `path` in the
+    /// JSON diagnostic. `fmt`/`args` are the raw message; the path is appended
+    /// once, as `message [path]`, matching the verification suite's
+    /// `field 'x' [cases[0]…]` rendering rather than inventing a second shape.
+    pub fn reportAtCodePath(
+        self: *Diag,
+        domain: Domain,
+        loc: ?Located,
+        code: []const u8,
+        path: []const u8,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        std.debug.assert(code.len > 0);
+        std.debug.assert(path.len > 0);
+        if (loc) |l| {
+            std.debug.assert(l.line >= 1);
+            std.debug.assert(l.col >= 1);
+        }
+        var raw_buf: [1024]u8 = undefined;
+        const raw = std.fmt.bufPrint(&raw_buf, fmt, args) catch "diagnostic message too long";
+        // `raw` and `path` are bounded at 1,024 and 512; the combined message
+        // is at most 1,539. The headline buffer is only 512, so a long pair is
+        // truncated there (never past its end) but the collect-all entry keeps
+        // the whole message and the structured path.
+        var tmp: [1024 + 512 + 8]u8 = undefined;
+        const s = std.fmt.bufPrint(&tmp, "{s} [{s}]", .{ raw, path }) catch raw;
+        if (!self.set) {
+            const n = @min(s.len, self.buf.len);
+            @memcpy(self.buf[0..n], s[0..n]);
+            self.len = n;
+            self.domain = domain;
+            self.set = true;
+        }
+        self.collect(domain, .err, loc, shader, code, path, s);
+    }
+
+    /// `reportAt` with a stable diagnostic code: the same first-writer headline
+    /// and located entry, plus the `code` field the JSON squiggle channel
+    /// carries. Codes are short snake_case identifiers owned by the check that
+    /// emits them (VGPU-09's one-time `:init` refusals are the first Emitter
+    /// checks to carry one); an empty code is the ordinary no-code entry.
+    pub fn reportAtCode(
+        self: *Diag,
+        domain: Domain,
+        loc: ?Located,
+        code: []const u8,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        std.debug.assert(code.len > 0);
+        if (loc) |l| {
+            std.debug.assert(l.line >= 1);
+            std.debug.assert(l.col >= 1);
+        }
+        var tmp: [512]u8 = undefined;
+        const s = std.fmt.bufPrint(&tmp, fmt, args) catch "diagnostic message too long";
+        if (!self.set) {
+            @memcpy(self.buf[0..s.len], s);
+            self.len = s.len;
+            self.domain = domain;
+            self.set = true;
+        }
+        self.collect(domain, .err, loc, shader, code, "", s);
     }
 
     /// Record a WARNING-severity diagnostic (advisory — the uniform-table
@@ -205,12 +281,12 @@ pub const Diag = struct {
         }
         var tmp: [512]u8 = undefined;
         const s = std.fmt.bufPrint(&tmp, fmt, args) catch "diagnostic message too long";
-        self.collect(domain, .warning, loc, shader, s);
+        self.collect(domain, .warning, loc, shader, "", "", s);
     }
 
     /// Shared collect-all append for `reportAt`/`warnAt`: intern the formatted
     /// message + shader tag, entry located iff `loc` is present.
-    fn collect(self: *Diag, domain: Domain, severity: Severity, loc: ?Located, shader: []const u8, s: []const u8) void {
+    fn collect(self: *Diag, domain: Domain, severity: Severity, loc: ?Located, shader: []const u8, code: []const u8, path: []const u8, s: []const u8) void {
         const m = self.intern(s);
         // The arena filled up. An entry whose message did not fit reads to every
         // consumer as a diagnostic with no text — `writeJson` emits
@@ -225,9 +301,15 @@ pub const Diag = struct {
             return;
         }
         const sh = self.intern(shader);
+        const c = self.intern(code);
+        const p = self.intern(path);
         var e: Entry = .{
             .domain = domain,
             .severity = severity,
+            .code_off = c.off,
+            .code_len = c.len,
+            .path_off = p.off,
+            .path_len = p.len,
             .shader_off = sh.off,
             .shader_len = sh.len,
             .msg_off = m.off,
@@ -269,6 +351,13 @@ pub const Diag = struct {
     /// `writeJson` already emits, for a consumer walking `entries` directly.
     pub fn entryCode(self: *const Diag, e: Entry) []const u8 {
         return self.sliceOf(e.code_off, e.code_len);
+    }
+
+    /// The interned field path of a collect-all `Entry` (empty for the
+    /// ordinary diagnostic). This is the structured half of what
+    /// `reportAtCodePath` puts in the message.
+    pub fn entryPath(self: *const Diag, e: Entry) []const u8 {
+        return self.sliceOf(e.path_off, e.path_len);
     }
 
     /// Record a LOCATED diagnostic (the SJON structural stream today; the Emitter
@@ -408,6 +497,11 @@ pub const Diag = struct {
                 w.jsonStr(self.sliceOf(e.code_off, e.code_len));
                 w.byte('"');
             }
+            if (e.path_len != 0) {
+                w.raw(",\"path\":\"");
+                w.jsonStr(self.sliceOf(e.path_off, e.path_len));
+                w.byte('"');
+            }
             if (e.shader_len != 0) {
                 w.raw(",\"shader\":\"");
                 w.jsonStr(self.sliceOf(e.shader_off, e.shader_len));
@@ -452,6 +546,11 @@ pub const Diag = struct {
             if (e.code_len != 0) {
                 w.raw(",\"code\":\"");
                 w.jsonStr(self.sliceOf(e.code_off, e.code_len));
+                w.byte('"');
+            }
+            if (e.path_len != 0) {
+                w.raw(",\"path\":\"");
+                w.jsonStr(self.sliceOf(e.path_off, e.path_len));
                 w.byte('"');
             }
             if (e.shader_len != 0) {

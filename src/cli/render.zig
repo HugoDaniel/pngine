@@ -23,6 +23,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const pngine = @import("pngine");
 const format = pngine.format;
+const capabilities = pngine.capabilities;
 const types_gen = @import("types_gen.zig");
 const flat = @import("flat.zig");
 const js_codegen = @import("js_codegen.zig");
@@ -30,6 +31,7 @@ const utils = @import("utils.zig");
 const stdio = @import("stdio.zig");
 const arg_reader = @import("arg_reader.zig");
 const control_args = @import("control_args.zig");
+const manifest_mod = @import("manifest.zig");
 const test_utils = @import("../test_utils.zig");
 
 const build_options = @import("build_options");
@@ -98,6 +100,14 @@ pub const Options = struct {
     /// resolved against the compiled document's public control-name block
     /// before any rendering starts.
     controls: control_args.List = .{},
+    /// Emit the real-render refusal as the ruling's JSON error object on
+    /// stdout instead of the text diagnostic on stderr. Only the refusal path
+    /// has a defined JSON shape (VGPU-03 Task 1).
+    json_output: bool = false,
+    /// VGPU-12: write a compile manifest of every input this render read, the
+    /// options, compiler version and final PNG (`-` = stdout). The manifest and
+    /// the PNG describe one compile snapshot; a watcher keys off its hashes.
+    manifest_path: ?[]const u8 = null,
 };
 
 /// Options for the narrow packaging helper the play command uses. The defaults
@@ -132,6 +142,7 @@ pub fn packageSelfContainedPng(
         .sjon,
         options.minify_shaders,
         options.validate_shaders,
+        null,
     );
     defer gpa.free(compiled.pngb);
 
@@ -200,6 +211,21 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
         return 1;
     }
 
+    // VGPU-12: the manifest names the artifact this command wrote. Only the
+    // default PNG pipeline has one PNG at the end; `--html` and `--flat` write
+    // a different artifact, and `--audio` reads another input outside the
+    // compile snapshot. Refuse rather than publish a manifest that lies.
+    if (opts.manifest_path) |mp| {
+        if (stdio.isStd(mp) and stdio.isStd(output)) {
+            std.debug.print("Error: --manifest - and -o - both own stdout; name one of them\n", .{});
+            return 1;
+        }
+        if (opts.html_mode or opts.flat_mode or opts.audio_path != null) {
+            std.debug.print("Error: --manifest is only supported on the default PNG render path (not --html, --flat or --audio)\n", .{});
+            return 1;
+        }
+    }
+
     // Execute render pipeline
     return executePipeline(gpa, io, opts, output);
 }
@@ -244,6 +270,7 @@ const bool_flags = [_]BoolFlag{
     .{ .names = &.{ "--no-fullscreen", "--fixed" }, .sets = &.{.{ .field = "fullscreen", .value = false }} },
     .{ .names = &.{"--unpack"}, .sets = &.{.{ .field = "unpack", .value = true }} },
     .{ .names = &.{"--strict-native-stubs"}, .sets = &.{.{ .field = "strict_native_stubs", .value = true }} },
+    .{ .names = &.{"--json"}, .sets = &.{.{ .field = "json_output", .value = true }} },
 };
 
 /// Apply `arg` if it is one of the boolean flags; false means "not mine".
@@ -288,6 +315,8 @@ fn parseArgs(args: []const []const u8, opts: *Options) u8 {
             opts.audio_path = reader.value() catch return arg_reader.missingValue(arg);
         } else if (std.mem.eql(u8, arg, "--audio-js")) {
             opts.audio_js_path = reader.value() catch return arg_reader.missingValue(arg);
+        } else if (std.mem.eql(u8, arg, "--manifest")) {
+            opts.manifest_path = reader.value() catch return arg_reader.missingValue(arg);
         } else if (std.mem.eql(u8, arg, "-n") or std.mem.eql(u8, arg, "--scene")) {
             opts.scene_name = reader.value() catch return arg_reader.missingValue(arg);
         } else if (std.mem.eql(u8, arg, "-h") or std.mem.eql(u8, arg, "--help")) {
@@ -356,9 +385,22 @@ fn executePipeline(
     std.debug.assert(opts.input_path.len > 0);
     std.debug.assert(output.len > 0);
 
-    // Read and compile source (with plugin detection if embedding executor)
+    // Read once: the same bytes feed the compiler and, when requested, the
+    // manifest's root-input hash. Re-reading for the manifest could observe a
+    // different edit than the compile did.
+    const in = stdio.readInput(gpa, io, opts.input_path) catch |err| {
+        return handleCompileError(err, opts.input_path);
+    };
+    defer in.deinit(gpa);
+    if (in.kind != .sjon) return handleCompileError(error.UnsupportedFormat, opts.input_path);
+
+    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
+    defer info.deinit(gpa);
+    const compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo = if (opts.manifest_path != null) &info else null;
+
+    // Compile source (with plugin detection if embedding executor).
     var plugins: ?pngine.PluginSet = null;
-    const bytecode = compileForRender(gpa, io, opts, &plugins) catch |compile_err| {
+    const bytecode = compileForRender(gpa, io, opts, in, compile_info, &plugins) catch |compile_err| {
         return handleCompileError(compile_err, opts.input_path);
     };
     defer gpa.free(bytecode);
@@ -406,7 +448,7 @@ fn executePipeline(
     // bytecode (unless --no-embed) and the --audio sugar as a SNTU payload.
     // One writer for both spellings — `--audio song.wasm` resolves to exactly
     // what `pngine pack --add SNTU=song.wasm` writes (02.C2, spec 02:110).
-    const rendered = generatePng(gpa, final_bytecode, opts.width, opts.height, opts.time, opts.render_frame, opts.scene_name, opts.strict_native_stubs, resolved_controls.slice());
+    const rendered = generatePng(gpa, io, final_bytecode, opts.width, opts.height, opts.time, opts.render_frame, opts.scene_name, opts.strict_native_stubs, opts.json_output, resolved_controls.slice());
     if (rendered.exit_code != 0) return rendered.exit_code;
     var png_data = rendered.png_data;
     defer gpa.free(png_data);
@@ -440,11 +482,82 @@ fn executePipeline(
         png_data = packed_png;
     }
 
+    // The manifest and the PNG describe one compile snapshot: the PNG is
+    // already packed, and the input list came from the compile that produced
+    // its bytecode. Build both before writing either; a vanished input is a
+    // refusal, not a manifest that would stop watching it.
+    var built: ?manifest_mod.Manifest = null;
+    defer if (built) |*m| m.deinit(gpa);
+    if (opts.manifest_path != null) {
+        const reported = info.dependencies.items.items;
+        const deps = try gpa.alloc(manifest_mod.Dependency, reported.len);
+        defer gpa.free(deps);
+        for (reported, 0..) |d, i| {
+            deps[i] = .{
+                .kind = switch (d.kind) {
+                    .import => .import,
+                    .wgsl => .wgsl,
+                    .data => .data,
+                },
+                .path = d.path,
+                .sha256 = d.sha256,
+                .size = d.size,
+                .package = if (d.package_name) |name| .{
+                    .name = name,
+                    .version = d.package_version.?,
+                    .path = d.package_path.?,
+                } else null,
+            };
+        }
+        const spec: manifest_mod.Spec = .{
+            .compiler_version = build_options.version,
+            .root_path = if (stdio.isStd(opts.input_path)) null else opts.input_path,
+            .base_dir = stdio.baseDir(opts.input_path),
+            .root_bytes = in.bytes,
+            .dependencies = deps,
+            .options = .{
+                .embed_executor = opts.embed_executor,
+                .minify_shaders = opts.minify_shaders,
+                .validate_shaders = opts.validate_shaders,
+                .executors_dir = null,
+            },
+            .output_path = if (stdio.isStd(output)) null else output,
+            .output_bytes = png_data,
+        };
+        switch (try manifest_mod.build(gpa, io, spec)) {
+            .manifest => |m| built = m,
+            .missing_input => |mi| {
+                var missing = mi;
+                defer missing.deinit(gpa);
+                std.debug.print("Error: manifest input '{s}' no longer exists; no output was written\n", .{missing.path});
+                return 1;
+            },
+        }
+        std.debug.assert(built != null);
+    }
+
     // Write final output. PNG bytes are binary, so a bare terminal is refused.
     stdio.writeOutput(io, output, png_data, true) catch |err| return stdio.reportWriteError(err, output);
 
+    if (built) |*m| {
+        const json = try m.toJson(gpa);
+        defer gpa.free(json);
+        const mp = opts.manifest_path.?;
+        if (stdio.isStd(mp)) {
+            utils.writeStdout(io, json) catch |err| {
+                std.debug.print("Error: failed to write manifest to stdout: {}\n", .{err});
+                return 2;
+            };
+        } else {
+            manifest_mod.writeFileAtomic(io, mp, json) catch |err| {
+                std.debug.print("Error: failed to write manifest '{s}': {}\n", .{ mp, err });
+                return 2;
+            };
+        }
+    }
+
     if (opts.generate_types) {
-        const types_code = writeTypesSidecar(gpa, io, output, final_bytecode);
+        const types_code = types_gen.writeTypesSidecar(gpa, io, opts.input_path, output, final_bytecode);
         if (types_code != 0) return types_code;
     }
 
@@ -495,46 +608,37 @@ fn compileForRender(
     gpa: Allocator,
     io: std.Io,
     opts: Options,
+    in: stdio.Input,
+    compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo,
     plugins: *?pngine.PluginSet,
 ) ![]u8 {
     std.debug.assert(opts.input_path.len > 0);
+    std.debug.assert(in.kind == .sjon);
     std.debug.assert(plugins.* == null);
 
     if (!opts.embed_executor) {
-        return compileFromFile(gpa, io, opts.input_path, opts.minify_shaders, opts.validate_shaders);
+        return compileSource(
+            gpa,
+            io,
+            opts.input_path,
+            in.bytes,
+            opts.minify_shaders,
+            opts.validate_shaders,
+            compile_info,
+        );
     }
-    const result = try compileFromFileWithPlugins(gpa, io, opts.input_path, opts.minify_shaders, opts.validate_shaders);
+    const result = try compileSourceWithPlugins(
+        gpa,
+        io,
+        opts.input_path,
+        in.bytes,
+        in.kind,
+        opts.minify_shaders,
+        opts.validate_shaders,
+        compile_info,
+    );
     plugins.* = result.plugins;
     return result.pngb;
-}
-
-/// Write the `--types` TypeScript sidecar beside `output`. Returns 0, or an
-/// exit code after printing its own message.
-fn writeTypesSidecar(gpa: Allocator, io: std.Io, output: []const u8, bytecode: []const u8) u8 {
-    // `run` has already rejected `--types` with a stream destination, so
-    // `output` is a real path to hang the sidecar off.
-    std.debug.assert(!stdio.isStd(output));
-    std.debug.assert(bytecode.len > 0);
-
-    const types_path = utils.deriveSiblingPath(gpa, output, ".d.ts") catch |err| {
-        std.debug.print("Error: failed to derive types path: {}\n", .{err});
-        return 5;
-    };
-    defer gpa.free(types_path);
-
-    const types_content = types_gen.generateFromBytecode(gpa, bytecode) catch |err| {
-        std.debug.print("Error: failed to generate TypeScript types: {}\n", .{err});
-        return 5;
-    };
-    defer gpa.free(types_content);
-
-    types_gen.writeToFile(io, types_path, types_content) catch |err| {
-        std.debug.print("Error: failed to write '{s}': {}\n", .{ types_path, err });
-        return 5;
-    };
-
-    std.debug.print("Generated: {s}\n", .{types_path});
-    return 0;
 }
 
 /// Whether a compiled payload's header sets `has_guards` (flag bit 6): it
@@ -546,6 +650,79 @@ fn payloadHasGuards(bytecode: []const u8) bool {
     std.debug.assert(bytecode.len >= format.HEADER_SIZE);
     const flags: format.Flags = @bitCast(std.mem.readInt(u16, bytecode[6..8], .little));
     return flags.has_guards;
+}
+
+/// A payload property the static capture cannot represent, and the registry row
+/// that says so. The pre-capture scan runs before either writer captures a
+/// single command, so a refusal leaves the destination untouched.
+const StaticCaptureRefusal = struct {
+    requirement: []const u8,
+    feature: []const u8,
+};
+
+/// The two payload shapes a one-run static capture cannot represent:
+///
+/// - more than one `(frame …)`: `Dispatcher.execute_all` runs every frame, so
+///   the captured stream contains every frame's commands back to back, but
+///   neither writer has frame switching — every recorded command replays;
+/// - a pool opcode: selection is `base + (frame_counter + offset) % pool_size`,
+///   so the captured stream records the frame-0 arm but cannot select a pool
+///   member at run time.
+///
+/// The guard refusal is separate (`payloadHasGuards`) and stays first: its row
+/// (`frame.controls`) is earlier in the registry than both rows here, so the
+/// order matches `validate`'s first actionable refusal. Registry row order:
+/// frame.structure.multi (3) precedes pass.render-pool (15).
+fn staticCaptureRefusal(bytecode: []const u8) ?StaticCaptureRefusal {
+    std.debug.assert(bytecode.len >= format.HEADER_SIZE);
+    const header = std.mem.bytesToValue(format.Header, bytecode[0..format.HEADER_SIZE]);
+    const start: usize = header.bytecodeOffset();
+    const end: usize = header.string_table_offset;
+    // A malformed section range is the deserializer's refusal, not this scan's:
+    // the writer fails closed on it before producing output.
+    if (start < format.HEADER_SIZE or end > bytecode.len or start > end) return null;
+
+    const bc = bytecode[start..end];
+    var frames: u32 = 0;
+    var has_pool = false;
+    var pc: u32 = 0;
+    while (pc < bc.len) {
+        const op: pngine.opcodes.OpCode = @enumFromInt(bc[pc]);
+        const operands = pc + 1;
+        pc = pngine.wire_schema.skipParams(bc, operands, op);
+        std.debug.assert(pc >= operands and pc <= bc.len);
+        switch (op) {
+            .define_frame => frames += 1,
+            .begin_render_pass_pool, .set_bind_group_pool, .set_vertex_buffer_pool => has_pool = true,
+            else => {},
+        }
+    }
+
+    if (frames > 1) {
+        return .{
+            .requirement = capabilities.REQUIREMENTS[capabilities.frame_structure_multi_index].id,
+            .feature = "more than one `(frame …)` — the capture cannot select a frame at run time, so every recorded command would replay",
+        };
+    }
+    if (has_pool) {
+        return .{
+            .requirement = capabilities.REQUIREMENTS[capabilities.pass_render_pool_index].id,
+            .feature = "a frame_counter pool selection — the capture cannot select a pool member at run time, so every recorded command would replay",
+        };
+    }
+    return null;
+}
+
+/// Print a pre-capture refusal and return the exit code both writers use for a
+/// capability gap. `label` names the artifact, `flag` the switch that asked for
+/// it; the requirement suffix is the same one every other refusal carries.
+fn refuseStaticCapture(label: []const u8, flag: []const u8, refusal: StaticCaptureRefusal) u8 {
+    std.debug.print(
+        "Error: cannot export {s} — {s} (requirement: {s}).\n" ++
+            "  Re-export without {s}: the default viewer runtime executes the whole payload.\n",
+        .{ label, refusal.feature, refusal.requirement, flag },
+    );
+    return 4;
 }
 
 /// Execute HTML codegen pipeline: compile → MockGPU → emit JS directly.
@@ -569,11 +746,14 @@ fn executeHtmlCodegen(
     // every branch.
     if (payloadHasGuards(bytecode)) {
         std.debug.print(
-            "Error: cannot export a single-file (--html) player — the document uses frame-program guards, which a recorded one-run playback cannot represent.\n" ++
+            "Error: cannot export a single-file (--html) player — the document uses frame-program guards, which a recorded one-run playback cannot represent (requirement: {s}).\n" ++
                 "  Re-export with an embedded executor (the default render, or `pngine play` for a player page): the executor runs every guard branch.\n",
-            .{},
+            .{capabilities.REQUIREMENTS[capabilities.frame_controls_index].id},
         );
         return 4;
+    }
+    if (staticCaptureRefusal(bytecode)) |refusal| {
+        return refuseStaticCapture("a single-file (--html) player", "--html", refusal);
     }
 
     // Read audio WASM if present
@@ -600,21 +780,29 @@ fn executeHtmlCodegen(
     var codegen_result = js_codegen.generate(gpa, bytecode, width, height, audio_wasm_data, audio_js_data, fullscreen, !unpack, &diag) catch |err| {
         if (err == error.UnsupportedByHtml) {
             const cmd = if (diag.unsupported) |ct| @tagName(ct) else "unknown";
+            // Every arm sets the registry row it enforces; the fallback is the
+            // documented "no requirement" pseudo id, which only a bug reaches.
+            const requirement = diag.requirement orelse capabilities.EMPTY_REQUIREMENT_ID;
             // A command this codegen cannot emit at all, versus one it emits
             // fine in the wrong place: same refusal, different remedy, so the
             // positional case says where (the call log has no source spans, so
-            // its index is the only locator there is).
+            // its index is the only locator there is). Every arm that sets a
+            // feature also sets the captured call index; the former
+            // no-locator branch was unreachable (`orelse 0` had named call 0
+            // for an arm whose write was call 1).
             if (diag.unsupported_feature) |feature| {
+                std.debug.assert(diag.unsupported_index != null);
+                const index = diag.unsupported_index.?;
                 std.debug.print(
-                    "Error: cannot export a single-file (--html) player — {s} ('{s}', captured call #{d}).\n" ++
+                    "Error: cannot export a single-file (--html) player — {s} ('{s}', captured call #{d}) (requirement: {s}).\n" ++
                         "  Re-export without --html: the default viewer runtime plays every command.\n",
-                    .{ feature, cmd, diag.unsupported_index orelse 0 },
+                    .{ feature, cmd, index, requirement },
                 );
             } else {
                 std.debug.print(
-                    "Error: cannot export a single-file (--html) player — command '{s}' is not emitted by the HTML codegen.\n" ++
+                    "Error: cannot export a single-file (--html) player — command '{s}' is not emitted by the HTML codegen (requirement: {s}).\n" ++
                         "  Re-export without --html: the default viewer runtime plays every command.\n",
-                    .{cmd},
+                    .{ cmd, requirement },
                 );
             }
         } else {
@@ -650,11 +838,14 @@ fn executeFlatPipeline(
     // play — naming the embedded-executor route.
     if (payloadHasGuards(bytecode)) {
         std.debug.print(
-            "Error: cannot export a flat (--flat) pNGf — the document uses frame-program guards, which a recorded one-run playback cannot represent.\n" ++
+            "Error: cannot export a flat (--flat) pNGf — the document uses frame-program guards, which a recorded one-run playback cannot represent (requirement: {s}).\n" ++
                 "  Re-export with an embedded executor (the default render, or `pngine play` for a player page): the executor runs every guard branch.\n",
-            .{},
+            .{capabilities.REQUIREMENTS[capabilities.frame_controls_index].id},
         );
         return 4;
+    }
+    if (staticCaptureRefusal(bytecode)) |refusal| {
+        return refuseStaticCapture("a flat (--flat) pNGf", "--flat", refusal);
     }
 
     // Flatten bytecode into pNGf format
@@ -664,10 +855,13 @@ fn executeFlatPipeline(
             // A non-command feature (authored device limits, §5.3b) is named
             // directly; otherwise the offending command's tag.
             const what = if (diag.unsupported_feature) |feat| feat else if (diag.unsupported) |ct| @tagName(ct) else "unknown";
+            // Every arm sets the registry row it enforces; `document.empty` is
+            // the documented fallback that only a bug reaches.
+            const requirement = diag.requirement orelse capabilities.EMPTY_REQUIREMENT_ID;
             std.debug.print(
-                "Error: cannot export a flat (--flat) pNGf — '{s}' is not playable by the minimal runtime.\n" ++
+                "Error: cannot export a flat (--flat) pNGf — '{s}' is not playable by the minimal runtime (requirement: {s}).\n" ++
                     "  Re-export without --flat: the default viewer runtime plays every command.\n",
-                .{what},
+                .{ what, requirement },
             );
         } else {
             std.debug.print("Error: failed to flatten bytecode: {}\n", .{err});
@@ -677,7 +871,7 @@ fn executeFlatPipeline(
     defer flat_payload.deinit(gpa);
 
     // Generate 1x1 transparent pixel PNG (no GPU render → strict-stub flag moot)
-    const png_result = generatePng(gpa, bytecode, width, height, 0.0, false, null, false, &.{});
+    const png_result = generatePng(gpa, io, bytecode, width, height, 0.0, false, null, false, false, &.{});
     if (png_result.exit_code != 0) return png_result.exit_code;
     defer gpa.free(png_result.png_data);
 
@@ -716,18 +910,8 @@ fn executeFlatPipeline(
     return 0;
 }
 
-/// Compile source file to bytecode.
-fn compileFromFile(gpa: Allocator, io: std.Io, input: []const u8, minify_shaders: bool, validate_shaders: bool) ![]u8 {
-    const in = try stdio.readInput(gpa, io, input);
-    defer in.deinit(gpa);
-    if (in.kind != .sjon) return error.UnsupportedFormat;
-    return compileSource(gpa, io, input, in.bytes, minify_shaders, validate_shaders);
-}
-
 /// Bytecode + detected plugins — the only two fields the render pipeline reads
-/// off a plugin-detecting compile (variant name/size are unused here). A small
-/// local struct lets the legacy and `.sjon` branches share one return type
-/// even though their compilers return distinct `CompileWithPluginsResult` structs.
+/// off a plugin-detecting compile (variant name/size are unused here).
 /// `plugins` is `pngine.PluginSet` (== `bytecode.format.PluginSet`), so it
 /// threads straight into `embedExecutorInBytecode`.
 const CompiledWithPlugins = struct {
@@ -735,18 +919,12 @@ const CompiledWithPlugins = struct {
     plugins: pngine.PluginSet,
 };
 
-/// Compile source file and return bytecode with detected plugins.
-fn compileFromFileWithPlugins(gpa: Allocator, io: std.Io, input: []const u8, minify_shaders: bool, validate_shaders: bool) !CompiledWithPlugins {
-    const in = try stdio.readInput(gpa, io, input);
-    defer in.deinit(gpa);
-    return compileSourceWithPlugins(gpa, io, input, in.bytes, in.kind, minify_shaders, validate_shaders);
-}
-
 /// The shared source-compilation seam. `input` supplies the base directory for
 /// relative references (and the diagnostic name); `kind` is the format decision
 /// already made from the bytes or the extension; `source` is the in-memory text.
-/// Both `compileFromFileWithPlugins` and the public `packageSelfContainedPng`
-/// go through here, so the play command and render cannot drift.
+/// `compile_info`, when present, records the read seam's inputs for a manifest.
+/// The public `packageSelfContainedPng` goes through here too, so play and
+/// render cannot drift.
 fn compileSourceWithPlugins(
     gpa: Allocator,
     io: std.Io,
@@ -755,6 +933,7 @@ fn compileSourceWithPlugins(
     kind: stdio.Kind,
     minify_shaders: bool,
     validate_shaders: bool,
+    compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo,
 ) !CompiledWithPlugins {
     const base_dir = stdio.baseDir(input);
 
@@ -766,6 +945,7 @@ fn compileSourceWithPlugins(
             .minify_shaders = minify_shaders,
             .validate_shaders = validate_shaders,
             .io = io,
+            .compile_info = compile_info,
         });
         return .{ .pngb = result.pngb, .plugins = result.plugins };
     }
@@ -838,6 +1018,19 @@ fn embedExecutorInBytecode(gpa: Allocator, io: std.Io, bytecode: []const u8, plu
             // executor-embedded payload (what every PNG ships, and what the
             // browser viewer parses for requiredLimits) would silently drop it.
             .limits = &module.limits,
+            // Carry the compiler's serialized uniform identity block through
+            // executor embedding byte-for-byte (VGPU-05 Task 3b). Rebuilding
+            // rows here would have to re-infer reflection facts the raw span
+            // already holds; without it the default shipping PNG drops PNID and
+            // falls back to legacy last-parsed routing. `--no-executor` returns
+            // the original compiler bytes above, so it is unaffected.
+            .identity_raw = if (module.identity) |span| bytecode[span.offset..][0..span.length] else null,
+            // Carry the compiler's serialized layout block through executor
+            // embedding byte-for-byte too (VGPU-06 Task 3). It is host-only;
+            // rebuilding it here would need the reflection the raw span
+            // already holds, and dropping it would silently remove the only
+            // general layout metadata a host can read.
+            .layout_raw = if (module.layout) |span| bytecode[span.offset..][0..span.length] else null,
         },
     ) catch |err| {
         std.debug.print("Error: failed to serialize with executor: {}\n", .{err});
@@ -929,6 +1122,7 @@ const PngResult = struct {
 /// Generate PNG data - either rendered frame or 1x1 transparent pixel.
 fn generatePng(
     gpa: Allocator,
+    io: std.Io,
     bytecode: []const u8,
     width: u32,
     height: u32,
@@ -936,10 +1130,11 @@ fn generatePng(
     render_frame: bool,
     scene_name: ?[]const u8,
     strict_native_stubs: bool,
+    json_output: bool,
     controls: []const control_args.Resolved,
 ) PngResult {
     if (render_frame) {
-        return renderWithGpu(gpa, bytecode, width, height, time, scene_name, strict_native_stubs, controls);
+        return renderWithGpu(gpa, io, bytecode, width, height, time, scene_name, strict_native_stubs, json_output, controls);
     }
     // 1x1 transparent pixel - minimal PNG container for bytecode
     const png_data = createTransparentPixel(gpa) catch |err| {
@@ -998,19 +1193,39 @@ fn printSuccessMessage(
 /// cross binary, or any host build with `-Dgpu-native=false`) hard-error here
 /// with a rebuild hint instead of emitting a placeholder, so `--frame` output is
 /// always either a genuine render or an explicit failure — never a fake.
-fn renderWithGpu(gpa: Allocator, bytecode: []const u8, width: u32, height: u32, time: f32, scene_name: ?[]const u8, strict_native_stubs: bool, controls: []const control_args.Resolved) PngResult {
+fn renderWithGpu(gpa: Allocator, io: std.Io, bytecode: []const u8, width: u32, height: u32, time: f32, scene_name: ?[]const u8, strict_native_stubs: bool, json_output: bool, controls: []const control_args.Resolved) PngResult {
     // Pre-conditions
     std.debug.assert(bytecode.len >= format.HEADER_SIZE);
     std.debug.assert(width > 0 and height > 0);
 
     if (comptime !pngine.gpu_backends.has_wgpu_native) {
-        std.debug.print(
-            \\Error: --frame needs a native GPU backend that this build lacks.
-            \\       Rebuild on a macOS host with the vendored wgpu-native lib:
-            \\         scripts/download-wgpu-native.sh && zig build
-            \\       (npm-distributed binaries are GPU-less by design.)
-            \\
-        , .{});
+        if (json_output) {
+            // The ruling's CLI refusal shape (consult-headless-scope §4). It is
+            // an error object, not a healthy/empty render result, and it is the
+            // only thing on stdout: no PNG bytes, no placeholder pixels.
+            const report =
+                \\{
+                \\  "status": "error",
+                \\  "error": {
+                \\    "code": "headless-backend-unavailable",
+                \\    "surface": "node",
+                \\    "operation": "render",
+                \\    "message": "No installed, runnable headless WebGPU backend is available."
+                \\  },
+                \\  "render": { "submitted": false, "pixelReadback": false }
+                \\}
+                \\
+            ;
+            utils.writeStdout(io, report) catch {};
+        } else {
+            std.debug.print(
+                \\Error: --frame needs a native GPU backend that this build lacks.
+                \\       Rebuild on a macOS host with the vendored wgpu-native lib:
+                \\         scripts/download-wgpu-native.sh && zig build
+                \\       (npm-distributed binaries are GPU-less by design.)
+                \\
+            , .{});
+        }
         return .{ .png_data = undefined, .exit_code = 7 };
     }
 
@@ -1322,6 +1537,11 @@ pub fn printUsage() void {
         \\      --audio-js <path>     JS glue hosting the audio WASM inside --html
         \\                            output (ignored without --html)
         \\  --types                   Generate TypeScript type definitions (.d.ts) for uniforms
+        \\  --manifest <path>         Write a JSON manifest of every input this render read,
+        \\                            the options, compiler version and final PNG
+        \\                            (`-` writes the manifest to stdout; default PNG path only)
+        \\  --json                    With --frame's no-backend refusal, emit the ruled JSON
+        \\                            error object on stdout (exit 7; no output written)
         \\  -h, --help                Show this help
         \\
         \\By default, output PNG is self-contained with embedded bytecode and WASM executor.
@@ -1343,18 +1563,27 @@ pub fn printUsage() void {
     , .{});
 }
 
-fn compileSource(gpa: Allocator, io: std.Io, path: []const u8, source: [:0]const u8, minify_shaders: bool, validate_shaders: bool) ![]u8 {
+fn compileSource(
+    gpa: Allocator,
+    io: std.Io,
+    path: []const u8,
+    source: [:0]const u8,
+    minify_shaders: bool,
+    validate_shaders: bool,
+    compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo,
+) ![]u8 {
     // `-` is source too — its kind came from sniffing, not from a name.
     if (stdio.isSjonPath(path)) {
         // SJON format (PNGine as a SJON host). Bytecode-only path (no executor),
         // reached on --no-executor; the self-contained path uses
-        // compileFromFileWithPlugins above.
+        // compileSourceWithPlugins above.
         const base_dir = stdio.baseDir(path);
         return pngine.dsl_sjon.compileWithOptions(gpa, source, .{
             .base_dir = base_dir,
             .minify_shaders = minify_shaders,
             .validate_shaders = validate_shaders,
             .io = io,
+            .compile_info = compile_info,
         });
     } else {
         // Legacy `.pngine` and `.pbsf` frontends were retired; only `.sjon`

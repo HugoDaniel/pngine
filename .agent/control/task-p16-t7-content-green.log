@@ -1,0 +1,9 @@
+
+> test:consumer:content
+> node tests/packed-consumer/content-pack.mjs --keep
+
+tarball: /home/agent/.hermes/cache/scratch/pngine-content-pack-HrxuLb/pack/pngine-4.4.0.tgz sha256=b5b27b3622807a10044273e3148e51b57c1cdff42e933be9db84586efd6f67c0
+package: /home/agent/.hermes/cache/scratch/pngine-content-pack-HrxuLb/extract/package
+cli: packed wrapper + staged @pngine/linux-x64
+content pack: PASS docs=13 examples=10 example-files=15 excluded=5 cli=4.4.0
+home kept: /home/agent/.hermes/cache/scratch/pngine-content-pack-HrxuLb

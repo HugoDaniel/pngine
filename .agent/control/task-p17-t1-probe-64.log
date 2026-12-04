@@ -1,0 +1,11 @@
+{
+  "n": 64,
+  "hasGpu": true,
+  "adapters": 64,
+  "devices": 64,
+  "lost": 0,
+  "errors": [],
+  "workers": 64,
+  "workerErrors": [],
+  "workerDevices": 64
+}

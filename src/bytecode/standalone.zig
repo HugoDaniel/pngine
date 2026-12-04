@@ -32,6 +32,8 @@ pub const emitter = @import("emitter.zig");
 pub const uniform_table = @import("uniform_table.zig");
 pub const animation_table = @import("animation_table.zig");
 pub const limits_table = @import("limits_table.zig");
+pub const identity_section = @import("identity_section.zig");
+pub const layout_section = @import("layout_section.zig");
 pub const format = @import("format.zig");
 
 // Re-export main types directly (for code using bytecode_mod.Type pattern)

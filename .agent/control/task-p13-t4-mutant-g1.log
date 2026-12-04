@@ -1,0 +1,46 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✖ import_first: line 1 is the authored line, named as fragment 'a' (795.046994ms)
+  ✖ import_last: line 3 is the authored line, named as fragment 'a' (113.122397ms)
+✖ VGPU-13 origin edges: first and last line of every source kind (950.798405ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1061.774525
+
+✖ failing tests:
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ import_first: line 1 is the authored line, named as fragment 'a' (795.046994ms)
+  AssertionError [ERR_ASSERTION]: the headline carries the exact message: origins/import_first.sjon: WGSL error in fragment 'a' at 1:11 (document line 6; assembled into shader module 'm'): use of undeclared identifier 'missing'
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:295:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Promise.all (index 6)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ import_last: line 3 is the authored line, named as fragment 'a' (113.122397ms)
+  AssertionError [ERR_ASSERTION]: the headline carries the exact message: origins/import_last.sjon: WGSL error in fragment 'a' at 3:11 (document line 8; assembled into shader module 'm'): use of undeclared identifier 'missing'
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:295:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

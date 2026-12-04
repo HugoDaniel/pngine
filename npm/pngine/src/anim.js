@@ -8,6 +8,9 @@
 // requestAnimationFrame). No playback field is written outside reduce().
 
 import { reduce } from "./playback-state.js";
+import { drive } from "./playback-driver.js";
+import { initialPacing, paceFrame } from "./playback-pacing.js";
+import { PngineRestartError } from "./errors.js";
 
 /** @typedef {import("./init-core.js").Pngine} Pngine */
 
@@ -52,7 +55,7 @@ function takePending(i, key, own) {
 
 /**
  * A frame reference is a `(frame :name …)` string, or null for the
- * executor's own choice (its first frame, or the animation table's scene).
+ * executor's own choice (its first frame).
  * Anything else is the caller's bug: a TypeError here, before anything
  * posts, the way writeBuffer treats bytes that are not bytes.
  * @param {unknown} frame
@@ -89,6 +92,34 @@ function checkLoop(loop) {
     throw new TypeError(`loop must be null or a finite number of seconds greater than zero, got ${String(loop)}`);
   }
   return loop;
+}
+
+/**
+ * A target draw rate is null (no cap, draw every display frame) or a finite
+ * number of frames per second greater than zero. Zero, a negative rate, NaN,
+ * an Infinity or a string is the caller's bug, refused before playback starts.
+ * @param {unknown} fps
+ * @returns {number|null}
+ */
+function checkFps(fps) {
+  if (fps === null) return null;
+  if (typeof fps !== "number" || !Number.isFinite(fps) || fps <= 0) {
+    throw new TypeError(`fps must be null or a finite number of frames per second greater than zero, got ${String(fps)}`);
+  }
+  return fps;
+}
+
+/**
+ * The before-draw registration is a function, null/undefined (no hook), or a
+ * caller bug. Validated at the play() call boundary so a bad registration is a
+ * synchronous argument error rather than a RAF-time loop failure.
+ * @param {unknown} hook
+ * @returns {Function|null}
+ */
+function checkHook(hook) {
+  if (hook === null || hook === undefined) return null;
+  if (typeof hook !== "function") throw new TypeError(`beforeDraw must be a function, got ${String(hook)}`);
+  return /** @type {Function} */ (hook);
 }
 
 /**
@@ -242,10 +273,64 @@ function textureMap(verb, textures) {
 }
 
 /**
+ * One `uniforms` map entry: a shorthand value, or the long form
+ * `{ value, poolIndex }` used by a pooled destination. The selector shape is
+ * an argument error here, before anything posts (the existing non-negative
+ * integer / `"active"` wording).
+ * @param {string} verb
+ * @param {string} name
+ * @param {unknown} spec
+ * @returns {{value: unknown, poolIndex?: number|"active"}}
+ */
+function uniformEntry(verb, name, spec) {
+  if (spec !== null && typeof spec === "object" && !Array.isArray(spec)) {
+    if (!Object.hasOwn(spec, "value")) {
+      throw new TypeError(`${verb} '${name}': a uniform entry object must be { value, poolIndex }`);
+    }
+    const poolIndex = /** @type {{poolIndex?: unknown}} */ (spec).poolIndex;
+    if (poolIndex !== undefined && poolIndex !== "active" && !(Number.isInteger(/** @type {number} */ (poolIndex)) && /** @type {number} */ (poolIndex) >= 0)) {
+      throw new TypeError(`${verb} '${name}': poolIndex must be a non-negative integer or "active", got ${poolIndex}`);
+    }
+    return { value: /** @type {{value: unknown}} */ (spec).value, poolIndex: /** @type {number|"active"|undefined} */ (poolIndex) };
+  }
+  return { value: spec };
+}
+
+/**
+ * Validate a draw/setUniforms `uniforms` map completely, normalizing each
+ * long-form entry and leaving a shorthand value as-is. Returns null for an
+ * absent map, exactly like the other host-state maps.
+ * @param {string} verb
+ * @param {Object|null|undefined} uniforms
+ * @returns {Record<string, unknown>|null}
+ */
+function uniformMap(verb, uniforms) {
+  if (uniforms === null || uniforms === undefined) return null;
+  if (typeof uniforms !== "object" || Array.isArray(uniforms)) {
+    throw new TypeError(`${verb}: uniforms must be an object keyed by uniform name`);
+  }
+  /** @type {Record<string, unknown>} */
+  const out = {};
+  for (const [name, spec] of Object.entries(uniforms)) {
+    const { value, poolIndex } = uniformEntry(verb, name, spec);
+    // Define, not assign: `__proto__` must become an own data key (M7), and a
+    // plain object (not null-prototype) keeps the message's map shape.
+    Object.defineProperty(out, name, {
+      value: poolIndex === undefined ? value : { value, poolIndex },
+      enumerable: true,
+      configurable: true,
+      writable: true,
+    });
+  }
+  return out;
+}
+
+/**
  * Draw a frame (sync, post-and-forget)
  *
- * Host state rides the message: `uniforms` (reflected struct fields, by
- * name), `buffers` (raw bytes for a `(buffer :name …)`, by name) and
+ * Host state rides the message: `uniforms` (reflected struct fields, by bare
+ * name or by the qualified `<buffer>:<path>` spelling), `buffers` (raw bytes
+ * for a `(buffer :name …)`, by name) and
  * `textures` (raw bytes or a TextureWrite for a `(texture :name …)`, by
  * name). All are applied inside the worker's render lock at the head of the
  * frame this draw renders — uniforms, then buffers, then textures — before
@@ -275,9 +360,10 @@ function textureMap(verb, textures) {
 export function draw(p, opts = {}) {
   if (opts.time !== undefined) checkTime(opts.time);
   if (opts.frame !== undefined) checkFrame(opts.frame);
-  // The draw's own map is shape-checked before anything else changes; a
-  // deferred write is checked again after the merge, so one detached between
-  // its call and this post is refused at the posting boundary (D13).
+  // The draw's own maps are shape-checked before anything else changes; a
+  // deferred texture write is checked again after the merge, so one detached
+  // between its call and this post is refused at the posting boundary (D13).
+  const ownUniforms = uniformMap("draw", opts.uniforms);
   const ownTextures = textureMap("draw", opts.textures);
   const i = p._;
   if (!i) return p;
@@ -296,7 +382,7 @@ export function draw(p, opts = {}) {
     time,
     frame,
     pointer: i.pointer ?? null,
-    uniforms: takePending(i, "pendingUniforms", opts.uniforms),
+    uniforms: takePending(i, "pendingUniforms", ownUniforms),
     buffers: takePending(i, "pendingBuffers", opts.buffers),
     textures,
   });
@@ -306,28 +392,188 @@ export function draw(p, opts = {}) {
   return p;
 }
 
+/** The pure driver's state, assembled from the instance's stored fields. */
+function driverState(i) {
+  return {
+    playback: i.pb,
+    frameIndex: i.frameIndex ?? 0,
+    lastDrawTime: i.lastDrawTime ?? i.pb.time,
+  };
+}
+
+/** Write one driver transition back into the instance. */
+function commitDriver(i, state) {
+  i.pb = state.playback;
+  i.frameIndex = state.frameIndex;
+  i.lastDrawTime = state.lastDrawTime;
+}
+
+/** A fresh target-cadence schedule, or none when no fps is registered. */
+function resetPace(i, now) {
+  i.pace = i.fps == null ? null : initialPacing(now);
+}
+
+/** Whether this display frame crosses a target slot (always true without fps). */
+function paceDue(i, now) {
+  if (i.fps == null) return true;
+  const pacing = i.pace ?? initialPacing(now);
+  const out = paceFrame(pacing, now, i.fps);
+  i.pace = out.pacing;
+  return out.due;
+}
+
 /**
- * Start animation loop.
+ * Post one driver-composed draw message. The shape is exactly the one
+ * `draw()` posts (same key order), and the pointer drain is the same
+ * lifecycle. A deferred texture source is re-checked here (D13), because it
+ * may have detached between the writeTexture call and this post.
+ */
+function postDriverDraw(i, message) {
+  const textures = textureMap("draw", message.textures);
+  i.worker.postMessage({ ...message, textures });
+  if (i.pointer) {
+    i.pointer[4] = 0;
+    i.pointer[5] = 0;
+    i.pointer[9] = 0;
+    i.pointer[10] = 0;
+  }
+}
+
+/**
+ * Stop the loop and report through the instance's error path. A driver failure
+ * has already paused the reducer (the failed transition paused the clock); a
+ * listener failure (D13 post refusal) is paused here so a torn loop cannot
+ * keep a live `playing` flag with no scheduled frame.
+ */
+function failLoop(i, error) {
+  if (i.animationId) {
+    cancelAnimationFrame(i.animationId);
+    i.animationId = null;
+  }
+  i.loopGeneration = (i.loopGeneration ?? 0) + 1;
+  if (i.pb?.playing) i.pb = reduce(i.pb, { type: "PAUSE", now: performance.now() });
+  if (i.audio) i.audio.pause();
+  if (i.onError) i.onError(error);
+}
+
+/**
+ * One impure driver transition: reduce, run the registered hook, merge the
+ * pending host writes, post the one draw, and store the resulting driver
+ * state. `beforePost` runs after the clock transition and hook but before the
+ * draw posts, which is where the audio seam effect belongs.
+ *
+ * A lifecycle verb called from inside the hook replaces `i.pb` synchronously.
+ * That verb has already performed its own effect; the interrupted transition
+ * must not overwrite the state or post a second draw.
+ */
+function driveOnce(p, action, beforePost) {
+  const i = p._;
+  if (!i || !i.pb) return { aborted: true };
+  const before = i.pb;
+  const state = driverState(i);
+  const pending = {
+    uniforms: i.pendingUniforms ?? null,
+    buffers: i.pendingBuffers ?? null,
+    textures: i.pendingTextures ?? null,
+  };
+  const nested = i.inBeforeDraw === true;
+  i.inBeforeDraw = true;
+  let out;
+  try {
+    // A lifecycle verb called from inside the hook re-enters the driver with
+    // the flag still set: it must not run the host hook a second time for the
+    // same tick. The outer transition will not post its own draw either.
+    const hook = nested ? null : (i.beforeDraw ?? null);
+    out = drive(state, action, { hook, pending, pointer: i.pointer ?? null });
+  } finally {
+    // Restore, not clear: the outer transition is still in its hook.
+    i.inBeforeDraw = nested;
+  }
+  if (p._ !== i || !i.pb) return { ...out, aborted: true };
+  if (i.hookFrameChanged) {
+    // setFrame from inside the hook only moved the pin; absorb it into the
+    // transition that is running so its one draw carries the new frame. If
+    // anything else about the playback machine moved too, the verb owns the
+    // transition and the branch below leaves it untouched.
+    const framed = i.pb;
+    i.hookFrameChanged = false;
+    if (framed.playing === before.playing && framed.time === before.time) {
+      out.state.playback = { ...out.state.playback, frame: framed.frame };
+      if (out.draw) out.draw.frame = framed.frame;
+      i.pb = before;
+    }
+  }
+  if (i.pb !== before) {
+    // A hook-called pause/stop/seek/setFrame/destroy owns the transition.
+    if (out.error) failLoop(i, out.error);
+    return { ...out, applied: false, interrupted: true };
+  }
+  commitDriver(i, out.state);
+  if (out.error) {
+    failLoop(i, out.error);
+    return { ...out, applied: false };
+  }
+  if (out.draw) {
+    // The draw consumed the pending store; a failed hook above left it alone.
+    i.pendingUniforms = null;
+    i.pendingBuffers = null;
+    i.pendingTextures = null;
+    if (beforePost) beforePost(out.draw);
+    postDriverDraw(i, out.draw);
+  }
+  return { ...out, applied: true };
+}
+
+/**
+ * Start (or resume) the animation loop.
  *
  * `loop` is the clock length in seconds, or null for the unbounded clock.
  * Absent, the length already set (if any) stays, so a pause and resume keeps
  * it. The option applies to an instance that is already playing too — the
  * PLAY transition returns early there, but the length still lands.
  *
+ * `fps` is an optional target cadence: display frames that land before the
+ * next `1/fps` slot draw nothing and run no hook. Absent keeps the rate already
+ * registered; null removes the cap. `beforeDraw` registers the synchronous
+ * hook for every draw the playback driver intends (tick, seek, stop,
+ * setFrame); absent keeps the registered hook, null removes it. Pause and
+ * resume preserve both registrations.
+ *
+ * A hook exception, thenable return or malformed patch stops playback, posts
+ * no draw and reports a `PngineBeforeDrawError` through the instance's
+ * `options.onError` handler (the existing worker-error channel).
+ *
  * @param {Pngine} p
- * @param {{ loop?: number|null }} [opts]
+ * @param {{ loop?: number|null, fps?: number|null, beforeDraw?: Function|null }} [opts]
  * @returns {Pngine}
  */
 export function play(p, opts = {}) {
   if (opts === null || typeof opts !== "object") throw new TypeError(`play: the second argument is an options object, { loop: 60 }, got ${String(opts)}`);
   if (opts.loop !== undefined) checkLoop(opts.loop);
+  const fps = opts.fps !== undefined ? checkFps(opts.fps) : undefined;
+  const hook = opts.beforeDraw !== undefined ? checkHook(opts.beforeDraw) : undefined;
   const i = p._;
   if (!i) return p;
 
   const now = performance.now();
+  if (hook !== undefined) {
+    if (hook !== (i.beforeDraw ?? null)) {
+      // A hook registered on an already-running player starts its delta from
+      // the clock's current time, not from the previous (unhooked) draw.
+      if (i.pb.playing) i.lastDrawTime = i.pb.time;
+      i.beforeDraw = hook;
+    }
+  }
+  if (fps !== undefined) {
+    i.fps = fps;
+    resetPace(i, now);
+  }
+
   if (opts.loop !== undefined) {
     const before = i.pb.time;
-    i.pb = reduce(i.pb, { type: "SET_LOOP", loop: opts.loop, now });
+    const out = driveOnce(p, { type: "SET_LOOP", loop: opts.loop, now });
+    if (p._ !== i) return p;
+    if (out.aborted) return p;
     // Setting the loop can wrap a running clock backward (t=61 → 1 under a
     // 60s length). The TICK seam below cannot catch that one: the next tick
     // moves FORWARD from the wrapped time, so audio would keep playing from
@@ -336,25 +582,53 @@ export function play(p, opts = {}) {
   }
   if (i.pb.playing) return p;
 
-  i.pb = reduce(i.pb, { type: "PLAY", now });
+  const started = driveOnce(p, { type: "PLAY", now });
+  if (p._ !== i || started.aborted) return p;
 
   // Start audio synced with visual time
   if (i.audio) i.audio.play(i.pb.time);
 
-  // Nothing ends the loop but pause/stop/destroy. A loop length wraps the
-  // clock; a tick that comes back lower than the one before it is the seam,
-  // so the song restarts at the wrapped offset in the same frame.
-  const loop = () => {
-    if (!i.pb.playing) return;
-    const before = i.pb.time;
-    i.pb = reduce(i.pb, { type: "TICK", now: performance.now() });
-    if (i.audio && i.pb.time < before) i.audio.seek(i.pb.time);
-    draw(p, { time: i.pb.time });
-    i.animationId = requestAnimationFrame(loop);
-  };
-
-  i.animationId = requestAnimationFrame(loop);
+  resetPace(i, now);
+  startLoop(p);
   return p;
+}
+
+/**
+ * Schedule the one loop for this playback run. `loopGeneration` invalidates an
+ * older callback after pause/destroy or a pause→play from inside a hook, so a
+ * torn transition can never leave two loops or a stale frame behind.
+ */
+function startLoop(p) {
+  const i = p._;
+  if (!i) return;
+  const generation = (i.loopGeneration = (i.loopGeneration ?? 0) + 1);
+  const loop = () => {
+    if (i.loopGeneration !== generation) return;
+    // The callback that is running now is consumed: a pause from inside the
+    // hook has no id to cancel and needs none.
+    i.animationId = null;
+    if (!p._ || p._ !== i || !i.pb?.playing) return;
+    const now = performance.now();
+    if (!paceDue(i, now)) {
+      i.animationId = requestAnimationFrame(loop);
+      return;
+    }
+    const beforeTime = i.pb.time;
+    let out;
+    try {
+      out = driveOnce(p, { type: "TICK", now }, () => {
+        // Same wrapped time for hook and audio; the draw follows this effect.
+        if (i.audio && i.pb.time < beforeTime) i.audio.seek(i.pb.time);
+      });
+    } catch (err) {
+      failLoop(i, err);
+      return;
+    }
+    if (!p._ || p._ !== i || !i.pb) return;
+    if (out.aborted) return;
+    if (i.pb.playing) i.animationId = requestAnimationFrame(loop);
+  };
+  i.animationId = requestAnimationFrame(loop);
 }
 
 /**
@@ -367,6 +641,9 @@ export function pause(p) {
   if (!i || !i.pb.playing) return p;
 
   i.pb = reduce(i.pb, { type: "PAUSE", now: performance.now() });
+  // The running callback (if pause is called from inside it) is already
+  // consumed; this invalidates it and any queued one, so it cannot reschedule.
+  i.loopGeneration = (i.loopGeneration ?? 0) + 1;
 
   if (i.audio) i.audio.pause();
 
@@ -391,8 +668,14 @@ export function stop(p) {
 
   if (i.audio) i.audio.stop();
 
-  i.pb = reduce(i.pb, { type: "STOP", now: performance.now() });
-  draw(p, { time: 0 });
+  const now = performance.now();
+  try {
+    driveOnce(p, { type: "STOP", now });
+  } catch (err) {
+    failLoop(i, err);
+    return p;
+  }
+  if (p._ === i) resetPace(i, now);
   return p;
 }
 
@@ -413,12 +696,16 @@ export function seek(p, time) {
   const i = p._;
   if (!i) return p;
 
-  i.pb = reduce(i.pb, { type: "SEEK", now: performance.now(), time });
-  const wrapped = i.pb.time;
-
-  if (i.audio) i.audio.seek(wrapped);
-
-  draw(p, { time: wrapped });
+  const now = performance.now();
+  try {
+    driveOnce(p, { type: "SEEK", now, time }, () => {
+      if (i.audio) i.audio.seek(i.pb.time);
+    });
+  } catch (err) {
+    failLoop(i, err);
+    return p;
+  }
+  if (p._ === i) resetPace(i, now);
   return p;
 }
 
@@ -427,13 +714,12 @@ export function seek(p, time) {
  *
  * The pin rides every later draw from anywhere — the play loop's, a seek's,
  * a host draw() — until `setFrame(p, null)` releases it, which hands the
- * choice back to the executor (its first frame, or the animation table's
- * scene). A name the payload does not define is refused on the worker
- * through options.onError as a PngineGPUError with source "set-frame",
- * naming the frames it does define; the draw still renders. A PNG whose
- * embedded executor predates the pin reports that instead, once.
- * `p.currentFrame` reads the pin back. A frame that is not a string or null
- * is a TypeError here, before anything posts.
+ * choice back to the executor (its first frame). A name the payload does not
+ * define is refused on the worker through options.onError as a PngineGPUError
+ * with source "set-frame", naming the frames it does define; the draw still
+ * renders. A PNG whose embedded executor predates the pin reports that
+ * instead, once. `p.currentFrame` reads the pin back. A frame that is not a
+ * string or null is a TypeError here, before anything posts.
  *
  * @param {Pngine} p
  * @param {string|null} frame - Frame name, or null to release the pin
@@ -444,13 +730,34 @@ export function setFrame(p, frame) {
   const i = p._;
   if (!i) return p;
 
-  i.pb = reduce(i.pb, { type: "SET_FRAME", frame });
-  draw(p, { time: i.pb.time });
+  // A hook that selects a frame defers to the transition that is running: the
+  // pin lands, and the one draw that transition composes carries it. Posting
+  // here too would submit the tick twice (the plan's long-tail rule).
+  if (i.inBeforeDraw) {
+    i.pb = reduce(i.pb, { type: "SET_FRAME", frame });
+    i.hookFrameChanged = true;
+    return p;
+  }
+
+  const now = performance.now();
+  try {
+    driveOnce(p, { type: "SET_FRAME", frame, now });
+  } catch (err) {
+    failLoop(i, err);
+    return p;
+  }
+  if (p._ === i) resetPace(i, now);
   return p;
 }
 
 /**
  * Set a uniform value and redraw.
+ *
+ * `name` is a control, a bare reflected field name, or a qualified
+ * `<buffer>:<path>` spelling (`cameraBuffer:viewPos`). A bare name shared by
+ * more than one destination is refused through options.onError (source
+ * `set-uniform`) with the qualified spellings; an old payload keeps its
+ * last-parsed routing and reports the ambiguity instead.
  *
  * With `redraw: false` the value is stored and rides the NEXT draw from
  * anywhere — the play loop's, a seek's, a host draw() — which clears the
@@ -459,33 +766,51 @@ export function setFrame(p, frame) {
  * spelled as writeBuffer spells it; the positional boolean that stood here
  * was a documented no-op in every release that had it, and is now refused.
  *
+ * A qualified pooled name takes `poolIndex` in the trailing options: `k` for
+ * member `k`, `"active"` for the member the coming frame reads at ping-pong
+ * offset zero, or omitted for every member (the `writeBuffer` vocabulary). A
+ * bare name refuses a selector and keeps its base-member routing.
+ *
  * @param {Pngine} p - PNGine instance
- * @param {string} name - Uniform field name (as declared in WGSL struct)
+ * @param {string} name - Control, bare uniform field, or `<buffer>:<path>`
  * @param {number|number[]|number[][]} value - Value to set
- * @param {{ redraw?: boolean }} [opts]
+ * @param {{ redraw?: boolean, poolIndex?: number|"active" }} [opts]
  * @returns {Pngine}
  */
 export function setUniform(p, name, value, opts) {
-  return setUniforms(p, { [name]: value }, checkOptions("setUniform", opts));
+  const { poolIndex, redraw } = checkOptions("setUniform", opts);
+  if (poolIndex !== undefined && poolIndex !== "active" && !(Number.isInteger(poolIndex) && poolIndex >= 0)) {
+    throw new TypeError(`setUniform '${name}': poolIndex must be a non-negative integer or "active", got ${poolIndex}`);
+  }
+  const entry = poolIndex === undefined ? value : { value, poolIndex };
+  return setUniforms(p, { [name]: entry }, { redraw });
 }
 
 /**
- * Set multiple uniforms at once. `redraw: false`: see setUniform.
+ * Set multiple uniforms at once. Each name follows setUniform's resolution
+ * (control, bare field, or `<buffer>:<path>`); an ambiguous bare name is
+ * refused for that entry while the rest of the map applies. An entry is a
+ * shorthand value or `{ value, poolIndex }`; the selector belongs to that
+ * entry, not the call, so one map can write several pools differently.
+ * `redraw: false`: see setUniform.
  *
  * @param {Pngine} p - PNGine instance
- * @param {Object} uniforms - Map of name -> value
+ * @param {Object} uniforms - Map of name -> value | { value, poolIndex }
  * @param {{ redraw?: boolean }} [opts]
  * @returns {Pngine}
  */
 export function setUniforms(p, uniforms, opts) {
   const { redraw = true } = checkOptions("setUniforms", opts);
+  const map = uniformMap("setUniforms", uniforms);
   const i = p._;
   if (!i) return p;
 
   if (redraw) {
-    draw(p, { time: i.pb.time, uniforms });
+    draw(p, { time: i.pb.time, uniforms: map });
   } else {
-    Object.assign(i.pendingUniforms ??= {}, uniforms);
+    // Spread, not Object.assign: a `__proto__` entry must become an own key,
+    // not run the setter on the pending map (M7).
+    i.pendingUniforms = { ...(i.pendingUniforms ?? {}), ...map };
   }
 
   return p;
@@ -847,15 +1172,12 @@ function correlatedRequest(i, request, replyType, rid, resolvesWith) {
  * its contract names, so a host can switch on the failure rather than parse
  * the message.
  *
- * @typedef {Error & {code?: string}} RestartRefusal
- * @param {string} code
+ * @typedef {import("./errors.js").PngineRestartError} RestartRefusal
+ * @param {import("./errors.js").PngineRestartErrorCode} code
  * @param {string} message
  */
 function restartRefusal(code, message) {
-  const err = /** @type {RestartRefusal} */ (new Error(message));
-  err.name = "PngineRestartError";
-  err.code = code;
-  return err;
+  return new PngineRestartError(code, message);
 }
 
 /**

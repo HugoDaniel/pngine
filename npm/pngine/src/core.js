@@ -6,11 +6,13 @@
  */
 
 import { canvasAlphaMode, createCommandDispatcher, parseUniformTable, requiredFeaturesFor } from './gpu.js';
+import { createUniformLayouts } from './layout-runtime.js';
 
 // Re-export core dispatcher (+ canvasAlphaMode, which configureCanvas's doc
 // tells the caller to use — the core bundle must be able to follow its own
-// advice).
-export { canvasAlphaMode, createCommandDispatcher, parseUniformTable };
+// advice). createUniformLayouts is the other half of setUniformLayouts: a
+// direct host needs both to load a block-bearing payload.
+export { canvasAlphaMode, createCommandDispatcher, parseUniformTable, createUniformLayouts };
 
 /**
  * Create a core PNGine dispatcher.
@@ -51,28 +53,64 @@ export function createCoreDispatcher(device, ctx) {
          * one whose buffer the init stream never created, is REFUSED through
          * the callback installed with setOnError (source "set-uniform") and
          * returns false — never silently dropped.
+         *
+         * A qualified pooled name takes `poolIndex`: `k`, or `"active"` with
+         * the coming frame's `frameCounter` read out-of-band (the same
+         * `wasm.getFrameCounter()` the worker reads before `frame()`); omit
+         * the selector to write every member. A bare name refuses a selector.
          * @param {string} name
          * @param {number|number[]|number[][]} value
+         * @param {number|"active"} [poolIndex]
+         * @param {number} [frameCounter]
          * @returns {boolean}
          */
-        setUniform(name, value) {
-            return dispatcher.setUniform(name, value);
+        setUniform(name, value, poolIndex, frameCounter) {
+            return dispatcher.setUniform(name, value, poolIndex, frameCounter);
         },
 
         /**
-         * Set multiple uniforms.
+         * Set multiple uniforms. Each entry is a shorthand value or the long
+         * form `{ value, poolIndex }`; `frameCounter` is the coming frame's
+         * counter for any `"active"` selector.
          * @param {Object} uniforms
+         * @param {number} [frameCounter]
+         * @returns {number} resolved entries, not physical pool writes
          */
-        setUniforms(uniforms) {
-            return dispatcher.setUniforms(uniforms);
+        setUniforms(uniforms, frameCounter) {
+            return dispatcher.setUniforms(uniforms, frameCounter);
         },
 
         /**
          * Set uniform table from parsed bytecode.
          * @param {Map} table
+         * @param {Set<string>} [duplicates] - parseUniformTable().duplicates
          */
-        setUniformTable(table) {
-            dispatcher.setUniformTable(table);
+        setUniformTable(table, duplicates) {
+            dispatcher.setUniformTable(table, duplicates);
+        },
+
+        /**
+         * Install the payload's retained identity view, so a qualified
+         * `<buffer>:<path>` name and a unique bare path resolve through the
+         * same host-side resolver as the worker tier. Without it every name
+         * keeps the legacy last-parsed routing (with a duplicate warning).
+         * @param {object|null} identity - parseUniformIdentities(...)
+         */
+        setUniformIdentities(identity) {
+            dispatcher.setUniformIdentities(identity);
+        },
+
+        /**
+         * Install the payload's parsed general layout block, so a
+         * block-bearing payload packs through the block instead of the legacy
+         * converter. Pass `createUniformLayouts(bytecode, parseUniformTable(bytecode).layout)`
+         * (or null/absent for an old payload). The worker tier installs it
+         * itself; a direct dispatcher host must call this beside
+         * setUniformTable.
+         * @param {object|null} layouts
+         */
+        setUniformLayouts(layouts) {
+            dispatcher.setUniformLayouts(layouts);
         },
 
         /**

@@ -45,12 +45,24 @@ const MAX_VIEW_ATTACHMENTS: usize = wire_schema.repMaxOf(.begin_render_pass_view
 const MAX_BUNDLES: usize = wire_schema.repMaxOf(.execute_bundles);
 const MAX_WASM_ARGS: u8 = @intCast(wire_schema.repMaxOf(.call_wasm_func));
 
+/// The set of opcodes an emitter actually wrote.
+///
+/// Filled by `Emitter.emitOpcode`, the single chokepoint every emit method
+/// funnels through, so a payload cannot contain an opcode the set does not
+/// name. The compiler copies it into `Compiler.CompileInfo` for
+/// `validate --json`'s requirements; a compile that does not ask pays only the
+/// one bit-set insert per opcode (16 bytes of state, no allocation).
+pub const OpcodeSet = std.EnumSet(OpCode);
+
 /// Bytecode emitter.
 pub const Emitter = struct {
     const Self = @This();
 
     /// Output bytecode buffer.
     bytes: std.ArrayList(u8),
+
+    /// Every opcode written by this emitter. See `OpcodeSet`.
+    opcodes_used: OpcodeSet = .empty,
 
     /// Union of the executor plugins the emitted opcodes require (item 2.2). Each
     /// `emitOpcode` ORs in `opcodes.pluginForOpcode(op)`, so after a full walk
@@ -118,10 +130,12 @@ pub const Emitter = struct {
     }
 
     /// Emit an opcode. Also records the plugin the opcode requires (if any) into
-    /// `plugins_used` — the single chokepoint every emit method funnels through,
-    /// so variant detection can never miss an emitted opcode (item 2.2).
+    /// `plugins_used`, and the opcode itself into `opcodes_used` — the single
+    /// chokepoint every emit method funnels through, so variant detection and
+    /// requirement extraction can never miss an emitted opcode (item 2.2).
     fn emitOpcode(self: *Self, gpa: Allocator, op: OpCode) !void {
         if (opcodes.pluginForOpcode(op)) |p| self.plugins_used.enable(p);
+        self.opcodes_used.insert(op);
         try self.emitByte(gpa, @intFromEnum(op));
     }
 

@@ -1,0 +1,49 @@
+▶ known-count assertion
+  ✔ pins the live valid-corpus count (1.085074ms)
+  ✔ refuses a corpus whose count differs from the known count (14.325267ms)
+✔ known-count assertion (17.493325ms)
+▶ buildReport
+  ✔ measures each document by running the built CLI (1738.485879ms)
+  ✔ reads reflected controls, defaults and the (control …) declaration (1712.599353ms)
+  ✔ records the capability distribution over the nine named surfaces (1696.845588ms)
+✔ buildReport (5148.433687ms)
+▶ gap table
+  ✔ states one four-way decision per plan-15 surface and pins the measured split (1704.078675ms)
+  ✔ renders the four-way legend and all eight rows (1714.192912ms)
+✔ gap table (3419.079803ms)
+▶ checkArtifact
+  ✔ skips when the generated artifact is absent (release cut) (5.109121ms)
+  ✔ stale-fails on a mutated row and passes again when restored (6805.260006ms)
+✔ checkArtifact (6810.83791ms)
+▶ committed artifact
+  ✖ is the VGPU-15 fact document and records the known count (2.739224ms)
+✖ committed artifact (2.944002ms)
+ℹ tests 10
+ℹ suites 5
+ℹ pass 9
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 15514.721767
+
+✖ failing tests:
+
+test at tests/npm/gallery-facts-measure.test.js:195:3
+✖ is the VGPU-15 fact document and records the known count (2.739224ms)
+  Error: ENOENT: no such file or directory, open '/home/agent/worktrees/pngine50/pngine/docs/plans/vgpu/15-gallery-facts.md'
+      at readFileSync (node:fs:620:20)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/gallery-facts-measure.test.js:197:18)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at node:internal/test_runner/test:1903:71
+      at node:internal/per_context/primordials:505:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:479:3)
+      at node:internal/per_context/primordials:505:9 {
+    errno: -2,
+    code: 'ENOENT',
+    syscall: 'open',
+    path: '/home/agent/worktrees/pngine50/pngine/docs/plans/vgpu/15-gallery-facts.md'
+  }

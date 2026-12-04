@@ -1,0 +1,29 @@
+; INVALID: a one-time render pass writes a canvas-sized storage texture.
+;
+; The direct render-pass route: a bind group with a writable canvas-sized
+; storage texture. `:size canvas` is recreated when the canvas resizes, so a
+; one-time fill would be stale after the first resize; Slice 1 has no resize
+; contract that re-runs init work. The refusal names the pass, the binding and
+; the texture.
+(shader-module :name vs :code """
+@group(0) @binding(0) var sink: texture_storage_2d<rgba8unorm, write>;
+@group(0) @binding(1) var<uniform> tint: vec4f;
+@vertex fn v() -> @builtin(position) vec4f { return vec4f(0.0); }
+@fragment fn f() -> @location(0) vec4f {
+  textureStore(sink, vec2i(0, 0), vec4f(1.0));
+  return tint;
+}
+""")
+(texture :name canvasSink :size canvas :format rgba8unorm :usage [storage-binding])
+(texture :name color :size [4 4] :format rgba8unorm :usage [render-attachment])
+(buffer :name tint :size 16 :usage [uniform])
+(render-pipeline :name rp :layout auto
+  (vertex :module vs :entry v)
+  (fragment :module vs :entry f (color-target :format rgba8unorm)))
+(bind-group :name bg :layout rp :group 0
+  (entry :binding 0 :texture canvasSink)
+  (entry :binding 1 :buffer tint))
+(render-pass :name bake :pipeline rp :bind-groups [bg]
+  (color-attachment :view color :clear-value [0 0 0 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+(frame :name main :init [bake] :perform [])

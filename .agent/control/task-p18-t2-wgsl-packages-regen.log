@@ -1,0 +1,3 @@
+wgsl-packages: valid=230 docs, fragments=110 (57 docs), imports=142 refs, requires=13 names, documentImports=3; top=perspective (37 docs); gaps expressible=2 refused=3 no-concept=3; probes=23
+wrote tests/fixtures/vgpu-wgsl-packages-v1.json
+wrote the measurement record in docs/plans/vgpu/11-plain-wgsl-packages-and-stdlib.md

@@ -163,8 +163,8 @@
 //   [info rich_members_emitted_with_annotations] value-kind `builtin-control` member-set carries rich metadata — emitted as per-member `oneOf` with title/description/deprecated annotations
 //   [warn cross_ref_unenforceable] value-kind `control-ref` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
 //   [info cross_ref_annotation_only] value-kind `control-ref` cross-ref annotation surfaces target-form=`pngine/control` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
-//   [warn cross_ref_unenforceable] value-kind `compute-pass-ref` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
-//   [info cross_ref_annotation_only] value-kind `compute-pass-ref` cross-ref annotation surfaces target-form=`compute-pass` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
+//   [warn cross_ref_unenforceable] value-kind `init-step` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
+//   [info cross_ref_annotation_only] value-kind `init-step` cross-ref annotation surfaces target-form=`render-pass | compute-pass | queue | step-group | pass-graph | draw-graph | select | mip-chain` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
 //   [warn cross_ref_unenforceable] value-kind `queue-ref` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
 //   [info cross_ref_annotation_only] value-kind `queue-ref` cross-ref annotation surfaces target-form=`queue` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
 //   [info head_set_emitted_via_oneof_refs] value-kind `select-section` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`
@@ -179,6 +179,8 @@
 //   [info head_set_emitted_via_oneof_refs] value-kind `in-section` head-set emitted as a closed `oneOf` — 2 of 3 head(s) resolve to slot-local forms and are emitted inline, the rest as `$ref`s into `#/$defs/form.<plugin>.<head>`
 //   [info local_forms_emitted_inline] positional slot on form `in` declares 2 local form(s) behind a 3-head head-set — emitted as a closed inline union with no global fallback branch; a head outside the set is `not_head_member`
 //   [info head_set_emitted_via_oneof_refs] value-kind `draw-graph-section` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`
+//   [warn cross_ref_unenforceable] value-kind `compute-pass-ref` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
+//   [info cross_ref_annotation_only] value-kind `compute-pass-ref` cross-ref annotation surfaces target-form=`compute-pass` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
 
 export type Keyword<S extends string = string> = { readonly $kw: S };
 export type Symbol_<S extends string = string> = { readonly $sym: S };
@@ -317,9 +319,9 @@ export interface Pngine_Canvas {
 }
 
 /**
- * A named WGSL fragment, from inline :code or a :file, assembled into the modules that :imports it. Not a GPU object: never validated, minified or shipped alone.
+ * A named WGSL fragment, from inline :code, a :file, or an installed package's export, assembled into the modules that :imports it. Not a GPU object: never validated, minified or shipped alone.
  *
- * @sjon-exclusive-group exactly-one [code, file]
+ * @sjon-exclusive-group exactly-one [code, file, package]
  */
 export type Pngine_Wgsl = {
   $form: "wgsl";
@@ -332,16 +334,23 @@ export type Pngine_Wgsl = {
   requires?: Array<Symbol_>;
 } & (
   | ({
-      /** WGSL source text, kept verbatim. Exactly one of :code or :file. */
+      /** WGSL source text, kept verbatim. Exactly one of :code, :file or :package. */
       code: string;
-    } & _SjonNotAll<"file">)
+    } & _SjonNotAll<"file">
+      & _SjonNotAll<"package">)
   | ({
       /**
-       * Path to a .wgsl file, relative to the source document. Exactly one of :code or :file.
+       * Path to a .wgsl file, relative to the compile root. Exactly one of :code, :file or :package.
        * @format path
        */
       file: string;
-    } & _SjonNotAll<"code">)
+    } & _SjonNotAll<"code">
+      & _SjonNotAll<"package">)
+  | ({
+      /** An installed plain-WGSL package export, e.g. "@example/noise" or "@example/noise/math". Exactly one of :code, :file or :package; a package entry owns its own imports and holes, so :imports and :requires cannot be combined with it. */
+      package: string;
+    } & _SjonNotAll<"code">
+      & _SjonNotAll<"file">)
 );
 
 /**
@@ -363,7 +372,7 @@ export type Pngine_ShaderModule = {
     } & _SjonNotAll<"file">)
   | ({
       /**
-       * Path to a .wgsl file, relative to the source document. Exactly one of :code or :file.
+       * Path to a .wgsl file, relative to the compile root. Exactly one of :code or :file.
        * @format path
        */
       file: string;
@@ -492,7 +501,7 @@ export type Pngine_Bytes = {
 } & (
   | ({
       /**
-       * Binary file path relative to the source document, embedded byte-for-byte. Exactly one of :file or :base64.
+       * Binary file path relative to the compile root, embedded byte-for-byte. Exactly one of :file or :base64.
        * @format path
        */
       file: string;
@@ -1018,6 +1027,8 @@ export interface Pngine_WasmCall {
 export interface Pngine_BindGroup {
   $form: "bind-group";
   $ns: "pngine";
+  /** Synthesize an ordinary buffer + entry for every reflected fixed-size uniform binding at this group's :group that a binding pipeline reaches and no explicit (entry …) claims. Explicit entries win; unclaimed non-uniform bindings, incompatible layout variants, name collisions and slots past the compiler's 8-way destination join refuse. Pure emitter inference: no lowering hook. */
+  "auto-uniforms"?: boolean;
   /** Which @group index of the pipeline's layout this group binds (spec baseline < 4). Ignored when :layout names an explicit (bind-group-layout …). */
   group?: U32 | CrossRef<"define">;
   /**
@@ -2171,8 +2182,8 @@ export interface Pngine_Frame {
   $ns: "pngine";
   /** (queue …) ops run before each frame's passes. */
   before?: Array<CrossRef<"queue">>;
-  /** One-shot (init …) steps run on the first frame only (each lowers to a compute-pass of the same name). */
-  init?: Array<CrossRef<"compute-pass">>;
+  /** One-time steps, run once per loaded payload in this order and before any recurring work: a (queue …) (its actions are lowered to a generated one-shot compute pass), an offscreen (render-pass …), a (compute-pass …) or an (init …) (which lowers to one), or a named group of those forms. Refused: a canvas target or canvas-sized storage binding (including through a replayed render bundle), a guarded group or (select …), a step also reached from :before/:perform, a group cycle, a generated-name collision, a runtime-provided write source (pngine-inputs, scene-time-inputs, pngine-frame-inputs, pointer-inputs), an upload whose asset does not resolve, and a legal group fan-out that exceeds the emitter's walk budget. */
+  init?: Array<CrossRef<"render-pass"> | CrossRef<"compute-pass"> | CrossRef<"queue"> | CrossRef<"step-group"> | CrossRef<"pass-graph"> | CrossRef<"draw-graph"> | CrossRef<"select"> | CrossRef<"mip-chain">>;
   name: Symbol_;
   /** Passes and queues run every frame, in order. */
   perform: Array<CrossRef<"render-pass"> | CrossRef<"compute-pass"> | CrossRef<"queue"> | CrossRef<"step-group"> | CrossRef<"pass-graph"> | CrossRef<"draw-graph"> | CrossRef<"select"> | CrossRef<"mip-chain">>;

@@ -1,0 +1,20 @@
+
+> test:consumer
+> node tests/packed-consumer/run.mjs --tier=all --tier=t7
+
+commit: ea5668e7
+node: v26.10.0
+tarball source: packed /home/agent/.hermes/cache/scratch/pngine-consumer-9bKaLF/tarballs
+dirty: no
+dist freshness: checked (rebuilt bundles byte-equal)
+  pngine-4.4.0.tgz sha256=b5b27b3622807a10044273e3148e51b57c1cdff42e933be9db84586efd6f67c0
+  pngine-darwin-arm64-4.4.0.tgz sha256=9dc1006e9f8033a1c1edeedb8725278ad2a59c290e7107274ea1e85c3eb965a0
+  pngine-darwin-x64-4.4.0.tgz sha256=77f5cff0f38975658e417a51cc884971c612ef7797f70427e3e53ec1697d35e3
+  pngine-linux-arm64-4.4.0.tgz sha256=adb1edc92e9b587f3202dbac2650be6dd6140201d7f00c932da74e2cf41ad086
+  pngine-linux-x64-4.4.0.tgz sha256=7a71a0f13af40ec42c04907ebb69a7af22584b32cc0fc46bf857978286aba66b
+  pngine-win32-arm64-4.4.0.tgz sha256=e6f6bea74f47005d7cdda67601f3f29c204d0ab327e5985d0994cb7259f5eeef
+  pngine-win32-x64-4.4.0.tgz sha256=b2a1468c1809a2cd1f1aed4379fdbffe559ffb1bb485d18923f69b518624b73a
+  vite-plugin-pngine-0.1.0.tgz sha256=78a8e10f5c729335621d24b99122d769468af6a93d74e0023c90378f3f8229e6
+T7 packed content: PASS  docs=13 examples=10 files=15 excluded=5
+    installed tree checked against content-manifest.json: 13 docs, 10 examples / 15 example files hashed; 5 excluded paths absent; package=manifest=CLI 4.4.0
+report: ok=true proven=true

@@ -1,0 +1,12 @@
+; INVALID: a one-time upload whose `(bytes :file …)` source does not resolve.
+;
+; A (data …) can take its bytes from a positional `(bytes :file …)` sidecar.
+; The queue action is form-by-form legal, but the compiler cannot read the
+; sidecar, and a one-time upload needs its bytes before recurring work starts.
+; The refusal names the queue, the :data key that consumed the source, and the
+; file that could not be read.
+(data :name blob (bytes :file "./once-no-such-bytes.bin"))
+(buffer :name b :size 16 :usage [copy-dst])
+(queue :name upload
+  (write-buffer :buffer b :offset 0 :data blob))
+(frame :name main :init [upload] :perform [])

@@ -1,0 +1,4 @@
+
+> vite-plugin-pngine@0.1.0 build
+> rimraf dist && tsc -p tsconfig.json && tsc -p tsconfig-cjs.json && node fixup.cjs
+

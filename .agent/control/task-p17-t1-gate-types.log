@@ -1,0 +1,10 @@
+
+> test:types
+> tsc -p npm/pngine/jsconfig.json && npm run test:types:declarations
+
+
+> test:types:declarations
+> node tests/types/run.mjs
+
+snapshots: 11 families match
+type declarations: 6 sidecars generated, 45 agreement cases, tsc clean, snapshots current

@@ -14,6 +14,7 @@ pub const ids = @import("ids.zig");
 pub const plugins = @import("plugins.zig");
 pub const descriptors = @import("descriptors.zig");
 pub const texture_layout = @import("texture_layout.zig");
+pub const selection_facts = @import("selection_facts.zig");
 
 // Convenience re-exports
 pub const OpCode = opcodes.OpCode;
@@ -44,3 +45,6 @@ pub const FilterMode = descriptors.FilterMode;
 pub const AddressMode = descriptors.AddressMode;
 pub const ResourceType = descriptors.ResourceType;
 pub const TextureUsage = descriptors.TextureUsage;
+
+pub const SelectionFact = selection_facts.SelectionFact;
+pub const SelectionFactSet = selection_facts.SelectionFactSet;

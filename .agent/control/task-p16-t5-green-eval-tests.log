@@ -1,0 +1,14 @@
+▶ agent smoke eval
+  ✔ passes against the staged package docs with every assertion named (764.228801ms)
+  ✔ goes red when the guide's documented program stops compiling (416.914905ms)
+  ✔ goes red when the reference's (pass …) uniform rule is broken (747.02571ms)
+  ✔ goes red when a required staged document is missing (112.840609ms)
+✔ agent smoke eval (2043.923767ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2141.569893

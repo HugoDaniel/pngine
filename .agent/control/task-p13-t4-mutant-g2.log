@@ -1,0 +1,46 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✖ sjon_root_first: line 1 is the authored line, named as shader-module 'm' (867.720443ms)
+  ✖ sjon_root_last: line 3 is the authored line, named as shader-module 'm' (116.690475ms)
+✖ VGPU-13 origin edges: first and last line of every source kind (1017.563565ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 0
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1127.562101
+
+✖ failing tests:
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ sjon_root_first: line 1 is the authored line, named as shader-module 'm' (867.720443ms)
+  AssertionError [ERR_ASSERTION]: the headline carries the exact message: origins/sjon_root_first.sjon: WGSL error in shader module 'm' at 1:11: use of undeclared identifier 'missing'
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:295:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }
+
+test at tests/npm/wgsl-hygiene-origins.test.js:272:5
+✖ sjon_root_last: line 3 is the authored line, named as shader-module 'm' (116.690475ms)
+  AssertionError [ERR_ASSERTION]: the headline carries the exact message: origins/sjon_root_last.sjon: WGSL error in shader module 'm' at 3:11: use of undeclared identifier 'missing'
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/wgsl-hygiene-origins.test.js:295:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

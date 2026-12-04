@@ -20,6 +20,10 @@ npm/
 │   │                            #   refuses to publish without it
 │   ├── schema/pngine.sjon       # Committed copy of the repo-root schema (drift-gated
 │   │                            #   by `zig build drift` — regen: `zig build wasm-compiler`)
+│   ├── docs/                    # Committed installed guides (11 files; staged content subset)
+│   ├── examples/                # Committed curated corpus (9 examples / 14 files)
+│   ├── llms.txt                 # Staged from docs/llms.txt
+│   ├── content-manifest.json    # Versioned allowlist + sizes/SHA-256 for the content subset
 │   ├── scripts/bundle.cjs       # esbuild bundler script
 │   ├── package.json
 │   └── README.md
@@ -113,6 +117,36 @@ listed there. Two of these files are special:
 - `schema/pngine.sjon` is a **committed copy** of the repo-root schema,
   refreshed by the same build step and byte-checked by `zig build drift`.
 
+### Installed content subset
+
+The package also ships an exact, committed documentation and example subset:
+`llms.txt` at the package root, eleven guides under `docs/`, nine curated
+examples (14 files) under `examples/`, and `content-manifest.json` (schema
+`pngine-package-content-v1`). The manifest is both the reviewed allowlist and
+the integrity record: it records the package name/version and each file's
+package path, byte size and SHA-256. `npm/pngine/package.json.files` lists
+exactly `docs/`, `examples/`, `llms.txt` and `content-manifest.json` for it.
+Nothing else is staged: the journal, plans, postmortems, maintainer-only release
+docs and the root README are excluded, and `npm pack --dry-run` proves their
+absence.
+
+`npm/pngine/scripts/package-content.mjs` generates the staged bytes and
+manifest, and its `--check` mode is the gate. It runs twice:
+
+- as the named `drift_package_content` step under `zig build drift`, given the
+  freshly built CLI; and
+- in `npm/pngine`'s `prepublishOnly` as
+  `package-content.mjs --check --host-binary` after `sync-versions.mjs --check`.
+
+Both seams check package/CLI/manifest version equality, source/staged byte
+identity, each file's size and SHA-256, and the closed manifest contract, and
+validate and compile every curated example from a pulled destination. The
+package `version` hook runs the generator and stages `content-manifest.json`,
+`docs/`, `examples/` and `llms.txt` with the seven package manifests. In a
+release cut where `docs/plans/` and `tests/` are absent, only the plan-15
+metadata and committed render-reference comparisons print a named skip and
+accept the committed values; the rest of the check still runs.
+
 ## JavaScript Build System
 
 The JS runtime uses esbuild for bundling with two build modes:
@@ -126,21 +160,38 @@ The JS runtime uses esbuild for bundling with two build modes:
 
 One row per entry point `bundle.cjs` writes. The **budget** column is the gate
 in `bundle.cjs`'s `SIZE_BUDGETS`, which fails the build when a bundle grows past
-it — the durable number. Sizes are a measurement (2026-11-23, production) and
-will drift; the budget is what holds them.
+it — the durable number. A budget is the label's exact measured final raw size
+after a deliberate runtime change, with no rounding and no headroom; the
+durable who/measurement/amount/record rule is CONTRIBUTING.md §20 ("Size
+discipline is enforced by build-time gates — a budget is the measured final
+size"), and the dated before/after for each move lives beside `SIZE_BUDGETS`.
+Sizes are not typed here: the table below is rendered
+from the committed metrics report, and `zig build drift` compares it
+byte-for-byte.
 
 <!-- BUNDLE-TABLE: checked against scripts/bundle.cjs by `zig build drift` -->
 
-| Bundle | Subpath | Profile | Size (gz) | Budget |
-| ------ | ------- | ------- | --------- | ------ |
-| `viewer.mjs` | `pngine` (browser), `pngine/viewer` | Lean production viewer; embedded-executor payloads only, worker inlined | 102.8 KB (31.9) | 105284 |
-| `dev.mjs` | `pngine/dev` | Full-feature browser API: shared `pngine.wasm` fallback, prefetch, diagnostics | 108.6 KB (33.9) | 111186 |
-| `core.mjs` | `pngine/core` | Low-level runtime API (dispatcher only), no main-thread wrapper | 66.6 KB (19.8) | 68316 |
-| `executor.mjs` | `pngine/executor` | Executor helpers — `parsePayload`, `createExecutor`, imports | 2.8 KB (1.3) | 2861 |
-| `mini.mjs` | `pngine/mini` | Flat pNGf main-thread player, with the Sointu audio worklet | 7.1 KB (3.3) | 7300 |
-| `mini-no-audio.mjs` | `pngine/mini-no-audio` | `mini.js` built with `AUDIO=false` — the audio path is DCE'd, not branched around | 6.4 KB (3.0) | 6600 |
-| `index.mjs` / `index.cjs` | `pngine` (node) | Generated stubs; every export throws "browser only" | 3.2 KB / 3.0 KB | — |
-| `*.d.ts` | `types` per subpath | Hand-authored type text emitted by `writeTypeDefs()` | — | — |
+| Bundle | Subpath | Profile | Budget |
+| ------ | ------- | ------- | ------ |
+| `viewer.mjs` | `pngine` (browser), `pngine/viewer` | Lean production viewer; embedded-executor payloads only, worker inlined | 145385 |
+| `dev.mjs` | `pngine/dev` | Full-feature browser API: shared `pngine.wasm` fallback, prefetch, diagnostics | 151293 |
+| `core.mjs` | `pngine/core` | Low-level runtime API (dispatcher only), no main-thread wrapper | 96615 |
+| `executor.mjs` | `pngine/executor` | Executor helpers — `parsePayload`, `createExecutor`, imports | 2861 |
+| `mini.mjs` | `pngine/mini` | Flat pNGf main-thread player, with the Sointu audio worklet | 7766 |
+| `mini-no-audio.mjs` | `pngine/mini-no-audio` | `mini.js` built with `AUDIO=false` — the audio path is DCE'd, not branched around | 7071 |
+| `index.mjs` / `index.cjs` | `pngine` (node) | Generated stubs; every export throws "browser only" | — |
+| `*.d.ts` | `types` per subpath | Hand-authored type text emitted by `writeTypeDefs()` | — |
+
+<!-- METRICS:runtimes -->
+| File | Raw | Gzip |
+| --- | --- | --- |
+| `viewer.mjs` | 136,282 B | 41.4 KB |
+| `dev.mjs` | 142,187 B | 43.2 KB |
+| `core.mjs` | 96,615 B | 28.4 KB |
+| `executor.mjs` | 2,861 B | 1.3 KB |
+| `mini.mjs` | 7,264 B | 3.3 KB |
+| `mini-no-audio.mjs` | 6,576 B | 3.0 KB |
+<!-- /METRICS:runtimes -->
 
 `exports` is the package's real surface: a bundle without an `exports` subpath
 is reachable by nobody (`exports` blocks deep imports with
@@ -252,6 +303,25 @@ Release.
 ./npm/publish.sh --publish   # publish, from a terminal: platform packages first, then pngine
 ./npm/publish.sh             # both in one run
 ```
+
+The gate block runs `zig build drift` and `zig build test` with
+`-Dgpu-native=false`. The VGPU gallery, discoverability and performance fact
+tables are generated from the GPU-less CLI those cross-compiled binaries ship,
+and `zig build test` depends on `drift`, so a macOS host with the vendored
+`vendor/wgpu-native` library would otherwise fail the gate on a fact-probe
+mismatch. The render gates still use the host backend when that library is
+present.
+
+**Release checklist — accepted feature costs.** Before `--publish`, confirm
+that every runtime profile whose budget moved since the previous release has
+its accepted cost record in the owning plan: exact final raw and Node-`gzipSync`
+sizes, the measured structural alternative, the user-visible purchase, the
+remaining unsupported behavior, and the compatibility/hardware evidence. The
+cap in `npm/pngine/scripts/bundle.cjs` must be the exact measured final raw
+size, with no rounding or headroom. A green cap or a regenerated size table is
+not that record. The standing rule is CONTRIBUTING.md §20's
+[“Feature-cost acceptance”](../CONTRIBUTING.md#feature-cost-acceptance)
+subsection.
 
 What it refuses, and why:
 

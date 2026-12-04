@@ -1,0 +1,124 @@
+▶ agent smoke eval
+  ✖ passes against the staged package docs with every assertion named (55.86032ms)
+  ✖ goes red when the guide's documented program stops compiling (53.067262ms)
+  ✖ goes red when the reference's (pass …) uniform rule is broken (58.176228ms)
+  ✖ goes red when a required staged document is missing (53.638277ms)
+✖ agent smoke eval (223.287073ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 0
+ℹ fail 4
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 319.069851
+
+✖ failing tests:
+
+test at tests/npm/agent-smoke-eval.test.js:73:3
+✖ passes against the staged package docs with every assertion named (55.86032ms)
+  AssertionError [ERR_ASSERTION]: 
+  node:internal/modules/cjs/loader:1595
+    throw err;
+    ^
+  
+  Error: Cannot find module '/home/agent/worktrees/pngine50/pngine/scripts/agent-evals.mjs'
+      at Module._resolveFilename (node:internal/modules/cjs/loader:1591:15)
+      at wrapResolveFilename (node:internal/modules/cjs/loader:1145:27)
+      at defaultResolveImplForCJSLoading (node:internal/modules/cjs/loader:1169:10)
+      at resolveForCJSWithHooks (node:internal/modules/cjs/loader:1196:12)
+      at Module._load (node:internal/modules/cjs/loader:1368:5)
+      at wrapModuleLoad (node:internal/modules/cjs/loader:261:19)
+      at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:171:5)
+      at node:internal/main/run_main_module:33:47 {
+    code: 'MODULE_NOT_FOUND',
+    requireStack: []
+  }
+  
+  Node.js v26.10.0
+  
+  
+  1 !== 0
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/agent-smoke-eval.test.js:75:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at node:internal/test_runner/test:1903:71
+      at node:internal/per_context/primordials:505:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:479:3)
+      at node:internal/per_context/primordials:505:9
+      at Array.map (<anonymous>) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 1,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/agent-smoke-eval.test.js:83:3
+✖ goes red when the guide's documented program stops compiling (53.067262ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^FAIL doc-program-validates\b/m. Input:
+  
+  ''
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/agent-smoke-eval.test.js:98:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: /^FAIL doc-program-validates\b/m,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/npm/agent-smoke-eval.test.js:102:3
+✖ goes red when the reference's (pass …) uniform rule is broken (58.176228ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^FAIL reference-pass-sugar\b/m. Input:
+  
+  ''
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/agent-smoke-eval.test.js:115:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: /^FAIL reference-pass-sugar\b/m,
+    operator: 'match',
+    diff: 'simple'
+  }
+
+test at tests/npm/agent-smoke-eval.test.js:118:3
+✖ goes red when a required staged document is missing (53.638277ms)
+  AssertionError [ERR_ASSERTION]: The input did not match the regular expression /^FAIL staged-docs\b/m. Input:
+  
+  ''
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/agent-smoke-eval.test.js:124:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '',
+    expected: /^FAIL staged-docs\b/m,
+    operator: 'match',
+    diff: 'simple'
+  }

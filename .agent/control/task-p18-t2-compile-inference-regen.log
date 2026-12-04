@@ -1,0 +1,2 @@
+compile-inference: valid=230 docs/1248288 B, invalid=362 docs; buffers=430 (explicit size 329, data 87), bind-groups=378 (layout-less 28), vertex-buffers=82/173 attributes, auto-pipelines=321/329, candidates=33 docs/39 slots; twins=21
+wrote tests/fixtures/vgpu-compile-inference-v1.json

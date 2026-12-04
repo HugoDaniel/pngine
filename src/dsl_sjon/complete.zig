@@ -29,7 +29,10 @@ pub const executor = @import("executor");
 
 pub const Compiler = @import("Compiler.zig").Compiler;
 pub const Emitter = @import("Emitter.zig").Emitter;
+pub const manifest_src = @import("Compiler.zig").manifest_src;
 pub const hooks = @import("hooks.zig");
+pub const identity = @import("identity.zig");
+pub const values = @import("values.zig");
 
 // ============================================================================
 // Tests — force discovery of every skeleton file's tests.

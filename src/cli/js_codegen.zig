@@ -25,6 +25,7 @@ const format = pngine.format;
 const descriptors = pngine.types.descriptors;
 const texture_layout = pngine.types.texture_layout;
 const opcodes = pngine.opcodes;
+const capabilities = pngine.capabilities;
 const mock_gpu = pngine.mock_gpu;
 const MockGPU = mock_gpu.MockGPU;
 const Call = mock_gpu.Call;
@@ -85,6 +86,12 @@ pub const Diag = struct {
     /// Which captured call, for a message that can be acted on. The call log has
     /// no source spans, so the index is the only locator there is.
     unsupported_index: ?usize = null,
+    /// The registry requirement this refusal enforces: the command's own row,
+    /// `frame.controls` for a guard pre-check, or
+    /// `queue.write-texture-dynamic-extent` for the two extent arms (the
+    /// explicit-`:size` row is `queue.write-texture`). render.zig prints it as
+    /// the stable suffix.
+    requirement: ?[]const u8 = null,
 };
 
 /// Which resources the frame calls actually reach — the dead-code-elimination
@@ -455,6 +462,9 @@ pub fn findSplitIndex(calls: []const Call, diag: *Diag) CodegenError!usize {
         diag.unsupported = calls[i].call_type;
         diag.unsupported_index = i;
         diag.unsupported_feature = "a resource created after the frame's first pass command";
+        // The refusal is about the resource this create command would create,
+        // so its requirement is the create command's own row.
+        diag.requirement = capabilities.requirementIdForOpcodeName(@tagName(calls[i].call_type));
         return CodegenError.UnsupportedByHtml;
     }
 
@@ -886,9 +896,9 @@ fn emitInitSection(
     std.debug.assert(analysis.split_idx <= calls.len);
     var pass_idx: u16 = 0;
     var submit_start: u16 = 0;
-    for (calls[0..analysis.split_idx]) |call| {
+    for (calls[0..analysis.split_idx], 0..) |call, i| {
         if (!analysis.usage.isLive(call)) continue;
-        try emitCall(gpa, out, call, module, calls, &pass_idx, &submit_start, &analysis.pipeline_formats, diag);
+        try emitCall(gpa, out, call, module, calls, i, &pass_idx, &submit_start, &analysis.pipeline_formats, diag);
     }
 }
 
@@ -923,8 +933,8 @@ fn emitFrameSection(
 
     var pass_idx: u16 = 0;
     var submit_start: u16 = 0;
-    for (calls[analysis.split_idx..]) |call| {
-        try emitCall(gpa, out, call, module, calls, &pass_idx, &submit_start, &analysis.pipeline_formats, diag);
+    for (calls[analysis.split_idx..], 0..) |call, i| {
+        try emitCall(gpa, out, call, module, calls, analysis.split_idx + i, &pass_idx, &submit_start, &analysis.pipeline_formats, diag);
     }
 }
 
@@ -974,6 +984,15 @@ pub fn generate(
         return CodegenError.InvalidBytecode;
     };
     defer module.deinit(gpa);
+
+    // The device-limits table is frontend-only payload input: deserialize
+    // validates its shape but not that each name id is inside the string
+    // table, and `StringTable.get` asserts. `inspect` reports the corrupt
+    // table as `document.empty`; this writer cannot emit a `requiredLimits`
+    // key it cannot name, so it refuses the payload instead of aborting.
+    for (module.limits.entries.items) |entry| {
+        if (entry.name_string_id >= module.strings.count()) return CodegenError.InvalidBytecode;
+    }
 
     // Execute bytecode with MockGPU to capture call sequence
     var gpu: MockGPU = .empty;
@@ -1158,9 +1177,10 @@ fn familyOf(t: CallType) Family {
         .resolve_query_set,
         // The declared controls (frame program §7.1). The single-file player
         // has no control table to read, so a write of them is functionality
-        // it cannot express — the same refusal mini gives the call, and the
-        // per-call shape of the §9 rule that a guarded payload refuses --html
-        // outright once the exporter check lands.
+        // it cannot express — the same refusal mini gives the call. The
+        // exporter also refuses a guarded payload outright before codegen
+        // (render.zig's exportHtml, §9); this arm is what remains for an
+        // unguarded payload that still writes controls.
         .write_controls,
         => .unsupported,
     };
@@ -1174,6 +1194,7 @@ fn emitCall(
     call: Call,
     module: *const format.Module,
     calls: []const Call,
+    call_index: usize,
     pass_idx: *u16,
     submit_start: *u16,
     pipeline_formats: *const std.AutoHashMapUnmanaged(u16, []const u8),
@@ -1183,10 +1204,13 @@ fn emitCall(
     switch (familyOf(call.call_type)) {
         .resource => try emitResourceCall(gpa, out, call, module, pipeline_formats),
         .pass => try emitPassCall(gpa, out, call, pass_idx),
-        .queue => try emitQueueCall(gpa, out, call, module, calls, pass_idx, submit_start, diag),
+        .queue => try emitQueueCall(gpa, out, call, module, calls, call_index, pass_idx, submit_start, diag),
         .wasm => try emitWasmCall(gpa, out, call, module),
         .unsupported => {
             diag.unsupported = call.call_type;
+            // The generic sentence names the command itself, not a position, so
+            // it sets no locator (the positional arms set `unsupported_index`).
+            diag.requirement = capabilities.requirementIdForOpcodeName(@tagName(call.call_type));
             return CodegenError.UnsupportedByHtml;
         },
     }
@@ -1529,6 +1553,7 @@ fn resolveCopyExtent(
         // of emitting an undefined/zero size WebGPU would reject at runtime.
         diag.unsupported = .write_texture;
         diag.unsupported_feature = "a write-texture with no explicit :size on a texture whose extent is only known at execution";
+        // no-requirement: emitWriteTexture's catch attributes both extent refusals to queue.write-texture-dynamic-extent.
         return CodegenError.UnsupportedByHtml;
     };
     return switch (texture_layout.calculateWrite(descriptor, write, data_len)) {
@@ -1536,6 +1561,7 @@ fn resolveCopyExtent(
         .refuse => {
             diag.unsupported = .write_texture;
             diag.unsupported_feature = "a write-texture layout the --html page cannot resolve";
+            // no-requirement: emitWriteTexture's catch attributes both extent refusals to queue.write-texture-dynamic-extent.
             return CodegenError.UnsupportedByHtml;
         },
     };
@@ -1552,12 +1578,23 @@ fn emitWriteTexture(
     call: Call,
     module: *const format.Module,
     calls: []const Call,
+    call_index: usize,
     diag: *Diag,
 ) !void {
     std.debug.assert(call.call_type == .write_texture);
     const p = call.params.write_texture;
     const data = module.data.get(@enumFromInt(p.data_id));
-    const extent = try resolveCopyExtent(p.write, p.texture_id, @intCast(data.len), calls, module, diag);
+    // Both extent refusals name this call; the locator is set here rather than
+    // inside the calculator, which knows the write but not its position.
+    const extent = resolveCopyExtent(p.write, p.texture_id, @intCast(data.len), calls, module, diag) catch |err| {
+        if (err == error.UnsupportedByHtml) {
+            diag.unsupported_index = call_index;
+            // The two extent refusals share one row; attributing them here
+            // keeps the requirement beside the call index the diagnostic names.
+            diag.requirement = capabilities.REQUIREMENTS[capabilities.write_texture_dynamic_extent_index].id;
+        }
+        return err;
+    };
     const aspect = switch (p.write.aspect) {
         .all => "all",
         .stencil_only => "stencil-only",
@@ -1565,6 +1602,8 @@ fn emitWriteTexture(
         _ => {
             diag.unsupported = .write_texture;
             diag.unsupported_feature = "a write-texture with an unknown texture aspect";
+            diag.unsupported_index = call_index;
+            diag.requirement = capabilities.requirementIdForOpcodeName("write_texture");
             return CodegenError.UnsupportedByHtml;
         },
     };
@@ -1612,6 +1651,7 @@ fn emitQueueCall(
     call: Call,
     module: *const format.Module,
     calls: []const Call,
+    call_index: usize,
     pass_idx: *u16,
     submit_start: *u16,
     diag: *Diag,
@@ -1651,7 +1691,7 @@ fn emitQueueCall(
                 try out.appendSlice(gpa, "]));");
             }
         },
-        .write_texture => try emitWriteTexture(gpa, out, call, module, calls, diag),
+        .write_texture => try emitWriteTexture(gpa, out, call, module, calls, call_index, diag),
         else => unreachable, // familyOf routes every other tag elsewhere
     }
 }

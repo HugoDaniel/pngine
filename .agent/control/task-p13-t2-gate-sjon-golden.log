@@ -1,0 +1,22 @@
+test-sjon-golden
++- run test sjon-golden w
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'u' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'stepParams' (@group(0) @binding(1)) in module 'sortCode' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+
+warning: binding 'info' (@group(0) @binding(0)) in module 'code' is bound to more than 8 distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first 8, so setUniform()/qualified names for the rest are absent
+failed command: /var/tmp/zigcache-pngine/o/61da31881d1145d64f7bcf8c5161bff7/sjon-golden --cache-dir=/var/tmp/zigcache-pngine --seed=0xfc3518ac --listen=-
+

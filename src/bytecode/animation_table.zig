@@ -192,6 +192,56 @@ pub const AnimationTable = struct {
     }
 };
 
+/// The exact number of bytes the serialized animation table occupies at the
+/// start of `data`, or null when the table is truncated (the reader's
+/// tolerant-empty rule). Malformed varints/enums are typed errors. Used to
+/// locate an additive section appended after this one.
+pub fn serializedLength(data: []const u8) error{InvalidAnimationTable}!?usize {
+    if (data.len == 0) return 0;
+    var pos: usize = 0;
+    const flags = data[pos];
+    pos += 1;
+    if (flags & 1 == 0) return pos;
+
+    if (pos >= data.len) return null;
+    const name = opcodes.decode_varint_safe(data[pos..]);
+    if (name.len == 0) return null;
+    pos += name.len;
+
+    if (pos + 4 > data.len) return null;
+    pos += 4;
+
+    if (pos >= data.len) return null;
+    const behavior = std.enums.fromInt(EndBehavior, data[pos]) orelse return error.InvalidAnimationTable;
+    _ = behavior;
+    pos += 1;
+
+    if (pos >= data.len) return null;
+    const count_result = opcodes.decode_varint_safe(data[pos..]);
+    if (count_result.len == 0) return null;
+    pos += count_result.len;
+    const scene_count: usize = @min(count_result.value, MAX_SCENES);
+
+    for (0..scene_count) |_| {
+        if (pos >= data.len) return null;
+        const id = opcodes.decode_varint_safe(data[pos..]);
+        if (id.len == 0) return null;
+        pos += id.len;
+
+        if (pos >= data.len) return null;
+        const frame = opcodes.decode_varint_safe(data[pos..]);
+        if (frame.len == 0) return null;
+        pos += frame.len;
+
+        if (pos + 4 > data.len) return null;
+        pos += 4;
+        if (pos + 4 > data.len) return null;
+        pos += 4;
+    }
+
+    return pos;
+}
+
 /// Deserialize animation table from bytes.
 pub fn deserialize(gpa: Allocator, data: []const u8) !AnimationTable {
     if (data.len == 0) return AnimationTable.empty;

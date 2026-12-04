@@ -1,0 +1,28 @@
+; Invalid: `:auto-uniforms` on a group whose `:layout` names an explicit
+; `(bind-group-layout …)`.
+;
+; An explicit BGL IS the binding set: there is no reflected pipeline reach to
+; synthesize from, and deriving entries beside it would silently overrule the
+; authored layout. The group must either drop the key and write its entries or
+; name a pipeline instead.
+
+(shader-module :name code :code """
+@group(0) @binding(0) var<uniform> cam: vec4f;
+
+@compute @workgroup_size(1) fn main() {
+  if (cam.x > 1000.0) { return; }
+}
+""")
+
+(buffer :name camBuf :size 16 :usage [uniform copy-dst])
+
+(bind-group-layout :name bgl
+  (entry :binding 0 :visibility [compute] (buffer :type uniform)))
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :layout bgl :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

@@ -1,0 +1,37 @@
+; VGPU-08 Slice B — one slot reached by BOTH stages of one module.
+;
+; `cam` at @group(0) @binding(0) is read by the vertex entry (`cam.m`) and by
+; the fragment entry (`cam.m[0]`). The plan gathers the same (module, group,
+; binding) fact once per stage; it must aggregate to ONE slot, synthesize ONE
+; buffer, and mark it for the join:
+;
+;   (buffer :name auto_uniforms__g0_b0 :size 64 :usage [uniform copy-dst])
+;
+; The hand twin (examples/inferred_uniforms_two_stages_hand.sjon) declares it
+; once. The two compile to the same payload byte for byte: the second stage's
+; contribution does not duplicate the buffer or its entry, and the join sees
+; one destination, not two.
+
+(shader-module :name code :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
+  return cam.m * vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return cam.m[0]; }
+""")
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

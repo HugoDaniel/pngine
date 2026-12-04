@@ -1,0 +1,55 @@
+{
+  "command": "node .agent/control/task-p15-t2-page-probe.mjs",
+  "url": "http://127.0.0.1:5181/gallery.html",
+  "server": [
+    "VITE v7.3.7  ready in 338 ms",
+    "",
+    "  ➜  Local:   http://127.0.0.1:5181/"
+  ],
+  "browserConsole": [
+    "debug: [vite] connecting...",
+    "debug: [vite] connected."
+  ],
+  "pageErrors": [],
+  "badResponses": [],
+  "checks": {
+    "coverage sentence is the index sentence": true,
+    "entries count equals index documents": true,
+    "summary names all three counts": true,
+    "one image per committed entry": true,
+    "all committed images loaded": true,
+    "no broken image": true,
+    "one unavailable label per unavailable entry": true,
+    "unavailable entries have no image": true,
+    "one capability badge per surface per entry": true,
+    "every entry has a Controls label": true,
+    "no page errors": true,
+    "no failed responses": true
+  },
+  "observed": {
+    "coverage": "real renders available for 76 of 228 documents; the rest show their payload facts without a picture",
+    "summary": "228 entries · 76 committed real renders · 152 unavailable",
+    "title": "PNGine example gallery — measured facts",
+    "entries": 228,
+    "entriesWithImage": 76,
+    "images": 76,
+    "loadedImages": 76,
+    "brokenImages": [],
+    "unavailable": 152,
+    "unavailableText": "Thumbnail unavailable — no committed real render or sample poster for this document. The payload facts above are all this entry has.",
+    "firstEntryText": "alpha_to_coverage\n\nexamples/alpha_to_coverage.sjon\n\nSOURCE\n6,025 B\nPAYLOAD\n3,890 B\nPIPELINES\n2\nSHADERS\n1\n\nsha256 dc38fea08c98c378a949308a7d569b65ddcf7b9a69080ae7db6cf289c4b3564d\n\nviewer supported\ndev supported\ncore supported\nmini refused\nhtml refused\nplay supported\ninspect supported\nnative supported\nnode refused\n\nReflected uniforms: 4: aspect, canvasH, canvasW, time\n\nControls: none\n\nSource WGSL: available · Assembled WGSL: available\n\nThumbnail unavailable — no committed real render or sample poster for this document. The payload facts above are all this entry has.",
+    "firstEntryImage": null,
+    "capabilityBadges": 2052,
+    "controlsLabels": 228,
+    "unavailableWithoutImage": 152
+  },
+  "expected": {
+    "documents": 228,
+    "committed": 76,
+    "unavailable": 152,
+    "surfaces": 9,
+    "coverage": "real renders available for 76 of 228 documents; the rest show their payload facts without a picture"
+  },
+  "screenshot": "/home/agent/worktrees/pngine50/pngine/.agent/control/task-p15-t2-gallery-page.png",
+  "pixelClaim": "none — only HTTP load + naturalWidth > 0"
+}

@@ -210,6 +210,146 @@ precedent, and it is why the payload grew without an ABI version bump. The
 `has_guards` bit also selects PNGB version 1 for an executor-less payload
 (rule 6); a payload with an embedded executor stays version 0.
 
+**The payload can carry host-only uniform identities.** Header flag bit 8
+(`has_uniform_identity`) marks a block in the **uniform-table section's tail**,
+after the last legacy name block (texture names when present, else control
+names, buffer names, or the bindings themselves). Its start is the cursor the
+legacy uniform parser already has after its known blocks — no animation/limits
+walker and no new header offset. It exists so a host can route a write by
+`<buffer>:<path>` without guessing; the shipping executor never reads it, and a
+pre-block reader stops at the last count it knows and ignores the unknown tail.
+Its own declared length bounds it, so an unknown suffix after it is ignored.
+
+```
+Header (12 bytes)
+  magic "PNID" (4) | version u8 = 1 | flags u8 = 0
+  row_count u16 LE | section_length u32 LE
+Rows (43 bytes each, fixed, sorted by derived qualified name)
+  buffer_id u32 | group u8 | binding u8
+  pool_tag u8 (0 none, 1 pooled) | pool_count u8
+  buffer_name u16 | module u16 | binding_variable u16 | path u16
+                                         (ids into the MAIN string table)
+  offset u32 | size u32 | slice_offset u32 | slice_size u32
+  layout_signature u64
+  uniform_type u8 (the legacy UniformType encoding) | elem_count u8
+  lowerer u8 (0 authored, 1 pass_hook, 2 mips_hook, 3 unknown_hook, 4 import)
+```
+
+Names are **main-string-table ids**, not a section-local pool: the compiler
+interns any missing identity name after every legacy name, so existing string
+ids and legacy records never renumber. `qualified_name` (`<buffer>:<path>`) and
+`legacy_name` (`<path>`) are derived, never stored. An empty table writes zero
+bytes and leaves bit 8 clear, so a document with no reflected uniforms is
+byte-identical to pre-block output. `format.parse` exposes the block as an
+optional `offset+length` without copying; `format.parseIdentitySection` decodes
+the rows through the payload's string table or returns a typed error. Museum
+payloads (flag clear) keep parsing through the unchanged paths.
+
+Two rows may share one canonical name. The wire keeps **both row offsets** (a
+duplicate is not collapsed to one); the conflict **kind is derived from the
+pair by the reader with the compiler's ladder**, never carried on the wire —
+`sliced_binding` when the slice offsets/sizes differ, `different_range` when
+the physical offset or size differs, `incompatible_layout` when the leaf's
+uniform type or element count differs, and `different_destination` when the
+buffer id differs. Agreement on all of those is ONE destination: module,
+binding variable, group/binding slot, pool tag, lowerer and `layout_signature`
+are provenance, and the compiler deduplicates such a pair. A payload from an
+older build that still carries the second row is read as the first
+declaration's destination, exactly as today's compiler would have written it.
+An older build can retain more than two rows for one name, so the reader folds
+EVERY later row against the first: a leaf-equal repeat is ignored, and the
+first physically disagreeing row is retained as the pair. A genuine conflict
+on a third row therefore cannot hide behind an earlier provenance repeat.
+It stays derived because the ruled **43-byte row has no spare field** for it
+and adding one would change the budget's arithmetic. A reader that cannot
+derive a kind because the leaf facts agree has one destination, not a
+choose-between; when they disagree it has both sides and must not guess which
+row wins.
+
+**The payload can also carry general host layouts.** Header flag bit 9
+(`has_layout_block`) marks a second block in the **uniform-table section's
+tail, immediately after the identity block when present**. Its start is the
+identity block's declared end, or the legacy uniform parser's cursor when bit 8
+is clear; its own declared length bounds it. It is **host-only**: the shipping
+executor never reads the uniform table, and a pre-block reader stops at the
+last count it knows and ignores the unknown tail. A payload with no reflected
+buffer binding writes zero bytes and leaves bit 9 clear, so it is byte-identical
+to pre-block output.
+
+The encoding was selected by measurement, not a threshold: over the complete
+real example corpus (215 documents, 410 binding roots, 1,745 type instances),
+the full instance tree came to 97,428 B and the deduplicated type-node table to
+**58,144 B**; the type-node table wins by 39,284 B, including 39,366 B saved by
+interning across 127 documents with repeated shapes. The type-node figure is
+the actually emitted block, not a re-serialization; an empty block is zero
+bytes. Both candidates, both corpora and the exact rule are in
+`tests/fixtures/layout/block-sizes.json`
+(schema 2); the reasoning is in
+`docs/plans/vgpu/06-general-layout-packing.md`.
+
+```
+Header (16 bytes)
+  magic "PNLB" (4) | version u8 = 1 | flags u8 = 0
+  type_count u16 | leaf_count u16 | binding_count u16 | section_length u32
+Type node (36 bytes, fixed; deduplicated by shape + typeName + attributes)
+  kind u8 | scalar_kind u8 | flags u8 (bit 0 runtimeSized) | width u8
+  member_count u16 | type_name_id u16
+  size u32 | align u32 | stride u32 (0 none) | count u32 (0 none)
+  columns u8 | rows u8 | attribute_align u16 (0 none) | attribute_size u32 (0 none)
+  element_type u16 (0xFFFF none) | first_member u16 (0xFFFF none)
+Member (8 bytes each)
+  name_id u16 | type_node u16 | offset u32 (relative to the parent struct)
+Leaf (8 bytes each)
+  binding_index u16 | type_node u16 | offset u32 (absolute from the binding start)
+Binding (12 bytes each)
+  module_id u16 | variable_id u16 | group u8 | binding u8
+  address_space u8 (0 uniform, 1 storage, 2 handle/unknown) | reserved u8
+  root_type u16 | reserved u16
+Names: count u16, then [length u16][UTF-8 bytes]
+```
+
+Names are **block-local**, so the block is self-contained and never renumbers
+the payload's main string table. `kind` values are scalar/vector/matrix/struct/
+array/atomic/unsupported; `scalar_kind` is none/f32/i32/u32/f16. An **unknown
+kind tag is retained and reported as `unsupported` for its path/subtree, never
+f32**; known sibling paths remain usable, and the raw tag survives a
+parse→serialize round trip. An **unknown block version** is an explicit
+`unsupported-version` result, never "absent". Every table is count- and
+length-bounded: a member past its parent, a misaligned member, a dangling node
+index, a duplicate member path, a duplicate binding, a cycle, a depth past 64,
+a declared length past the section, and a truncated table are typed refusals.
+The parser also proves each type node's natural shape, member order/alignment/
+extent and `@align`/`@size` restatements once at decode, so a block that parses
+valid is already the validated tree the packer consumes; a host that builds a
+layout object itself must still use the public validating entry.
+Nonzero reserved bytes (the header flags byte and both binding reserved fields)
+and malformed UTF-8 in a name are also malformed: the readers reject rather
+than accepting them and serializing different bytes, so a parse→serialize
+round trip is byte-identical for every accepted block.
+A storage struct that ends in a runtime-sized array has `size 0`; that is a
+valid metadata shape (the array member carries `runtimeSized`), and the host
+keeps using `writeBuffer` for it rather than pretending it has a whole-value
+write.
+
+**Binding-root offset is zero.** The binding row carries no root offset: the
+root begins at the binding's physical base. Every other instance position is
+derived from member offsets and array strides, and the parser validates the
+derivation (members aligned and inside their parents; every leaf row's absolute
+offset equals the traversal-computed offset). A host adds the identity row's
+`slice_offset` (and the GPU binding's own base) to get the physical address; no
+layout fact needs a per-instance root offset that the wire omits.
+
+`format.parse` exposes the block as an optional `offset+length`
+without copying; `format.parseLayoutBlock` decodes the typed tables. The JS
+reader is `npm/pngine/src/layout-block.js`. Since VGPU-06 Task 4 the viewer,
+worker and core profiles install it through `layout-runtime.js`;
+`setUniform` packs every non-control write through the block's type node when
+the flag is set, and a pre-block payload keeps the legacy converter. A path the
+block reports unsupported refuses with that code, and a torn block refuses
+rather than falling back to legacy records. Direct `createCommandDispatcher`
+hosts install it with `setUniformLayouts(createUniformLayouts(bytecode,
+parseUniformTable(bytecode).layout))`.
+
 ## 5. Command-buffer wire format
 
 All integers little-endian. Pointers are u32 offsets into the executor's

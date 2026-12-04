@@ -1,0 +1,1157 @@
+{
+  "schema": "pngine-package-content-v1",
+  "name": "pngine",
+  "version": "4.5.0",
+  "docs": [
+    {
+      "source": "docs/sjon-reference.md",
+      "path": "docs/sjon-reference.md",
+      "title": "SJON syntax reference",
+      "topics": [
+        "reference",
+        "schema",
+        "sjon"
+      ],
+      "bytes": 200311,
+      "sha256": "be57ef1092d55d450db68095d9ab731aee064d537be142d109214788c4b591c0"
+    },
+    {
+      "source": "docs/architecture.md",
+      "path": "docs/architecture.md",
+      "title": "PNGine architecture",
+      "topics": [
+        "architecture",
+        "engine"
+      ],
+      "bytes": 72632,
+      "sha256": "422bf9cdafd2ab612675f8add853a5ce737f984bcbe7b18c9411509b3e2b2368"
+    },
+    {
+      "source": "docs/abi.md",
+      "path": "docs/abi.md",
+      "title": "Executor WASM ABI",
+      "topics": [
+        "abi",
+        "executor",
+        "wasm"
+      ],
+      "bytes": 54786,
+      "sha256": "d3ffd7504b3da6abdb1d6ff83c7629a6dc3ef06c7745a7608b20d8ef938077dc"
+    },
+    {
+      "source": "docs/capabilities.md",
+      "path": "docs/capabilities.md",
+      "title": "Surface capabilities",
+      "topics": [
+        "capabilities",
+        "surfaces"
+      ],
+      "bytes": 46233,
+      "sha256": "c35d35b1a97155aa6f03f8215a4104a0a803df82000ed6509c13b969112a4ff7"
+    },
+    {
+      "source": "docs/typescript.md",
+      "path": "docs/typescript.md",
+      "title": "TypeScript host declarations",
+      "topics": [
+        "api",
+        "types",
+        "typescript"
+      ],
+      "bytes": 17580,
+      "sha256": "85755845c27bdd831fb0aa06d69c8b78a5bb7b8c376bc2d46ab9f58acfeda940"
+    },
+    {
+      "source": "docs/wgsl-packages.md",
+      "path": "docs/wgsl-packages.md",
+      "title": "Plain-WGSL packages",
+      "topics": [
+        "packages",
+        "resolver",
+        "wgsl"
+      ],
+      "bytes": 16100,
+      "sha256": "df219de4170943a9299130614ef4619f4aa25cd33ae7b54775a684ccb7034d9a"
+    },
+    {
+      "source": "docs/debugging.md",
+      "path": "docs/debugging.md",
+      "title": "Debugging by symptom",
+      "topics": [
+        "debugging",
+        "diagnostics",
+        "inspect"
+      ],
+      "bytes": 17825,
+      "sha256": "078907bdfb3df8c857bbb04a8914f79c96940429ae388367c05eebaad1b059a1"
+    },
+    {
+      "source": "docs/adaptive-quality.md",
+      "path": "docs/adaptive-quality.md",
+      "title": "Adaptive quality",
+      "topics": [
+        "adaptive",
+        "controls",
+        "quality"
+      ],
+      "bytes": 11474,
+      "sha256": "4f2eea976abc47ee8f4d90a730ad34ae5b61ab584d29403ca5da99c615eff902"
+    },
+    {
+      "source": "docs/agents.md",
+      "path": "docs/agents.md",
+      "title": "Guide for coding agents",
+      "topics": [
+        "agent",
+        "examples",
+        "workflow"
+      ],
+      "bytes": 10839,
+      "sha256": "1aa34a723449f900c5b6937e0e82f246b8c96c22a3d31687f21efdc8633bb094"
+    },
+    {
+      "source": "docs/verify.md",
+      "path": "docs/verify.md",
+      "title": "Verification suites",
+      "topics": [
+        "suites",
+        "verification",
+        "verify"
+      ],
+      "bytes": 13111,
+      "sha256": "84b0a1abcdb4ad4076807c490aafdd3584f49586012afc2453540c2dcedc7cf9"
+    },
+    {
+      "source": "docs/measuring.md",
+      "path": "docs/measuring.md",
+      "title": "Measuring PNGine",
+      "topics": [
+        "measuring",
+        "metrics"
+      ],
+      "bytes": 6947,
+      "sha256": "4f5f1224d7b43065a4d543d735a97a9cc3984b9a099749e62d852c5a5a41b38a"
+    },
+    {
+      "source": "docs/payload-kinds.md",
+      "path": "docs/payload-kinds.md",
+      "title": "Payload kinds",
+      "topics": [
+        "kinds",
+        "payloads",
+        "registry"
+      ],
+      "bytes": 7122,
+      "sha256": "bc6b154df6c899a80251ec0522fd435449ac0ff3503c6011f0294849ab995a9b"
+    },
+    {
+      "source": "docs/llms.txt",
+      "path": "llms.txt",
+      "title": "LLM guide",
+      "topics": [
+        "agent",
+        "guide",
+        "llms"
+      ],
+      "bytes": 29967,
+      "sha256": "fb3f7d592b8c50ce6ccc4c5c1b7d27cf311e3eb00494ffb491d7718fcd5288b0"
+    }
+  ],
+  "examples": [
+    {
+      "id": "simple_triangle",
+      "summary": "The smallest core triangle",
+      "topics": [
+        "beginner",
+        "render",
+        "triangle"
+      ],
+      "entry": "examples/simple_triangle.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": true,
+          "refusals": []
+        },
+        "html": {
+          "supported": true,
+          "refusals": []
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "reference-only",
+        "reference": {
+          "kind": "render-snapshot",
+          "path": "tests/zig/render/snapshots/simple_triangle.png",
+          "sha256": "a139a2ccf005add921a332fbaeaa14643f28172222ad74b9a98c282401f57ba5",
+          "width": 256,
+          "height": 256
+        }
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 631,
+          "sha256": "d5fe8dc8bcf0ec7a9cbe947678c86a71abc51cc371c8f73f64b973211d8b8433"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 1,
+        "uniforms": {
+          "count": 0,
+          "names": []
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/simple_triangle.sjon",
+          "path": "examples/simple_triangle.sjon",
+          "bytes": 1032,
+          "sha256": "80768deab7895573bece677058808949266f2f711bbcc60a7dde5df70aa04f48"
+        }
+      ]
+    },
+    {
+      "id": "pass_shader_art",
+      "summary": "A minimal time-driven fullscreen pass",
+      "topics": [
+        "fullscreen",
+        "pass",
+        "time"
+      ],
+      "entry": "examples/pass_shader_art.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "flat.zig refuses create_sampler (pNGf has no decoder arm)"
+          ]
+        },
+        "html": {
+          "supported": true,
+          "refusals": []
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "reference-only",
+        "reference": {
+          "kind": "render-snapshot",
+          "path": "tests/zig/render/snapshots/pass_shader_art.png",
+          "sha256": "784185a28882f49fe8ac0e87a7096f7a04182241d168042f1b95a1bdfaddc951",
+          "width": 256,
+          "height": 256
+        }
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 1372,
+          "sha256": "c30def0d5e4cd40a7b3d32cfe31e90e6b44c214dc3d5c3767b9d6a53e382bb4f"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 1,
+        "uniforms": {
+          "count": 4,
+          "names": [
+            "aspect",
+            "height",
+            "time",
+            "width"
+          ]
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/pass_shader_art.sjon",
+          "path": "examples/pass_shader_art.sjon",
+          "bytes": 491,
+          "sha256": "22dd0fc9da5711ca1be44ea53f6e7f6a56560fc5de66d3c6e2f4e7420010fb48"
+        }
+      ]
+    },
+    {
+      "id": "pass_bloom",
+      "summary": "Two passes with feedback, a ping-pong target and target refusals",
+      "topics": [
+        "feedback",
+        "multi-pass",
+        "pass",
+        "targets"
+      ],
+      "entry": "examples/pass_bloom.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "pool selection depends on frame_counter (src/executor/dispatcher/pool.zig:39-63); flat.zig's capture runs every frame back to back but pNGf has no pool selection at run time, so the capture cannot select a pool member — the pre-capture scan refuses the payload",
+            "flat.zig refuses create_sampler (pNGf has no decoder arm)",
+            "flat.zig refuses create_texture and create_texture_view (pNGf has no decoder arms)"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "pool selection depends on frame_counter (src/executor/dispatcher/pool.zig:39-63); js_codegen.zig's capture runs every frame back to back but the single-file page has no pool selection at run time, so the capture cannot select a pool member — the pre-capture scan refuses the payload"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "reference-only",
+        "reference": {
+          "kind": "render-snapshot",
+          "path": "tests/zig/render/snapshots/pass_bloom.png",
+          "sha256": "84078bbb5fdc4062e407cd2d25d383f83fe79bd99caa33bce3ec75cfbfee92dd",
+          "width": 256,
+          "height": 256
+        }
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 3179,
+          "sha256": "4f21206110e3e3e668ed897faa1985371ec10202e3ba2e410857c27bbb12a52e"
+        },
+        "entryPoints": 4,
+        "pipelines": 2,
+        "shaders": 2,
+        "uniforms": {
+          "count": 8,
+          "names": [
+            "main__ubuf:aspect",
+            "main__ubuf:height",
+            "main__ubuf:time",
+            "main__ubuf:width",
+            "pass0__ubuf:aspect",
+            "pass0__ubuf:height",
+            "pass0__ubuf:time",
+            "pass0__ubuf:width"
+          ]
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/pass_bloom.sjon",
+          "path": "examples/pass_bloom.sjon",
+          "bytes": 1350,
+          "sha256": "96f13e0fce5b0c265d1352669a00e8e97abbce656a90c9037290132c6c04b7f9"
+        }
+      ]
+    },
+    {
+      "id": "frame_guards",
+      "summary": "Controls, time windows and else arms with deterministic inspect traces",
+      "topics": [
+        "controls",
+        "else",
+        "time-window"
+      ],
+      "entry": "examples/frame_guards.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "pNGf cannot carry a control table; flat.zig refuses the frame-control requirement"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "the single-file player cannot carry a control table; js_codegen refuses the frame-control requirement"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 634,
+          "sha256": "78f3d8c30d3cced21e84f7f39496b4c2cb78b104e4d6118e8b5bd68ad55fd297"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 1,
+        "uniforms": {
+          "count": 1,
+          "names": [
+            "scene"
+          ]
+        },
+        "controls": {
+          "count": 1,
+          "names": [
+            "scene"
+          ]
+        }
+      },
+      "files": [
+        {
+          "source": "examples/frame_guards.sjon",
+          "path": "examples/frame_guards.sjon",
+          "bytes": 2675,
+          "sha256": "41ec690de8dbbedb0846d4b071e53c37c0c62865813e1bc275f70ecb36fafe2d"
+        }
+      ]
+    },
+    {
+      "id": "play-phase",
+      "summary": "A static payload whose phase comes from the host's beforeDraw hook",
+      "topics": [
+        "before-draw",
+        "control-inputs",
+        "playback"
+      ],
+      "entry": "examples/play-phase.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "pNGf cannot carry a control table; flat.zig refuses the frame-control requirement",
+            "flat.zig refuses create_bind_group_layout",
+            "flat.zig refuses create_pipeline_layout"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "the single-file player cannot carry a control table; js_codegen refuses the frame-control requirement"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 1803,
+          "sha256": "4192f978b7f7d0e5d5a10051652780af929e802d629cb93e1a2a4c903f1996e8"
+        },
+        "entryPoints": 3,
+        "pipelines": 2,
+        "shaders": 1,
+        "uniforms": {
+          "count": 1,
+          "names": [
+            "phase"
+          ]
+        },
+        "controls": {
+          "count": 1,
+          "names": [
+            "phase"
+          ]
+        }
+      },
+      "files": [
+        {
+          "source": "examples/play-phase.sjon",
+          "path": "examples/play-phase.sjon",
+          "bytes": 3607,
+          "sha256": "345ad0c7f00ace793e847f37b59723d61f70aead0ab9ccaf37a3d71e53caa16a"
+        }
+      ]
+    },
+    {
+      "id": "test_wgsl_file",
+      "summary": "A file-backed fragment and its filled hole",
+      "topics": [
+        "file",
+        "fragment",
+        "wgsl"
+      ],
+      "entry": "examples/test_wgsl_file.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": true,
+          "refusals": []
+        },
+        "html": {
+          "supported": true,
+          "refusals": []
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 1262,
+          "sha256": "22a924280768335085cf5579474994005d58228488155a612639509c5a97c2d0"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 2,
+        "uniforms": {
+          "count": 0,
+          "names": []
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/lib/test_wgsl_lib.wgsl",
+          "path": "examples/lib/test_wgsl_lib.wgsl",
+          "bytes": 646,
+          "sha256": "3f68a51ed3c4a64764f943c31b7ad770cbaa6fc3357a87a5c952c1ecfcacbb81"
+        },
+        {
+          "source": "examples/test_wgsl_file.sjon",
+          "path": "examples/test_wgsl_file.sjon",
+          "bytes": 1107,
+          "sha256": "74f4124b7e761cd42a0e525f6d9f955531d3579b27976d3ce3ba3349f6dd8ab4"
+        }
+      ]
+    },
+    {
+      "id": "boids",
+      "summary": "A compute flocking simulation with init and ping-pong buffers",
+      "topics": [
+        "compute",
+        "init",
+        "ping-pong"
+      ],
+      "entry": "examples/boids.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "pool selection depends on frame_counter (src/executor/dispatcher/pool.zig:39-63); flat.zig's capture runs every frame back to back but pNGf has no pool selection at run time, so the capture cannot select a pool member — the pre-capture scan refuses the payload",
+            "flat.zig refuses write_buffer (mini has only the fixed runtime time block)"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "pool selection depends on frame_counter (src/executor/dispatcher/pool.zig:39-63); js_codegen.zig's capture runs every frame back to back but the single-file page has no pool selection at run time, so the capture cannot select a pool member — the pre-capture scan refuses the payload"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 6365,
+          "sha256": "ad97a674da1318dafce7b61acce35804af07764535ca66e15f6622fcc11db2aa"
+        },
+        "entryPoints": 4,
+        "pipelines": 3,
+        "shaders": 2,
+        "uniforms": {
+          "count": 9,
+          "names": [
+            "deltaT",
+            "particleBuffers:particles",
+            "particles",
+            "rule1Distance",
+            "rule1Scale",
+            "rule2Distance",
+            "rule2Scale",
+            "rule3Distance",
+            "rule3Scale"
+          ]
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/boids.sjon",
+          "path": "examples/boids.sjon",
+          "bytes": 6393,
+          "sha256": "d12dc60282555c9bcdf9b03fbb9f75d33e07444bb09fe57a109bc9ab50f1865d"
+        },
+        {
+          "source": "examples/lib/hash.wgsl",
+          "path": "examples/lib/hash.wgsl",
+          "bytes": 561,
+          "sha256": "321a0748b32929d7bc8c35080763cb79e64545e45f6b37b93540b7f1c66dd8ed"
+        }
+      ]
+    },
+    {
+      "id": "test_data_pass",
+      "summary": "A pass coloured by a WASM data segment, a non-executed module the compiler reads and the runtime never runs",
+      "topics": [
+        "data",
+        "non-executed",
+        "wasm"
+      ],
+      "entry": "examples/test_data_pass.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "flat.zig refuses write_buffer (mini has only the fixed runtime time block)",
+            "flat.zig refuses create_sampler (pNGf has no decoder arm)"
+          ]
+        },
+        "html": {
+          "supported": true,
+          "refusals": []
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "reference-only",
+        "reference": {
+          "kind": "render-snapshot",
+          "path": "tests/zig/render/snapshots/test_data_pass.png",
+          "sha256": "a68d1a8f3604f554c11183c22f91e56f11d27d1441f8e686396fde8d1c4690ae",
+          "width": 256,
+          "height": 256
+        }
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 863,
+          "sha256": "d6f1ac65ce527c09a2465a1a77b70e0a077199833e51c3150f78c3d2e17c0462"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 1,
+        "uniforms": {
+          "count": 1,
+          "names": [
+            "main__d0:D0"
+          ]
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/test_data.wasm",
+          "path": "examples/test_data.wasm",
+          "bytes": 61,
+          "sha256": "38bb01f5f2238512cddd24dd76983348ad3d6bdaef42ae71168b0580d9b2aa9a"
+        },
+        {
+          "source": "examples/test_data.wat",
+          "path": "examples/test_data.wat",
+          "bytes": 344,
+          "sha256": "d96999be66cf13eef369e98ecc458cbd78df64bb364fdc704bbd492e2d7510b8"
+        },
+        {
+          "source": "examples/test_data_pass.sjon",
+          "path": "examples/test_data_pass.sjon",
+          "bytes": 629,
+          "sha256": "35962c0fc0fa9b86ddaf167d42e5e57792f99991197b670a6ac5936ff0865d8f"
+        }
+      ]
+    },
+    {
+      "id": "static_texture",
+      "summary": "A 2x2 first-party PNG sampled through a texture, sampler and bind group",
+      "topics": [
+        "asset",
+        "sampling",
+        "texture"
+      ],
+      "entry": "examples/static_texture.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "flat.zig refuses image bitmaps and external-image copies",
+            "flat.zig refuses create_sampler (pNGf has no decoder arm)",
+            "flat.zig refuses create_texture and create_texture_view (pNGf has no decoder arms)"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "js_codegen refuses create_image_bitmap and copy_external_image_to_texture"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": false,
+          "refusals": [
+            "the wgpu backend stubs image decode and external-image copies"
+          ]
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 963,
+          "sha256": "0127350675adf83e4da6a70afbf757b6e98c742e60ce470887bf9e0581cbf4b2"
+        },
+        "entryPoints": 2,
+        "pipelines": 1,
+        "shaders": 1,
+        "uniforms": {
+          "count": 0,
+          "names": []
+        },
+        "controls": {
+          "count": 0,
+          "names": []
+        }
+      },
+      "files": [
+        {
+          "source": "examples/assets/static-texture-2x2.png",
+          "path": "examples/assets/static-texture-2x2.png",
+          "bytes": 86,
+          "sha256": "a108791d9edc1d9c37644a45ce29d4a20e479711db97daf85375b82924e8fa22"
+        },
+        {
+          "source": "examples/static_texture.sjon",
+          "path": "examples/static_texture.sjon",
+          "bytes": 2410,
+          "sha256": "a709f3a78fe0ece9a454fefdc0fc4c167998a5938a4788a8b2ea51e71ca4cc13"
+        }
+      ]
+    },
+    {
+      "id": "adaptive_quality",
+      "summary": "Three predeclared quality tiers selected by one host control, with deterministic inspect streams",
+      "topics": [
+        "adaptive",
+        "controls",
+        "quality"
+      ],
+      "entry": "examples/adaptive_quality.sjon",
+      "capabilities": {
+        "viewer": {
+          "supported": true,
+          "refusals": []
+        },
+        "dev": {
+          "supported": true,
+          "refusals": []
+        },
+        "core": {
+          "supported": true,
+          "refusals": []
+        },
+        "mini": {
+          "supported": false,
+          "refusals": [
+            "pNGf cannot carry a control table; flat.zig refuses the frame-control requirement"
+          ]
+        },
+        "html": {
+          "supported": false,
+          "refusals": [
+            "the single-file player cannot carry a control table; js_codegen refuses the frame-control requirement"
+          ]
+        },
+        "play": {
+          "supported": true,
+          "refusals": []
+        },
+        "inspect": {
+          "supported": true,
+          "refusals": []
+        },
+        "native": {
+          "supported": true,
+          "refusals": []
+        },
+        "node": {
+          "supported": false,
+          "refusals": [
+            "no headless renderer exists: Node load/draw/readTexture reject with PngineCapabilityError / headless-backend-unavailable"
+          ]
+        }
+      },
+      "license": "CC0-1.0",
+      "provenance": "first-party",
+      "notices": [],
+      "verification": {
+        "pixels": "unverified"
+      },
+      "derived": {
+        "validate": {
+          "status": "ok",
+          "diagnostics": 0
+        },
+        "compile": {
+          "status": "ok",
+          "bytes": 3290,
+          "sha256": "62c1bfcfe687513042a393be9091ee868be7db57f34f9f22d8429e42764582c1"
+        },
+        "entryPoints": 4,
+        "pipelines": 3,
+        "shaders": 1,
+        "uniforms": {
+          "count": 1,
+          "names": [
+            "quality"
+          ]
+        },
+        "controls": {
+          "count": 1,
+          "names": [
+            "quality"
+          ]
+        }
+      },
+      "files": [
+        {
+          "source": "examples/adaptive_quality.sjon",
+          "path": "examples/adaptive_quality.sjon",
+          "bytes": 6764,
+          "sha256": "9d8d603b349f7085e2add5f7eb1bb0bda083b7c03b9d0dc537bf0e47bbdb54f8"
+        }
+      ]
+    }
+  ]
+}

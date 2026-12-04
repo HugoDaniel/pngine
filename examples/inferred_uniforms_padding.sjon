@@ -1,0 +1,38 @@
+; VGPU-08 Slice B — a uniform struct whose @align forces a padding gap.
+;
+; `Padded` is `a` at offset 0 and `@align(16) b` at offset 16; the struct's
+; alignment is 16, so its reflected size is 32 — the last four bytes of the
+; final 16-byte slot are padding, not a member. `:auto-uniforms` synthesizes
+; the buffer from the reflected layout size, not from the sum of the member
+; sizes and not by rounding a naive total:
+;
+;   (buffer :name auto_uniforms__g0_b0 :size 32 :usage [uniform copy-dst])
+;
+; The hand twin (examples/inferred_uniforms_padding_hand.sjon) declares the
+; same 32 bytes. The two compile to the same payload byte for byte, and the
+; golden trace records `create_buffer size=32`, so the gapped size is pinned
+; rather than inferred from the source alone.
+
+(shader-module :name code :code """
+struct Padded { a: f32, @align(16) b: f32 }
+@group(0) @binding(0) var<uniform> p: Padded;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let q = array(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
+  return vec4f(q[i] * p.b + vec2f(p.a, 0.0), 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return vec4f(p.a); }
+""")
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

@@ -1,0 +1,173 @@
+; adaptive_quality — a document pattern for host-driven adaptive quality.
+;
+; Three render pipelines are declared up front at materially different costs:
+;
+;   lowPipe   one flat, single-sample fullscreen draw
+;   midPipe   a four-octave value-noise fBm, drawn twice with different seeds
+;   highPipe  a twelve-octave fBm over two noise fields, drawn four times
+;
+; One host-set `(control :name quality)` picks which predeclared pipeline draws:
+; `(select …)` lowers to ordered guarded step-groups, so quality 0 runs exactly
+; one low draw, quality 1 runs two middle draws (the authored default), and
+; quality 2 runs four high draws. The host writes the value with the API it
+; already has — `setUniform(p, "quality", 1)` — or the CLI's `--control
+; quality=1`; the next draw takes the selected arm. No pipeline is compiled at
+; runtime: adaptation chooses among work the document already declares.
+;
+; Out-of-range finite values CLAMP through the select order: `quality <= 0`
+; runs the low tier and `quality >= 2` runs the high tier, because the guards
+; are `:at-most 0`, `:at-most 1`, then `:else`. `--control` has no per-control
+; range metadata and accepts any finite f32, so this is the document's decision,
+; not a CLI refusal. A non-finite value is refused by `--control` before output.
+;
+; The command-stream proof is structural, not visual: `pngine inspect
+; examples/adaptive_quality.sjon --json --control quality=0|1|2 --frames 0`
+; emits 7 / 8 / 10 commands and 1 / 2 / 4 draws. Every inspect row is
+; `device: "wamr"`, `pixelEvidence: false`; those counts are command counts,
+; not a GPU cost or a duration.
+;
+; The shader reads the same `quality` slot through `control-inputs`, written by
+; the frame's `:before` queue, so the selected arm and the value the fragment
+; sees cannot disagree.
+
+(define :name TIER_LOW :value 0)
+(define :name TIER_MID :value 1)
+
+(control :name quality :default TIER_MID)
+
+(shader-module :name tier :code """
+struct Controls {
+  quality : f32,
+}
+@group(0) @binding(0) var<uniform> controls : Controls;
+
+struct VsOut {
+  @builtin(position) pos : vec4f,
+  @location(0) uv : vec2f,
+  @location(1) layer : f32,
+}
+
+@vertex fn vs(@builtin(vertex_index) i : u32,
+              @builtin(instance_index) inst : u32) -> VsOut {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  var out : VsOut;
+  out.pos = vec4f(p[i], 0.0, 1.0);
+  out.uv = (p[i] + vec2f(1.0)) * 0.5;
+  out.layer = f32(inst);
+  return out;
+}
+
+fn hash21(p : vec2f) -> f32 {
+  var q = fract(p * vec2f(123.34, 456.21));
+  q = q + vec2f(dot(q, q + vec2f(45.32)));
+  return fract(q.x * q.y);
+}
+
+fn vnoise(p : vec2f) -> f32 {
+  let i = floor(p);
+  let f = fract(p);
+  let u = f * f * (3.0 - 2.0 * f);
+  let a = hash21(i);
+  let b = hash21(i + vec2f(1.0, 0.0));
+  let c = hash21(i + vec2f(0.0, 1.0));
+  let d = hash21(i + vec2f(1.0, 1.0));
+  return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+fn fbm(p : vec2f, octaves : i32) -> f32 {
+  var total = 0.0;
+  var amp = 0.5;
+  var freq = 1.0;
+  for (var o = 0; o < octaves; o = o + 1) {
+    total = total + amp * vnoise(p * freq);
+    freq = freq * 2.03;
+    amp = amp * 0.5;
+  }
+  return total;
+}
+
+@fragment fn fsLow(in : VsOut) -> @location(0) vec4f {
+  let q = clamp(controls.quality, 0.0, 2.0) * 0.04;
+  let t = in.uv.x * 0.6 + in.uv.y * 0.4 + q;
+  return vec4f(0.10 + 0.20 * t, 0.32 + 0.28 * t, 0.55 - 0.15 * t, 1.0);
+}
+
+@fragment fn fsMid(in : VsOut) -> @location(0) vec4f {
+  let q = clamp(controls.quality, 0.0, 2.0);
+  let p = in.uv * 4.0 + vec2f(in.layer * 3.1 + q, in.layer * 1.7);
+  let n = fbm(p, 4);
+  let c = vec3f(0.12, 0.45, 0.85) * (0.35 + 0.65 * n);
+  return vec4f(c, 0.55);
+}
+
+@fragment fn fsHigh(in : VsOut) -> @location(0) vec4f {
+  let q = clamp(controls.quality, 0.0, 2.0);
+  let p = in.uv * 7.0 + vec2f(in.layer * 2.3, in.layer * 4.1 + q);
+  let n = fbm(p, 12);
+  let g = fbm(p * 1.7 + vec2f(11.0, 5.0), 12);
+  let c = vec3f(0.95, 0.55, 0.18) * (0.25 + 0.75 * n) +
+          vec3f(0.10, 0.25, 0.45) * g;
+  return vec4f(c, 0.35);
+}
+""")
+
+(buffer :name controlBuf :size 16 :usage [uniform copy-dst])
+(queue :name writeQuality
+  (write-buffer :buffer controlBuf :offset 0 :data control-inputs))
+
+(render-pipeline :name lowPipe :layout auto
+  (vertex :module tier :entry vs)
+  (fragment :module tier :entry fsLow
+    (color-target :format preferred-canvas-format)))
+
+(render-pipeline :name midPipe :layout auto
+  (vertex :module tier :entry vs)
+  (fragment :module tier :entry fsMid
+    (color-target :format preferred-canvas-format
+      (blend (color :src-factor src-alpha :dst-factor one-minus-src-alpha :operation add)
+             (alpha :src-factor one :dst-factor one-minus-src-alpha :operation add)))))
+
+(render-pipeline :name highPipe :layout auto
+  (vertex :module tier :entry vs)
+  (fragment :module tier :entry fsHigh
+    (color-target :format preferred-canvas-format
+      (blend (color :src-factor src-alpha :dst-factor one-minus-src-alpha :operation add)
+             (alpha :src-factor one :dst-factor one-minus-src-alpha :operation add)))))
+
+(bind-group :name gLow :layout lowPipe :group 0
+  (entry :binding 0 :buffer controlBuf))
+(bind-group :name gMid :layout midPipe :group 0
+  (entry :binding 0 :buffer controlBuf))
+(bind-group :name gHigh :layout highPipe :group 0
+  (entry :binding 0 :buffer controlBuf))
+
+; One pass per tier. The tier's draw count is its sample count: one flat
+; sample, two fBm layers, four higher-detail layers. `first-instance` seeds
+; the layer from the same pipeline rather than declaring more pipelines.
+(render-pass :name lowPass :pipeline lowPipe :bind-groups [gLow]
+  (color-attachment :view context-current-texture
+    :clear-value [0.03 0.04 0.08 1] :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(render-pass :name midPass :pipeline midPipe :bind-groups [gMid]
+  (color-attachment :view context-current-texture
+    :clear-value [0.03 0.04 0.08 1] :load-op clear :store-op store)
+  (draw :vertex-count 3 :first-instance 0)
+  (draw :vertex-count 3 :first-instance 1))
+
+(render-pass :name highPass :pipeline highPipe :bind-groups [gHigh]
+  (color-attachment :view context-current-texture
+    :clear-value [0.03 0.04 0.08 1] :load-op clear :store-op store)
+  (draw :vertex-count 3 :first-instance 0)
+  (draw :vertex-count 3 :first-instance 1)
+  (draw :vertex-count 3 :first-instance 2)
+  (draw :vertex-count 3 :first-instance 3))
+
+; First matching case wins. The cascading `:at-most` cases clamp outside the
+; authored 0..2 ladder: negative values take the low arm, >2 the high arm.
+(select :name chooseTier :on quality
+  (case :at-most TIER_LOW :perform [lowPass])
+  (case :at-most TIER_MID :perform [midPass])
+  :else [highPass])
+
+(frame :name main :before [writeQuality] :perform [chooseTier])

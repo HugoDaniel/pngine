@@ -1,0 +1,27 @@
+; VGPU-13 — private helpers from independent fragments compose.
+;
+; Both fragments declare a module-scope `hash` used only by that fragment's own
+; public wrapper. The root calls neither helper, so hygiene renames each
+; declaration (and only its own references) to `hash_a` / `hash_b`. Before the
+; slice this document was a WGSL redeclaration refusal; `--extract-wgsl` shows
+; the legible per-fragment names. Its public surface — entry points, bindings,
+; uniform identity rows and the layout/types tables — is identical to the
+; manually unique-named twin, even though the private WGSL text differs.
+;
+; This is CORE compiler behaviour, not a sugar form: `zig build test-core`
+; compiles it with an EMPTY lowering registry, unrefused and unchanged.
+
+(wgsl :name a :code """
+fn hash(x: f32) -> f32 { return x * 2.0; }
+fn aShade(x: f32) -> f32 { return hash(x); }
+""")
+
+(wgsl :name b :code """
+fn hash(x: f32) -> f32 { return x + 1.0; }
+fn bShade(x: f32) -> f32 { return hash(x); }
+""")
+
+(shader-module :name m :imports [a b] :code """
+@fragment fn fs() -> @location(0) vec4f {
+  return vec4f(aShade(1.0) + bShade(1.0));
+}""")

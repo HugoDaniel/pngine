@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>PNGine example gallery — measured facts</title>
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #f6f5f3;
+      --card: #ffffff;
+      --ink: #1d1c1a;
+      --muted: #6b6862;
+      --line: #d8d4cc;
+      --yes-bg: #e7f4e8;
+      --yes-ink: #1d5c2a;
+      --no-bg: #fbeceb;
+      --no-ink: #8a2820;
+      --unavailable: #857f75;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #151513;
+        --card: #1e1d1b;
+        --ink: #ece9e3;
+        --muted: #a6a096;
+        --line: #393631;
+        --yes-bg: #193722;
+        --yes-ink: #9bdaa9;
+        --no-bg: #3b1e1b;
+        --no-ink: #f0a79e;
+        --unavailable: #928c82;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font: 16px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+    }
+    header {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 2.5rem 1.25rem 1rem;
+    }
+    h1 { margin: 0 0 0.5rem; font-size: clamp(1.7rem, 3vw, 2.4rem); letter-spacing: -0.02em; }
+    .lede { max-width: 70ch; margin: 0 0 1rem; color: var(--muted); }
+    .coverage {
+      max-width: 75ch;
+      margin: 0 0 0.35rem;
+      padding: 0.9rem 1rem;
+      border: 1px solid var(--line);
+      border-left: 4px solid var(--ink);
+      border-radius: 0.35rem;
+      background: var(--card);
+      font-size: 1.05rem;
+      font-weight: 650;
+    }
+    .coverage.error { border-left-color: var(--no-ink); color: var(--no-ink); }
+    .summary { margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+    main { max-width: 1180px; margin: 0 auto; padding: 1rem 1.25rem 3rem; }
+    #entries { display: grid; gap: 1rem; }
+    .entry {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(220px, 340px);
+      gap: 1rem 1.5rem;
+      padding: 1rem 1.1rem;
+      border: 1px solid var(--line);
+      border-radius: 0.5rem;
+      background: var(--card);
+    }
+    @media (max-width: 760px) {
+      .entry { grid-template-columns: minmax(0, 1fr); }
+    }
+    .entry h2 { margin: 0; font-size: 1.15rem; overflow-wrap: anywhere; }
+    .path { margin: 0.1rem 0 0.65rem; color: var(--muted); font: 0.82rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+    .measures {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.3rem 1.2rem;
+      margin: 0 0 0.7rem;
+      padding: 0;
+    }
+    .measures div { display: flex; gap: 0.35rem; align-items: baseline; }
+    .measures dt { color: var(--muted); font-size: 0.78rem; text-transform: uppercase; letter-spacing: 0.04em; }
+    .measures dd { margin: 0; font-variant-numeric: tabular-nums; }
+    .sha { color: var(--muted); font: 0.74rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; overflow-wrap: anywhere; }
+    .caps { display: flex; flex-wrap: wrap; gap: 0.3rem; margin: 0 0 0.7rem; }
+    .cap {
+      padding: 0.12rem 0.45rem;
+      border-radius: 999px;
+      font-size: 0.76rem;
+      line-height: 1.5;
+      white-space: nowrap;
+    }
+    .cap.yes { background: var(--yes-bg); color: var(--yes-ink); }
+    .cap.no { background: var(--no-bg); color: var(--no-ink); }
+    .controls, .uniforms, .wgsl { margin: 0.25rem 0; font-size: 0.92rem; }
+    .controls strong, .uniforms strong, .wgsl strong { font-weight: 650; }
+    .thumb { align-self: start; margin: 0; }
+    .thumb img {
+      display: block;
+      width: 100%;
+      height: auto;
+      border: 1px solid var(--line);
+      border-radius: 0.35rem;
+      background: #000;
+    }
+    .thumb figcaption {
+      margin-top: 0.35rem;
+      color: var(--muted);
+      font: 0.74rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+      overflow-wrap: anywhere;
+    }
+    .unavailable {
+      margin: 0;
+      padding: 0.8rem;
+      border: 1px dashed var(--line);
+      border-radius: 0.35rem;
+      color: var(--unavailable);
+      font-size: 0.9rem;
+      font-style: italic;
+    }
+    code { font: 0.86em ui-monospace, SFMono-Regular, Menlo, monospace; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>PNGine example gallery</h1>
+    <p class="lede">
+      One entry per valid document in the measured example corpus. Every number and label below is read
+      from the generated <code>gallery.json</code>; the page keeps no copy of the facts. An image appears
+      only when a real render is committed in this repository — when none exists, the entry says so
+      instead of showing a stand-in.
+    </p>
+    <p id="coverage" class="coverage">Loading the measured index…</p>
+    <p id="summary" class="summary"></p>
+  </header>
+  <main>
+    <section id="entries" aria-label="Gallery entries" aria-live="polite"></section>
+  </main>
+  <template id="entry-template">
+    <article class="entry">
+      <div class="facts">
+        <h2 class="name"></h2>
+        <p class="path"></p>
+        <dl class="measures">
+          <div><dt>Source</dt><dd class="source-size"></dd></div>
+          <div><dt>Payload</dt><dd class="payload-size"></dd></div>
+          <div><dt>Pipelines</dt><dd class="pipelines"></dd></div>
+          <div><dt>Shaders</dt><dd class="shaders"></dd></div>
+        </dl>
+        <p class="sha"></p>
+        <div class="caps" aria-label="Capability verdicts"></div>
+        <p class="uniforms"></p>
+        <p class="controls"></p>
+        <p class="wgsl"></p>
+      </div>
+      <div class="thumb"></div>
+    </article>
+  </template>
+  <script type="module">
+    const formatter = new Intl.NumberFormat("en-US");
+
+    function bytes(value) {
+      return `${formatter.format(value)} B`;
+    }
+
+    function labelled(label, value) {
+      const strong = document.createElement("strong");
+      strong.textContent = `${label}: `;
+      const text = document.createTextNode(value);
+      const paragraph = document.createElement("span");
+      paragraph.append(strong, text);
+      return paragraph;
+    }
+
+    function capabilityBadges(entry, surfaces) {
+      const row = document.createDocumentFragment();
+      for (const surface of surfaces) {
+        const capability = entry.capabilities[surface];
+        const badge = document.createElement("span");
+        badge.className = `cap ${capability.supported ? "yes" : "no"}`;
+        badge.textContent = `${surface} ${capability.supported ? "supported" : "refused"}`;
+        if (!capability.supported && capability.refusals.length > 0) {
+          badge.title = capability.refusals.join("\n");
+        }
+        row.append(badge);
+      }
+      return row;
+    }
+
+    function renderThumbnail(container, entry) {
+      if (entry.thumbnail.state === "unavailable") {
+        const note = document.createElement("p");
+        note.className = "unavailable";
+        note.textContent =
+          "Thumbnail unavailable — no committed real render or sample poster for this document. " +
+          "The payload facts above are all this entry has.";
+        container.append(note);
+        return;
+      }
+      const figure = document.createElement("figure");
+      figure.className = "thumb";
+      const image = document.createElement("img");
+      image.loading = "lazy";
+      image.decoding = "async";
+      image.src = `./gallery/${entry.thumbnail.path}`;
+      image.width = entry.thumbnail.width;
+      image.height = entry.thumbnail.height;
+      image.alt = `Committed ${entry.thumbnail.kind.replace("-", " ")} for ${entry.name}`;
+      const caption = document.createElement("figcaption");
+      caption.textContent = `${entry.thumbnail.kind} · ${entry.thumbnail.path}`;
+      figure.append(image, caption);
+      container.append(figure);
+    }
+
+    // A single malformed record must not take the whole list down: the main
+    // loop catches per entry and renders this fallback in its place.
+    function renderBrokenEntry(entry, error) {
+      const node = document.createElement("article");
+      node.className = "entry broken";
+      const facts = document.createElement("div");
+      facts.className = "facts";
+      const name = document.createElement("h2");
+      name.className = "name";
+      name.textContent = typeof entry?.name === "string" ? entry.name : "(entry has no name)";
+      const documentPath = document.createElement("p");
+      documentPath.className = "path";
+      documentPath.textContent = typeof entry?.path === "string" ? entry.path : "(entry has no path)";
+      const note = document.createElement("p");
+      note.className = "unavailable entry-error";
+      note.textContent =
+        `This entry could not be rendered: ${error?.message ?? String(error)}. ` +
+        "The other entries are unaffected.";
+      facts.append(name, documentPath, note);
+      node.append(facts);
+      return node;
+    }
+
+    function renderEntry(entry, template, surfaces) {
+      const node = template.content.firstElementChild.cloneNode(true);
+      node.querySelector(".name").textContent = entry.name;
+      node.querySelector(".path").textContent = entry.path;
+      node.querySelector(".source-size").textContent = bytes(entry.sourceBytes);
+      node.querySelector(".payload-size").textContent = bytes(entry.payloadBytes);
+      node.querySelector(".pipelines").textContent = String(entry.pipelineCount);
+      node.querySelector(".shaders").textContent = String(entry.shaderCount);
+      node.querySelector(".sha").textContent = `sha256 ${entry.payloadSha256}`;
+      node.querySelector(".caps").append(capabilityBadges(entry, surfaces));
+
+      const uniforms = entry.uniforms.count === 0
+        ? labelled("Reflected uniforms", "none")
+        : labelled("Reflected uniforms", `${entry.uniforms.count}: ${entry.uniforms.names.join(", ")}`);
+      node.querySelector(".uniforms").append(uniforms);
+
+      const controls = entry.controls.count === 0
+        ? labelled("Controls", "none")
+        : labelled(
+            "Controls",
+            `${entry.controls.count}: ${entry.controls.items.map((item) => `${item.name}=${item.value}`).join(", ")}`,
+          );
+      node.querySelector(".controls").append(controls);
+
+      const source = entry.wgsl.source.available
+        ? labelled("Source WGSL", "available")
+        : labelled("Source WGSL", "none");
+      source.title = entry.wgsl.source.producer;
+      const assembled = entry.wgsl.assembled.available
+        ? labelled("Assembled WGSL", "available")
+        : labelled("Assembled WGSL", "none");
+      assembled.title = entry.wgsl.assembled.producer;
+      const wgsl = node.querySelector(".wgsl");
+      wgsl.append(source, document.createTextNode(" · "), assembled);
+      if (!entry.wgsl.assembled.available) wgsl.title = entry.wgsl.assembled.reason;
+
+      renderThumbnail(node.querySelector(".thumb"), entry);
+      return node;
+    }
+
+    async function main() {
+      const coverage = document.querySelector("#coverage");
+      const summary = document.querySelector("#summary");
+      const entries = document.querySelector("#entries");
+      const template = document.querySelector("#entry-template");
+      try {
+        const response = await fetch("./gallery.json", { cache: "no-store" });
+        if (!response.ok) throw new Error(`gallery.json returned ${response.status}`);
+        const index = await response.json();
+        if (!Array.isArray(index.documents) || !index.coverage) {
+          throw new Error("gallery.json does not carry the index shape");
+        }
+        const committed = index.documents.filter((entry) => entry?.thumbnail?.state === "committed").length;
+        const unavailable = index.documents.filter((entry) => entry?.thumbnail?.state === "unavailable").length;
+        const malformed = index.documents.length - committed - unavailable;
+        coverage.textContent = index.coverage.sentence;
+        summary.textContent =
+          `${formatter.format(index.documents.length)} entries · ` +
+          `${formatter.format(committed)} committed real renders · ` +
+          `${formatter.format(unavailable)} unavailable` +
+          (malformed > 0 ? ` · ${formatter.format(malformed)} could not be rendered` : "");
+        const fragment = document.createDocumentFragment();
+        for (const entry of index.documents) {
+          try {
+            fragment.append(renderEntry(entry, template, index.surfaces));
+          } catch (error) {
+            fragment.append(renderBrokenEntry(entry, error));
+          }
+        }
+        entries.replaceChildren(fragment);
+      } catch (error) {
+        coverage.textContent = `Could not load the generated index: ${error.message}`;
+        coverage.classList.add("error");
+      }
+    }
+
+    main();
+  </script>
+</body>
+</html>

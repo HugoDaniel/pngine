@@ -157,6 +157,9 @@ export async function pngine(source, options = {}) {
     pb: initialPlayback(),
     animationId: null,
     audio: null,
+    // The hook-failure channel: a PngineBeforeDrawError from the playback
+    // driver is delivered here, like every other runtime error.
+    onError: options.onError,
   });
 
   // Extract and initialize audio from PNG (pNGa chunk) on main thread. A

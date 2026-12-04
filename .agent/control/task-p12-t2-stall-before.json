@@ -1,0 +1,20 @@
+{
+  "label": "before",
+  "pluginImplementation": "synchronous execFileSync",
+  "cli": "/home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine",
+  "loadReturnsPromise": false,
+  "loadMs": 123,
+  "maxTimerGapMs": 124,
+  "ticksDuringCompile": 0,
+  "totalTicks": 5,
+  "artifact": {
+    "sha256": "16f24b80618ee49d9cbcad3952c95445b12b371f2d49639a0d3607165535da7f",
+    "size": 4946,
+    "png": "89504e470d0a1a0a"
+  },
+  "rootMtimeUnchanged": true,
+  "leakedTempPngs": [
+    "pngine-1795924633571-rrojt9kax1.png"
+  ],
+  "tmpRoot": "/home/agent/.hermes/cache/scratch/pngine-p12-t2-stall-WNg7HJ"
+}

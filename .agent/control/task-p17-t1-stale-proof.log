@@ -1,0 +1,19 @@
+# VGPU-17 Task 1 stale-proof
+# mutate one N-row -> --check fails -> restore -> --check passes
+
+$ cp docs/plans/vgpu/17-shared-context-facts.md /tmp/opencode/17-facts.clean.md
+$ perl -0pi -e "s/\\| 20 \\| 20 \\| 20 \\| 20 \\|/| 20 | 19 | 20 | 20 |/" docs/plans/vgpu/17-shared-context-facts.md
+132:| 20 | 19 | 20 | 20 | 149,422,080 B (142.5 MiB) | 20 shader, 20 pipeline, 20 bind group, 20 buffer, 20 texture | 32.26 shader, 36.00 pipeline, 43.74 bind group, 42.78 buffer, 19.91 texture |
+
+$ node scripts/measure-shared-context.mjs --check --cli zig-out/bin/pngine
+stale: docs/plans/vgpu/17-shared-context-facts.md: stale at line 132 (committed "| 20 | 19 | 20 | 20 | 149,422,080 B (142.5 MiB) | 20 shader, 20 pipeline, 20 bind group, 20 buffer, 20 texture | 32.26 shader, 36.00 pipeline, 43.74 bind group, 42.78 buffer, 19.91 texture |", measured "| 20 | 20 | 20 | 20 | 149,422,080 B (142.5 MiB) | 20 shader, 20 pipeline, 20 bind group, 20 buffer, 20 texture | 32.26 shader, 36.00 pipeline, 43.74 bind group, 42.78 buffer, 19.91 texture |"); regenerate with node scripts/measure-shared-context.mjs --regen
+exit=1
+
+$ cp /tmp/opencode/17-facts.clean.md docs/plans/vgpu/17-shared-context-facts.md
+
+$ node scripts/measure-shared-context.mjs --check --cli zig-out/bin/pngine
+shared-context facts are current
+exit=0
+
+$ cmp -s /tmp/opencode/17-facts.clean.md docs/plans/vgpu/17-shared-context-facts.md && echo byte-identical
+byte-identical

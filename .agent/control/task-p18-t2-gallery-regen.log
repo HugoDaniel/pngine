@@ -1,0 +1,3 @@
+gallery-facts: 230 valid docs / 362 invalid; 4788342 B plain, 8004458 B embedded; controls=8 docs/10, uniforms=157 docs; thumbnail coverage=76/230; gap build=1
+wrote docs/plans/vgpu/15-gallery-facts.md
+wrote docs/plans/vgpu/15-gallery-index.json

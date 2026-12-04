@@ -1,0 +1,131 @@
+▶ examples/adaptive_quality.sjon
+  ✖ declares three predeclared render pipelines (47.960661ms)
+  ✖ quality=0|1|2 selects three different command streams, and prints their counts (37.577877ms)
+  ✖ the authored default is the middle tier (35.553617ms)
+  ✖ clamps out-of-range finite values to the end tiers instead of refusing them (39.759697ms)
+  ✖ commits the base and both end-tier golden traces (4.270055ms)
+✖ examples/adaptive_quality.sjon (168.534319ms)
+ℹ tests 5
+ℹ suites 1
+ℹ pass 0
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 273.804225
+
+✖ failing tests:
+
+test at tests/npm/adaptive-quality.test.js:51:3
+✖ declares three predeclared render pipelines (47.960661ms)
+  AssertionError [ERR_ASSERTION]: inspect inspect /home/agent/worktrees/pngine50/pngine/examples/adaptive_quality.sjon --json --frames 0 --control quality=1 failed:
+  
+  
+  3 !== 0
+  
+      at inspect (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:42:10)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:52:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at node:internal/test_runner/test:1903:71
+      at node:internal/per_context/primordials:505:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:479:3)
+      at node:internal/per_context/primordials:505:9 {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/adaptive-quality.test.js:59:3
+✖ quality=0|1|2 selects three different command streams, and prints their counts (37.577877ms)
+  AssertionError [ERR_ASSERTION]: inspect inspect /home/agent/worktrees/pngine50/pngine/examples/adaptive_quality.sjon --json --frames 0 --control quality=0 failed:
+  
+  
+  3 !== 0
+  
+      at inspect (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:42:10)
+      at file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:60:46
+      at Array.map (<anonymous>)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:60:31)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Promise.all (index 0) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/adaptive-quality.test.js:91:3
+✖ the authored default is the middle tier (35.553617ms)
+  AssertionError [ERR_ASSERTION]: inspect inspect /home/agent/worktrees/pngine50/pngine/examples/adaptive_quality.sjon --json --frames 0 failed:
+  
+  
+  3 !== 0
+  
+      at inspect (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:42:10)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:92:22)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/adaptive-quality.test.js:98:3
+✖ clamps out-of-range finite values to the end tiers instead of refusing them (39.759697ms)
+  AssertionError [ERR_ASSERTION]: inspect inspect /home/agent/worktrees/pngine50/pngine/examples/adaptive_quality.sjon --json --frames 0 --control quality=0 failed:
+  
+  
+  3 !== 0
+  
+      at inspect (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:42:10)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:99:17)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 3,
+    expected: 0,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/adaptive-quality.test.js:122:3
+✖ commits the base and both end-tier golden traces (4.270055ms)
+  AssertionError [ERR_ASSERTION]: missing golden adaptive_quality.trace
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/adaptive-quality.test.js:128:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: false,
+    expected: true,
+    operator: '==',
+    diff: 'simple'
+  }

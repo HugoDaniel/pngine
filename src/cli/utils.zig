@@ -54,6 +54,66 @@ pub fn readBinaryFile(gpa: Allocator, io: std.Io, path: []const u8) ![]u8 {
     return readFileFromDir(gpa, io, std.Io.Dir.cwd(), path);
 }
 
+/// Read a file from an explicit directory under a caller-owned byte cap.
+///
+/// The cap is the read's, not a post-hoc size check: a file larger than
+/// `limit` is refused from its stat before any bytes are allocated, and a file
+/// that grows after the stat is caught by one look-ahead byte. Callers use
+/// this where a smaller domain cap must win over the generic 16 MiB guard.
+///
+/// Pre-condition: path.len > 0, limit > 0
+/// Post-condition: on success, returned slice length <= limit
+pub fn readFileFromDirBounded(
+    gpa: Allocator,
+    io: std.Io,
+    dir: std.Io.Dir,
+    path: []const u8,
+    limit: usize,
+) ![]u8 {
+    std.debug.assert(path.len > 0);
+    std.debug.assert(limit > 0);
+
+    const file = try dir.openFile(io, path, .{});
+    defer file.close(io);
+
+    const stat = try file.stat(io);
+    if (stat.size > @as(u64, @intCast(limit))) return error.FileTooLarge;
+    const size: usize = @intCast(stat.size);
+
+    var buffer = try gpa.alloc(u8, size);
+    errdefer gpa.free(buffer);
+
+    var bytes_read: usize = 0;
+    while (bytes_read < size) {
+        const n: usize = @intCast(file.readStreaming(io, &.{buffer[bytes_read..]}) catch |err| switch (err) {
+            error.EndOfStream => break,
+            else => return err,
+        });
+        if (n == 0) break;
+        bytes_read += n;
+    }
+    if (bytes_read < size) {
+        buffer = try gpa.realloc(buffer, bytes_read);
+    }
+
+    // A file that grew after its stat must still lose to the cap.
+    var lookahead: [1]u8 = undefined;
+    const extra = file.readStreaming(io, &.{lookahead[0..]}) catch |err| switch (err) {
+        error.EndOfStream => 0,
+        else => return err,
+    };
+    if (extra != 0) return error.FileTooLarge;
+
+    return buffer;
+}
+
+/// Read a file from CWD under a caller-owned byte cap. See
+/// `readFileFromDirBounded`.
+pub fn readBinaryFileBounded(gpa: Allocator, io: std.Io, path: []const u8, limit: usize) ![]u8 {
+    std.debug.assert(path.len > 0);
+    return readFileFromDirBounded(gpa, io, std.Io.Dir.cwd(), path, limit);
+}
+
 /// Read entire file into sentinel-terminated buffer.
 ///
 /// Caller owns returned memory and must free with same allocator.

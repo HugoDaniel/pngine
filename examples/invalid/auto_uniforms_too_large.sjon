@@ -1,0 +1,24 @@
+; Invalid: a uniform binding past the uniform table's 64 KiB bound.
+;
+; 4097 `vec4f` values are 65,552 bytes, past `MAX_AUTO_UNIFORM_BYTES` (64 KiB)
+; and past the u16 size/offset leaves the uniform table can address. The
+; synthesized buffer could not be described by the table, so `:auto-uniforms`
+; refuses at the slot instead of emitting an untrackable buffer.
+
+(shader-module :name code :code """
+struct Big { values: array<vec4f, 4097> }
+@group(0) @binding(0) var<uniform> big: Big;
+
+@compute @workgroup_size(1) fn main() {
+  let v = big.values[0].x;
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

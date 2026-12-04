@@ -1,0 +1,39 @@
+; VGPU-08 Slice B — the join-cap refusal.
+;
+; The ordinary twin (examples/inferred_uniforms_join_cap_hand.sjon) binds the
+; module's @group(0) @binding(0) to nine distinct buffers, one per pipeline-
+; scoped group. This document leaves the ninth to `:auto-uniforms`. The
+; compiler's candidate join (candidateBuffersFor) stops at
+; MAX_UNIFORM_CANDIDATES = 8, so it cannot name the ninth destination; the
+; inferred form must refuse with auto_uniforms_join_cap rather than pick one.
+
+(shader-module :name code :code """
+@group(0) @binding(0) var<uniform> u: vec4f;
+
+@compute @workgroup_size(1) fn main() {
+  let v = u;
+  if (v.x > 1000.0) { return; }
+}
+""")
+
+(buffer :name b0 :size 16 :usage [uniform copy-dst])
+(buffer :name b1 :size 16 :usage [uniform copy-dst])
+(buffer :name b2 :size 16 :usage [uniform copy-dst])
+(buffer :name b3 :size 16 :usage [uniform copy-dst])
+(buffer :name b4 :size 16 :usage [uniform copy-dst])
+(buffer :name b5 :size 16 :usage [uniform copy-dst])
+(buffer :name b6 :size 16 :usage [uniform copy-dst])
+(buffer :name b7 :size 16 :usage [uniform copy-dst])
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name g0 :layout pipe :group 0 (entry :binding 0 :buffer b0))
+(bind-group :name g1 :layout pipe :group 0 (entry :binding 0 :buffer b1))
+(bind-group :name g2 :layout pipe :group 0 (entry :binding 0 :buffer b2))
+(bind-group :name g3 :layout pipe :group 0 (entry :binding 0 :buffer b3))
+(bind-group :name g4 :layout pipe :group 0 (entry :binding 0 :buffer b4))
+(bind-group :name g5 :layout pipe :group 0 (entry :binding 0 :buffer b5))
+(bind-group :name g6 :layout pipe :group 0 (entry :binding 0 :buffer b6))
+(bind-group :name g7 :layout pipe :group 0 (entry :binding 0 :buffer b7))
+
+(bind-group :name inferred :layout pipe :group 0 :auto-uniforms true)

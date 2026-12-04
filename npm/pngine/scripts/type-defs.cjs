@@ -10,11 +10,260 @@
 // ends the string and the script dies with a SyntaxError somewhere further
 // down. Escape it (\`map-read\`), the way the getStats doc already does.
 const sharedTypes = `
-/** Uniform value: number (f32), array (vecNf), or nested array (matNxMf) */
-export type UniformValue = number | number[] | number[][];
+/**
+ * The shared base of the package's error family. Every identity below is an
+ * \`instanceof PngineError\` (and therefore an \`instanceof Error\`). The base
+ * owns \`name\`, \`code\` and \`source\`; a class whose runtime site never set one
+ * of those keeps the value \`undefined\` rather than inventing a string.
+ */
+export class PngineError extends Error {
+  readonly name: string;
+  readonly code: string | undefined;
+  readonly source: string | undefined;
+  constructor(
+    name: string,
+    message: string,
+    fields?: { code?: string; source?: string; cause?: unknown },
+  );
+}
+
+/** The closed \`code\` of a draw-outbox refusal. */
+export type PngineBackpressureErrorCode = "backpressure-full";
+
+/** The two bound fields a backpressure refusal carries. */
+export interface PngineBackpressureErrorFields {
+  capacity: number;
+  pending: number;
+}
+
+/**
+ * A bounded draw outbox refused the message that did not fit. \`source\` is
+ * always "backpressure".
+ */
+export class PngineBackpressureError extends PngineError {
+  readonly name: "PngineBackpressureError";
+  readonly code: PngineBackpressureErrorCode;
+  readonly source: "backpressure";
+  readonly capacity: number;
+  readonly pending: number;
+  constructor(message: string, fields: PngineBackpressureErrorFields);
+}
+
+/** The closed \`code\` of a rejected before-draw hook. */
+export type PngineBeforeDrawErrorCode =
+  | "before-draw-async"
+  | "before-draw-invalid"
+  | "before-draw-threw";
+
+/**
+ * A before-draw hook returned a Promise/thenable, returned a malformed patch,
+ * or threw. \`source\` is always "before-draw".
+ */
+export class PngineBeforeDrawError extends PngineError {
+  readonly name: "PngineBeforeDrawError";
+  readonly code: PngineBeforeDrawErrorCode;
+  readonly source: "before-draw";
+  constructor(code: PngineBeforeDrawErrorCode, message: string, extra?: { cause?: unknown });
+}
+
+/**
+ * A WebGPU validation/OOM/device-loss fault. \`source\` names the seam that
+ * raised it; \`code\` is present only where that path has a stable refusal code.
+ */
+export class PngineGPUError extends PngineError {
+  readonly name: "PngineGPUError";
+  readonly code: string | undefined;
+  readonly source: string;
+  readonly requestId?: number;
+  readonly operation?: string;
+  constructor(
+    message: string,
+    fields: { source: string; code?: string; requestId?: number; operation?: string },
+  );
+}
+
+/**
+ * A failed INIT. \`source\` is always "init"; \`code\` carries the underlying
+ * refusal when the raising operation had one (the set is open-ended: decoder,
+ * loss and capability codes share the channel).
+ */
+export class PngineInitError extends PngineError {
+  readonly name: "PngineInitError";
+  readonly code: string | undefined;
+  readonly source: "init";
+  readonly operation?: string;
+  constructor(message: string, fields?: { code?: string; operation?: string });
+}
+
+/** The closed \`code\` of a rejected awaited restart. */
+export type PngineRestartErrorCode =
+  | "restart-failed"
+  | "restart-timeout"
+  | "destroyed"
+  | "worker-error";
+
+/**
+ * A rejected \`restartSettled\`. The old site set no \`source\`, so it stays
+ * \`undefined\`.
+ */
+export class PngineRestartError extends PngineError {
+  readonly name: "PngineRestartError";
+  readonly code: PngineRestartErrorCode;
+  readonly source: string | undefined;
+  constructor(code: PngineRestartErrorCode, message: string);
+}
+
+/**
+ * A WGSL compilation error, with the located fields the worker sends. The old
+ * site set no \`code\` or \`source\`, so both stay \`undefined\`.
+ */
+export class PngineShaderError extends PngineError {
+  readonly name: "PngineShaderError";
+  readonly code: string | undefined;
+  readonly source: string | undefined;
+  readonly lineNum: number;
+  readonly linePos: number;
+  readonly context: string;
+  constructor(message: string, fields: { lineNum: number; linePos: number; context: string });
+}
+
+/**
+ * A refused or failed direct-readback request. \`source\` is always "readback";
+ * a device loss takes the PngineGPUError path instead.
+ */
+export class PngineReadbackError extends PngineError {
+  readonly name: "PngineReadbackError";
+  readonly code: string;
+  readonly source: "readback";
+  readonly requestId?: number;
+  readonly operation?: string;
+  constructor(
+    code: string,
+    message: string,
+    extra?: { cause?: unknown; requestId?: number; operation?: string },
+  );
+}
+
+/**
+ * The closed set of refusal distinctions a headless Node entry can name
+ * (VGPU-03). A missing backend is its own code, never "unsupported media".
+ */
+export type PngineCapabilityErrorCode =
+  | "headless-backend-unavailable"
+  | "headless-adapter-unavailable"
+  | "capability-unsupported"
+  | "readback-unavailable";
+
+/**
+ * The fields new PngineCapabilityError(...) accepts. The runtime defaults
+ * surface to "node", capability to "real-render", and requirement to null.
+ */
+export interface PngineCapabilityErrorFields {
+  code: PngineCapabilityErrorCode;
+  message: string;
+  surface?: "node";
+  operation: string;
+  capability?: string;
+  requirement?: string | null;
+}
+
+/**
+ * A named host-capability refusal from a real-render Node entry point.
+ *
+ * dist/index.cjs and dist/index.mjs export this class, and the browser
+ * viewer/dev bundles export it too, so a consumer can write
+ * error instanceof PngineCapabilityError and narrow on code.
+ */
+export class PngineCapabilityError extends PngineError {
+  readonly name: "PngineCapabilityError";
+  readonly code: PngineCapabilityErrorCode;
+  readonly source: string | undefined;
+  readonly surface: "node";
+  readonly operation: string;
+  readonly capability: string;
+  readonly requirement: string | null;
+  constructor(fields: PngineCapabilityErrorFields);
+}
+
+/** Uniform value: number (f32), array (vecNf), nested array (matNxMf), or a same-kind typed array (block-bearing payloads). */
+export type UniformValue = number | number[] | number[][] | ArrayBufferView;
+
+/** The long form of one \`uniforms\` entry: its value plus a pooled member selector. */
+export interface UniformEntry {
+  value: UniformValue;
+  /**
+   * Which member of a qualified pooled destination: \`k\` for member k,
+   * \`"active"\` for the member the coming frame reads at \`:ping-pong 0\`.
+   * Absent → every member (the writeBuffer vocabulary). Only valid on a
+   * qualified \`<buffer>:<path>\` name.
+   */
+  poolIndex?: number | "active";
+}
 
 /** Bytes for a buffer: any typed array or DataView (written as the window it covers), or a bare ArrayBuffer. */
 export type BufferBytes = ArrayBufferView | ArrayBuffer;
+
+/**
+ * The pool size behind a qualified name's buffer; never when the name is bare
+ * or the buffer is not in the generated \`Buffers\` map.
+ */
+type QualifiedPool<B, K extends string> = K extends \`\${infer Buffer}:\${string}\`
+  ? Buffer extends keyof B
+    ? B[Buffer] extends { pool: infer P extends number }
+      ? P
+      : never
+    : never
+  : never;
+
+/**
+ * The member indices a pooled destination accepts: 0..P-1. The generated
+ * \`Buffers\` map carries the pool size as a literal, so a small pool gets a
+ * literal union and an out-of-range selector is a compile error — the same
+ * value the runtime refuses with \`pool-range\`. A non-literal size (the broad
+ * default map) stays \`number\`, and so does a pool past 32 members: TypeScript
+ * has no non-recursive numeric range type, and a deep recursion would cost
+ * more than the safety it adds.
+ */
+type PoolMember<P extends number, M extends number[] = []> = number extends P
+  ? number
+  : M["length"] extends P
+    ? M[number]
+    : M["length"] extends 32
+      ? number
+      : PoolMember<P, [...M, M["length"]]>;
+
+/**
+ * A pooled selector belongs only to a qualified name of a pooled buffer
+ * (pool > 1). A bare pooled spelling keeps base-member routing and refuses a
+ * selector, and a non-pooled destination refuses one too; a pooled one takes
+ * a member index inside its generated pool or \`"active"\`.
+ */
+type PoolSelector<B, K extends string> = [QualifiedPool<B, K>] extends [never]
+  ? { poolIndex?: never }
+  : [QualifiedPool<B, K>] extends [1]
+    ? { poolIndex?: never }
+    : { poolIndex?: PoolMember<QualifiedPool<B, K>> | "active" };
+
+/** One long-form uniform entry, narrowed by its name's selector policy. */
+type UniformEntryFor<B, K extends string, V> = V | ({ value: V } & PoolSelector<B, K>);
+
+/**
+ * An empty generated map is a rejecting bag, not the unconstrained \`{}\`.
+ * \`{}\` and an absent map stay valid; an unknown fresh key does not.
+ */
+type UniformBag<U, B> = [keyof U] extends [never]
+  ? Record<string, never>
+  : { [K in keyof U]?: UniformEntryFor<B, K & string, U[K]> };
+
+/** The same empty-map rule for the draw override's buffer bag. */
+type BufferBag<B> = [keyof B] extends [never]
+  ? Record<string, never>
+  : { [K in keyof B]?: BufferBytes | BufferWrite };
+
+/** The same empty-map rule for the draw override's texture bag. */
+type TextureBag<T> = [keyof T] extends [never]
+  ? Record<string, never>
+  : { [K in keyof T]?: TextureBytes | TextureWrite };
 
 /** The long form of one \`buffers\` entry. */
 export interface BufferWrite {
@@ -151,18 +400,155 @@ export interface UniformField {
   control: boolean;
 }
 
-export interface DrawOptions {
+/**
+ * One draw's overrides, narrowed by the instance's generated program types.
+ * The defaults reproduce the pre-generic surface, so an untyped instance keeps
+ * today's broad records.
+ */
+export interface DrawOptions<
+  U = Record<string, UniformValue>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+> {
   time?: number;
   /**
    * The \`(frame :name …)\` this ONE draw renders, or null for the executor's
    * own choice. Absent, the draw carries the pin setFrame holds.
    */
   frame?: string | null;
-  uniforms?: Record<string, UniformValue>;
+  uniforms?: UniformBag<U, B>;
   /** Bytes for buffers by their \`(buffer :name …)\`, applied at the head of this frame. */
-  buffers?: Record<string, BufferBytes | BufferWrite>;
+  buffers?: BufferBag<B>;
   /** Bytes for textures by their \`(texture :name …)\`, applied after buffers and before this frame's commands. */
-  textures?: Record<string, TextureBytes | TextureWrite>;
+  textures?: TextureBag<T>;
+}
+
+/** The argument object a synchronous before-draw hook receives. */
+export interface BeforeDrawArgs {
+  /** The reduced playback clock; the same value the draw message carries. */
+  time: number;
+  /** Forward advance in the playback clock since the previous driver draw; never negative. */
+  deltaTime: number;
+  /** Driver draws emitted before this one: the first is 0. */
+  frameIndex: number;
+}
+
+/**
+ * The host-state patch a before-draw hook may return. The three bags are the
+ * same ones a draw carries, narrowed by the instance's generated program maps:
+ * an unknown name, a wrong scalar/tuple/struct shape, or a texture name in the
+ * buffer bag (and the reverse) is a type error.
+ */
+export interface BeforeDrawPatch<
+  U = Record<string, UniformValue>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+> {
+  uniforms?: UniformBag<U, B>;
+  /** Bytes for buffers by their \`(buffer :name …)\`, applied at the head of this frame. */
+  buffers?: BufferBag<B>;
+  /** Bytes for textures by their \`(texture :name …)\`, applied after buffers. */
+  textures?: TextureBag<T>;
+}
+
+/**
+ * A synchronous before-draw hook. It runs once per intended draw and returns
+ * the inputs that ride the same draw message as \`time\`; it may return nothing,
+ * null, or a patch. The return type deliberately has no Promise arm: an async
+ * hook is a type error at this boundary, and a JS caller that returns a
+ * thenable is refused at runtime with the named \`before-draw-async\` error.
+ */
+export type BeforeDrawHook<
+  U = Record<string, UniformValue>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+> = (args: BeforeDrawArgs) => BeforeDrawPatch<U, B, T> | void | null;
+
+/*
+ * Why the hook takes a type parameter at the call site.
+ *
+ * An arrow function passed to a generic call is a context-sensitive argument:
+ * TypeScript checks its body while it is still inferring the call's type
+ * arguments, so the arrow's return expression is not contextually typed by a
+ * mapped type that depends on an unfixed parameter. BeforeDrawPatch<U, B, T>
+ * is exactly that shape, so an inline dir: [1, 2, 3] would widen to number[]
+ * and be refused after inference, while the same literal in draw(p, {
+ * uniforms: ... }) (a plain object argument, checked after inference) is
+ * contextually typed by the generated tuple. Passing the hook
+ * itself as a constrained type parameter gives the arrow's return the
+ * constraint as its contextual type, which restores tuple/struct inference.
+ * Excess-key checking (normally the object literal's) is then restored by
+ * BeforeDrawExactness below, so the fix accepts the same valid literals
+ * without accepting a name the generated maps do not declare.
+ */
+
+/** The value an inferred hook type returns; never for a non-function. */
+type BeforeDrawReturn<H> = H extends (...args: never[]) => infer R ? R : never;
+
+/** Extra keys in one uniform value beyond its generated shape, or never. */
+type UniformValueExtraKeys<A, E> = [A] extends [readonly unknown[]]
+  ? never
+  : [A] extends [ArrayBufferView | ArrayBuffer]
+    ? never
+    : A extends object
+      ? [Exclude<keyof A, "value" | "poolIndex">] extends [never]
+        ? "value" extends keyof A
+          ? UniformValueExtraKeys<A["value"], E>
+          : never
+        : Exclude<keyof A, keyof E>
+      : never;
+
+/** Extra names in a uniforms bag, including extras inside a struct value. */
+type UniformExtraKeys<X, U> = {
+  -readonly [K in keyof X]-?: K extends keyof U ? UniformValueExtraKeys<X[K], U[K]> : K;
+}[keyof X];
+
+/** Every name a returned patch declares beyond the generated maps, or never. */
+type BeforeDrawExtraKeys<R, U, B, T> = R extends void | null
+  ? never
+  : R extends object
+    ? Exclude<keyof R, "uniforms" | "buffers" | "textures">
+      | (R extends { uniforms?: infer X } ? UniformExtraKeys<NonNullable<X>, U> : never)
+      | (R extends { buffers?: infer Y } ? Exclude<keyof NonNullable<Y>, keyof B> : never)
+      | (R extends { textures?: infer Z } ? Exclude<keyof NonNullable<Z>, keyof T> : never)
+    : never;
+
+/**
+ * The excess-key half of the hook's check: unknown when every name the hook's
+ * return can declare is a key of the generated maps, and a required marker
+ * member otherwise. The call site's inference supplies the concrete return.
+ */
+type BeforeDrawExactness<H, U, B, T> = [BeforeDrawExtraKeys<BeforeDrawReturn<H>, U, B, T>] extends [never]
+  ? unknown
+  : { readonly __beforeDrawPatchNamesOnlyGeneratedKeys: never };
+
+/** \`play\`'s options, narrowed by the instance's generated program maps. */
+export interface PlayOptions<
+  U = Record<string, UniformValue>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+  H extends BeforeDrawHook<U, B, T> | null | undefined =
+    | BeforeDrawHook<U, B, T>
+    | null
+    | undefined,
+> {
+  /** The clock length in seconds, or null for the unbounded clock. */
+  loop?: number | null;
+  /**
+   * Target draw rate in frames per second, or null for no cap (draw every
+   * display frame). Display frames before the next \`1/fps\` slot draw nothing
+   * and run no hook. A non-null value must be a finite number greater than
+   * zero; anything else is a TypeError before playback starts.
+   */
+  fps?: number | null;
+  /**
+   * The synchronous hook whose patch rides the draw its time describes, or
+   * null to unregister the hook. Absent keeps the registration already on the
+   * instance. The fourth parameter is inferred at the call site so the hook's
+   * inline return is contextually typed; callers normally leave it at its
+   * default.
+   */
+  beforeDraw?: H;
 }
 
 /**
@@ -178,7 +564,25 @@ export interface AudioInfo {
   readonly currentTime: number;
 }
 
-export interface PngineInstance {
+/**
+ * Type-only brands. \`PngineInstance<U, B, T>\` carries the generated program
+ * contract in these optional symbol properties; nothing ever assigns them at
+ * runtime, and a plain/default instance stays structurally identical.
+ */
+declare const pngineUniformBrand: unique symbol;
+declare const pngineBufferBrand: unique symbol;
+declare const pngineTextureBrand: unique symbol;
+
+/**
+ * A loaded payload. The three type parameters are the generated \`Uniforms\`,
+ * \`Buffers\` and \`Textures\` maps (see \`pngine render --types\`). They default
+ * to the broad pre-generic records, so existing untyped callers keep working.
+ */
+export interface PngineInstance<
+  U = Record<string, UniformValue>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+> {
   readonly width: number;
   readonly height: number;
   /** How many \`(frame :name …)\` the payload defines. */
@@ -189,7 +593,26 @@ export interface PngineInstance {
   readonly currentFrame: string | null;
   /** The song, when the payload carries a \`pNGa\` chunk; null otherwise. */
   readonly audio: AudioInfo | null;
+  /** Type-only: the document's generated uniform map. Never present at runtime. */
+  readonly [pngineUniformBrand]?: U;
+  /** Type-only: the document's generated buffer map. Never present at runtime. */
+  readonly [pngineBufferBrand]?: B;
+  /** Type-only: the document's generated texture map. Never present at runtime. */
+  readonly [pngineTextureBrand]?: T;
 }
+
+/** The generated uniform map an instance carries (or the broad default). */
+export type UniformsOf<P> = P extends PngineInstance<infer U, any, any>
+  ? U
+  : Record<string, UniformValue>;
+/** The generated buffer map an instance carries (or the broad default). */
+export type BuffersOf<P> = P extends PngineInstance<any, infer B, any>
+  ? B
+  : Record<string, BufferInfo>;
+/** The generated texture map an instance carries (or the broad default). */
+export type TexturesOf<P> = P extends PngineInstance<any, any, infer T>
+  ? T
+  : Record<string, TextureInfo>;
 
 export function destroy(instance: PngineInstance): PngineInstance;
 /**
@@ -197,13 +620,41 @@ export function destroy(instance: PngineInstance): PngineInstance;
  * wrong kind is a TypeError before anything posts, a destroyed instance
  * returns it untouched, and the instance comes back for chaining.
  */
-export function draw(instance: PngineInstance, options?: DrawOptions): PngineInstance;
+export function draw<P extends PngineInstance<any, any, any>>(
+  instance: P,
+  options?: DrawOptions<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>>,
+): P;
 /**
  * Start (or resume) the clock. \`loop\` is the clock length in seconds, or null
  * for the unbounded clock; absent, a length already set stays. A length that
  * is neither null nor a finite number greater than zero is a TypeError.
+ *
+ * \`fps\` is an optional target cadence; display frames before the next
+ * \`1/fps\` slot draw nothing and run no hook. Absent keeps the rate already
+ * registered; null removes the cap. A non-null rate that is not a finite
+ * number greater than zero is a TypeError. The schedule is anchored to the
+ * monotonic play start and accumulates fractional intervals, so a target that
+ * is not a multiple of the display frame does not truncate.
+ *
+ * \`beforeDraw\` is a synchronous hook run once per intended draw, or null to
+ * unregister it. Its returned uniforms/buffers/textures ride the same draw
+ * message as the reduced time, and the patch's names and value shapes are
+ * narrowed by the instance's generated program maps. Inline vector, matrix,
+ * fixed-array and struct literals are contextually typed exactly as they are
+ * in \`draw\`'s override. A Promise/thenable return is a type error here and the
+ * named \`before-draw-async\` refusal at runtime.
  */
-export function play(instance: PngineInstance, options?: { loop?: number | null }): PngineInstance;
+export function play<
+  P extends PngineInstance<any, any, any>,
+  H extends BeforeDrawHook<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>> | null | undefined =
+    | BeforeDrawHook<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>>
+    | null
+    | undefined,
+>(
+  instance: P,
+  options?: PlayOptions<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>, H> &
+    BeforeDrawExactness<H, UniformsOf<P>, BuffersOf<P>, TexturesOf<P>>,
+): P;
 export function pause(instance: PngineInstance): PngineInstance;
 export function stop(instance: PngineInstance): PngineInstance;
 export function seek(instance: PngineInstance, time: number): PngineInstance;
@@ -220,13 +671,24 @@ export function setFrame(instance: PngineInstance, frame: string | null): Pngine
  * reaches onError as a PngineGPUError with source "set-uniform" (see
  * getUniforms); with \`{ redraw: false }\` the value rides the next draw from
  * anywhere instead of drawing now — the option writeBuffer spells the same
- * way. (A positional boolean here was a documented no-op through 3.0.1 and
+ * way. A qualified pooled name takes \`poolIndex\` in the same trailing options
+ * (\`k\`, \`"active"\`, or omitted for every member); a bare name refuses one.
+ * (A positional boolean here was a documented no-op through 3.0.1 and
  * is refused as a TypeError since.)
  */
-export function setUniform(instance: PngineInstance, name: string, value: UniformValue, options?: { redraw?: boolean }): PngineInstance;
-export function setUniforms(instance: PngineInstance, uniforms: Record<string, UniformValue>, options?: { redraw?: boolean }): PngineInstance;
+export function setUniform<P extends PngineInstance<any, any, any>, K extends keyof UniformsOf<P> & string>(
+  instance: P,
+  name: K,
+  value: UniformsOf<P>[K],
+  options?: { redraw?: boolean } & PoolSelector<BuffersOf<P>, K>,
+): P;
+export function setUniforms<P extends PngineInstance<any, any, any>>(
+  instance: P,
+  uniforms?: UniformBag<UniformsOf<P>, BuffersOf<P>>,
+  options?: { redraw?: boolean },
+): P;
 /** Every reflected uniform field by name (see UniformField). */
-export function getUniforms(instance: PngineInstance): Promise<Record<string, UniformField>>;
+export function getUniforms<P extends PngineInstance<any, any, any>>(instance: P): Promise<Record<string, UniformField>>;
 /**
  * Put bytes in a buffer by its \`(buffer :name …)\`. With \`redraw\` (the default)
  * this is one draw carrying the write; with \`redraw: false\` the write rides the
@@ -235,12 +697,15 @@ export function getUniforms(instance: PngineInstance): Promise<Record<string, Un
  * the frame itself writes, a bad pool member, no copy-dst, misaligned, out of
  * range — reaches onError as a PngineGPUError with source "write-buffer".
  */
-export function writeBuffer(
-  instance: PngineInstance,
-  name: string,
+export function writeBuffer<
+  P extends PngineInstance<any, any, any>,
+  K extends keyof BuffersOf<P> & string,
+>(
+  instance: P,
+  name: K,
   bytes: BufferBytes,
   options?: { offset?: number; poolIndex?: number | "active"; redraw?: boolean },
-): PngineInstance;
+): P;
 /**
  * Put bytes in a texture by its \`(texture :name …)\`. With \`redraw\` (the
  * default) this is one draw carrying the write; with \`redraw: false\` the
@@ -253,9 +718,12 @@ export function writeBuffer(
  * little data — reaches onError as a PngineGPUError with source
  * "write-texture".
  */
-export function writeTexture(
-  instance: PngineInstance,
-  name: string,
+export function writeTexture<
+  P extends PngineInstance<any, any, any>,
+  K extends keyof TexturesOf<P> & string,
+>(
+  instance: P,
+  name: K,
   bytes: TextureBytes,
   options?: {
     offset?: number;
@@ -268,7 +736,7 @@ export function writeTexture(
     poolIndex?: number | "active";
     redraw?: boolean;
   },
-): PngineInstance;
+): P;
 /** Every currently created named texture, by name — writable, and why not. */
 export function getTextures(instance: PngineInstance): Promise<Record<string, TextureInfo>>;
 /**
@@ -402,6 +870,7 @@ export function pngine(
   source: ArrayBuffer | Uint8Array | Blob | string | HTMLImageElement,
   options: ViewerOptions
 ): Promise<PngineInstance>;
+
 ${sharedTypes}
 `;
 
@@ -501,6 +970,16 @@ export function getExecutorVariantName(plugins: PayloadInfo['plugins']): string;
 `;
 
 const coreTypes = `
+/** Uniform value: number, flat array, nested array, or a same-kind typed array (the main API's UniformValue). */
+export type UniformValue = number | number[] | number[][] | ArrayBufferView;
+
+/** The long form of one \`uniforms\` entry: value plus a pooled member selector. */
+export interface UniformEntry {
+  value: UniformValue;
+  /** k, "active", or absent for every member (a qualified pooled name only). */
+  poolIndex?: number | "active";
+}
+
 export interface UniformInfo {
   bufferId: number;
   offset: number;
@@ -517,6 +996,70 @@ export interface UniformInfo {
   /** A control's 1-based slot in the executor's table; slot 0 is \`time\`. */
   slot?: number;
 }
+
+/** The pool size behind a qualified name's buffer; never for a bare/unknown name. */
+type QualifiedPool<B, K extends string> = K extends \`\${infer Buffer}:\${string}\`
+  ? Buffer extends keyof B
+    ? B[Buffer] extends { pool: infer P extends number }
+      ? P
+      : never
+    : never
+  : never;
+
+/** The valid member indices 0..P-1; \`number\` for a non-literal or a pool past 32. */
+type PoolMember<P extends number, M extends number[] = []> = number extends P
+  ? number
+  : M["length"] extends P
+    ? M[number]
+    : M["length"] extends 32
+      ? number
+      : PoolMember<P, [...M, M["length"]]>;
+
+/** A selector is accepted only on a qualified name of a pooled buffer (pool > 1), inside its member range. */
+type PoolSelector<B, K extends string> = [QualifiedPool<B, K>] extends [never]
+  ? { poolIndex?: never }
+  : [QualifiedPool<B, K>] extends [1]
+    ? { poolIndex?: never }
+    : { poolIndex?: PoolMember<QualifiedPool<B, K>> | "active" };
+
+/** A positional selector has the same policy as the shared options object. */
+type PositionalSelector<B, K extends string> = PoolSelector<B, K> extends { poolIndex?: infer S } ? S : never;
+
+/** One long-form uniform entry, narrowed by its name's selector policy. */
+type UniformEntryFor<B, K extends string, V> = V | ({ value: V } & PoolSelector<B, K>);
+
+/** An empty generated map is a rejecting bag, not the unconstrained \`{}\`. */
+type UniformBag<U, B> = [keyof U] extends [never]
+  ? Record<string, never>
+  : { [K in keyof U]?: UniformEntryFor<B, K & string, U[K]> };
+
+/** The same empty-map rule for the core buffer bag. */
+type BufferWriteBag<B> = [keyof B] extends [never]
+  ? Record<string, never>
+  : {
+      [K in keyof B]?: ArrayBufferView | ArrayBuffer | {
+        bytes: ArrayBufferView | ArrayBuffer;
+        offset?: number;
+        poolIndex?: number | "active";
+      };
+    };
+
+/** The same empty-map rule for the core texture bag. */
+type TextureWriteBag<T> = [keyof T] extends [never]
+  ? Record<string, never>
+  : {
+      [K in keyof T]?: ArrayBufferView | ArrayBuffer | {
+        bytes: ArrayBufferView | ArrayBuffer;
+        offset?: number;
+        bytesPerRow?: number;
+        rowsPerImage?: number;
+        origin?: number[];
+        mipLevel?: number;
+        aspect?: "all" | "depth-only" | "stencil-only";
+        size?: number[];
+        poolIndex?: number | "active";
+      };
+    };
 
 /** One \`(buffer :name …)\` from the payload's buffer-name block. */
 export interface BufferName {
@@ -564,6 +1107,21 @@ export interface UniformTableResult {
   buffers: Map<string, BufferName>;
   /** Empty for a payload minted before the block (header flag bit 7 clear). */
   textures: Map<string, TextureName>;
+  /** The identity block's parser context, or null for a pre-identity payload. */
+  identity: { start: number; end: number } | null;
+  /**
+   * The general layout block's parser context, or null for a pre-layout
+   * payload. Pass it to createUniformLayouts() and install the result with
+   * setUniformLayouts().
+   */
+  layout: {
+    start: number;
+    end: number;
+    hasIdentity: boolean;
+    bindings: { bufferId: number; group: number; binding: number }[];
+  } | null;
+  /** Bare field names the legacy table held more than once (last record wins). */
+  duplicates: Set<string>;
 }
 
 /** One named buffer, as getBuffers reports it. */
@@ -575,13 +1133,44 @@ export interface BufferInfo {
   frameWritten: boolean;
 }
 
-export interface CoreDispatcher {
+export interface CoreDispatcher<
+  U = Record<string, number | number[] | number[][] | ArrayBufferView>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+> {
   setMemory(memory: WebAssembly.Memory): void;
   execute(ptr: number): Promise<void> | void;
-  /** Refusals (an unreflected name, a buffer the stream never created) reach setOnError with source "set-uniform". */
-  setUniform(name: string, value: number | number[] | number[][]): boolean;
-  setUniforms(uniforms: Record<string, number | number[] | number[][]>): number;
-  setUniformTable(table: Map<string, UniformInfo>): void;
+  /**
+   * Refusals (an unreflected name, a buffer the stream never created) reach
+   * setOnError with source "set-uniform". A qualified pooled name takes
+   * \`poolIndex\`; \`"active"\` needs the coming frame's \`frameCounter\`.
+   * The defaults are the pre-generic record; annotate the dispatcher with the
+   * generated maps for checked names and values.
+   */
+  setUniform<K extends keyof U & string>(
+    name: K,
+    value: U[K],
+    poolIndex?: PositionalSelector<B, K>,
+    frameCounter?: number,
+  ): boolean;
+  setUniforms(
+    uniforms: UniformBag<U, B>,
+    frameCounter?: number,
+  ): number;
+  setUniformTable(table: Map<string, UniformInfo>, duplicates?: Set<string>): void;
+  /**
+   * Install parseUniformIdentities(bytecode, parsed.identity, parsed.strings),
+   * so qualified and unique bare names resolve from the canonical map. Without
+   * it every name keeps the legacy last-parsed routing.
+   */
+  setUniformIdentities(identity: object | null): void;
+  /**
+   * Install the general layout block:
+   * \`createUniformLayouts(bytecode, parseUniformTable(bytecode).layout)\`.
+   * When present every non-control write packs through the block's type node;
+   * null/absent keeps the legacy converter for a pre-block payload.
+   */
+  setUniformLayouts(layouts: object | null): void;
   /**
    * Install the executor's control table: the Float32Array a host builds over
    * \`getControlPtr()\` (65 slots — \`time\` at 0, controls at 1..64), or null when
@@ -597,7 +1186,7 @@ export interface CoreDispatcher {
    * Returns the number of queue writes made.
    */
   writeBuffers(
-    buffers: Record<string, ArrayBufferView | ArrayBuffer | { bytes: ArrayBufferView | ArrayBuffer; offset?: number; poolIndex?: number | "active" }>,
+    buffers: BufferWriteBag<B>,
     frameCounter?: number,
   ): number;
   getBuffers(): Record<string, BufferInfo>;
@@ -610,17 +1199,7 @@ export interface CoreDispatcher {
    * Returns the number of queue writes made.
    */
   writeTextures(
-    textures: Record<string, ArrayBufferView | ArrayBuffer | {
-      bytes: ArrayBufferView | ArrayBuffer;
-      offset?: number;
-      bytesPerRow?: number;
-      rowsPerImage?: number;
-      origin?: number[];
-      mipLevel?: number;
-      aspect?: "all" | "depth-only" | "stencil-only";
-      size?: number[];
-      poolIndex?: number | "active";
-    }>,
+    textures: TextureWriteBag<T>,
     frameCounter?: number,
   ): number;
   getTextures(): Record<string, TextureInfo>;
@@ -644,7 +1223,13 @@ export interface CoreDispatcher {
 
 export function createCommandDispatcher(device: GPUDevice, ctx: GPUCanvasContext): unknown;
 export function parseUniformTable(bytecode: Uint8Array): UniformTableResult;
-export function createCoreDispatcher(device: GPUDevice, ctx: GPUCanvasContext): CoreDispatcher;
+/** Parse the general layout block's context; install it with setUniformLayouts. */
+export function createUniformLayouts(bytecode: Uint8Array, context: UniformTableResult["layout"]): object | null;
+export function createCoreDispatcher<
+  U = Record<string, number | number[] | number[][] | ArrayBufferView>,
+  B = Record<string, BufferInfo>,
+  T = Record<string, TextureInfo>,
+>(device: GPUDevice, ctx: GPUCanvasContext): CoreDispatcher<U, B, T>;
 export function getDevice(adapter?: GPUAdapter): Promise<GPUDevice>;
 /** The authored \`(canvas :alpha-mode …)\` of a payload (header flag), for configureCanvas. */
 export function canvasAlphaMode(bytecode: Uint8Array): "opaque" | "premultiplied";

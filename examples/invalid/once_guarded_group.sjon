@@ -1,0 +1,18 @@
+; INVALID: a one-time group carrying a :when guard.
+;
+; The frame names the group in :init, so its steps are supposed to run once
+; per load. A guard can make the group run zero times or many times, which
+; contradicts one-time; the refusal names the group and the :when key.
+(control :name scene)
+(shader-module :name cs :code """
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+@compute @workgroup_size(1) fn main() { buf[0] = 1.0; }
+""")
+(buffer :name buf :size 4 :usage [storage])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :buffer buf))
+(compute-pass :name seed :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(step-group :name maybe :when scene :perform [seed])
+(frame :name main :init [maybe] :perform [])

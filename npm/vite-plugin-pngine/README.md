@@ -76,8 +76,35 @@ import shaderUrl from "./shader.sjon?png"
 ```
 
 Requires the `pngine` CLI to be available (`npm install pngine`). `.sjon` is a
-first-class CLI input. In dev mode, files are compiled on demand with caching.
-HMR is supported — changing a `.sjon` file triggers recompilation.
+first-class CLI input. In dev mode, files are compiled on demand: one
+asynchronous CLI call per miss and binary stdout (`-o -`). The CLI's
+`--manifest` record is written to a unique temporary file for that same compile
+and removed afterwards, so the plugin never re-parses SJON/WGSL to discover
+dependencies.
+
+The cache key is the compiler version, the effective compile options, and the
+SHA-256 of every input the manifest names — the root, WGSL fragments, imported
+documents, data blobs, WASM sources, and package fragments. Mtimes are not
+consulted: touching a file is a hit, and a content edit that restores the old
+mtime is a miss.
+
+Every manifest input is registered as a watch dependency. Editing any of them
+invalidates the virtual module and its importers, aborts the compile that edit
+superseded, and recompiles the affected roots. Vite ignores `node_modules` by
+default even for explicitly added paths, so installed package fragments also go
+through a small directory fallback that re-enters Vite's own change pipeline.
+A diagnostic that names a transitive file is surfaced as the Vite error's
+source (`id`/`loc`), not as a failure of the root. Editing an unrelated file in
+the same directory does nothing.
+
+The CLI is resolved once, in this order:
+
+1. `pngineBin` (explicit override; a missing override is an error)
+2. the local build at `zig-out/bin/pngine` (the nearest `build.zig`)
+3. the installed platform package (`@pngine/<platform>-<arch>`)
+4. `npx --no-install pngine` (never an implicit network install)
+
+When none exists the error names every place searched and the install command.
 
 ## Configuration
 
@@ -94,6 +121,14 @@ interface PnginePluginOptions {
 
   /** Compile .sjon source files via CLI. @default false */
   compile?: boolean
+
+  /**
+   * Explicit path to the pngine CLI. Relative paths resolve against the Vite
+   * working directory. A missing override is an error; unset it to use the
+   * local build, installed package, or the no-network npx fallback.
+   * @default undefined
+   */
+  pngineBin?: string
 
   /** CLI compile options (when compile: true). */
   compileOptions?: {
@@ -115,7 +150,7 @@ When `true` (default), inlined JS/CSS files are removed from the output director
 
 ### `compile`
 
-When `true`, `.sjon` source files can be imported with the `?png` query. The plugin compiles them to PNG using the `pngine` CLI. Results are cached by file modification time.
+When `true`, `.sjon` source files can be imported with the `?png` query. The plugin compiles them to PNG using the `pngine` CLI. Results are cached by compiler version, the effective `compileOptions`, and every input content hash from the compile manifest; an option change or a same-mtime content edit misses. Compilation is asynchronous, writes the PNG to stdout, and the only temporary file is the manifest for that compile, removed on success and failure alike.
 
 ## Examples
 

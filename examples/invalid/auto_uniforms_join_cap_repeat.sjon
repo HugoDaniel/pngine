@@ -1,0 +1,46 @@
+; VGPU-08 Slice B — the join-cap count is DISTINCT destinations, not row visits.
+;
+; The module is instantiated by BOTH stages of one render pipeline, so the
+; per-pipeline join walks the slot's rows twice. Eight authored buffers plus the
+; inferred ninth are nine distinct destinations; the refusal must print nine,
+; not ten. The count is deduplicated against every seen destination, including
+; the ones past the 8-way cap.
+
+(shader-module :name code :code """
+@group(0) @binding(0) var<uniform> u: vec4f;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  return u + vec4f(f32(i));
+}
+@fragment fn fs() -> @location(0) vec4f { return u; }
+""")
+
+(buffer :name b0 :size 16 :usage [uniform copy-dst])
+(buffer :name b1 :size 16 :usage [uniform copy-dst])
+(buffer :name b2 :size 16 :usage [uniform copy-dst])
+(buffer :name b3 :size 16 :usage [uniform copy-dst])
+(buffer :name b4 :size 16 :usage [uniform copy-dst])
+(buffer :name b5 :size 16 :usage [uniform copy-dst])
+(buffer :name b6 :size 16 :usage [uniform copy-dst])
+(buffer :name b7 :size 16 :usage [uniform copy-dst])
+
+(render-pipeline :name p :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format rgba8unorm)))
+
+(bind-group :name g0 :layout p :group 0 (entry :binding 0 :buffer b0))
+(bind-group :name g1 :layout p :group 0 (entry :binding 0 :buffer b1))
+(bind-group :name g2 :layout p :group 0 (entry :binding 0 :buffer b2))
+(bind-group :name g3 :layout p :group 0 (entry :binding 0 :buffer b3))
+(bind-group :name g4 :layout p :group 0 (entry :binding 0 :buffer b4))
+(bind-group :name g5 :layout p :group 0 (entry :binding 0 :buffer b5))
+(bind-group :name g6 :layout p :group 0 (entry :binding 0 :buffer b6))
+(bind-group :name g7 :layout p :group 0 (entry :binding 0 :buffer b7))
+(bind-group :name inferred :layout p :group 0 :auto-uniforms true)
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline p :bind-groups [inferred]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

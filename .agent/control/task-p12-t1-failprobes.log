@@ -1,0 +1,169 @@
+=== probe 1: file_resolver.sha256 returns zeros (content-hash component) ===
+▶ compile --manifest
+  ✖ records exact absolute paths, kinds, read-byte hashes, options, version and output (761.120909ms)
+  ✔ represent a stdin root with no path and the hash of the piped bytes (108.304248ms)
+  ✖ same content with a changed mtime is byte-identical; changed content with the same mtime misses (323.763993ms)
+  ✔ an option change with identical inputs misses (215.290449ms)
+  ✔ refuses when a file in the previous manifest has vanished, naming it (213.205542ms)
+  ✔ an output write failure leaves the previous manifest byte-identical and writes no artifact (211.239366ms)
+  ✔ --manifest - writes the JSON to stdout; two stdout owners are refused (133.30134ms)
+✖ compile --manifest (1970.155687ms)
+ℹ tests 7
+ℹ suites 1
+ℹ pass 5
+ℹ fail 2
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2093.249001
+
+✖ failing tests:
+
+test at tests/npm/manifest.test.js:91:3
+✖ records exact absolute paths, kinds, read-byte hashes, options, version and output (761.120909ms)
+  AssertionError [ERR_ASSERTION]: hash of read bytes: /home/agent/.hermes/cache/scratch/pngine-manifest-iwk8aO/base.sjon
+  + actual - expected
+  
+  + '0000000000000000000000000000000000000000000000000000000000000000'
+  - '27374a679bace390b055b27ab560cee5e0d069378c49ffb0cd36763069198627'
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/manifest.test.js:121:16)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Test.start (node:internal/test_runner/test:1262:17)
+      at node:internal/test_runner/test:1903:71
+      at node:internal/per_context/primordials:505:82
+      at new Promise (<anonymous>)
+      at new SafePromise (node:internal/per_context/primordials:479:3)
+      at node:internal/per_context/primordials:505:9
+      at Array.map (<anonymous>) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: '0000000000000000000000000000000000000000000000000000000000000000',
+    expected: '27374a679bace390b055b27ab560cee5e0d069378c49ffb0cd36763069198627',
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/manifest.test.js:149:3
+✖ same content with a changed mtime is byte-identical; changed content with the same mtime misses (323.763993ms)
+  AssertionError [ERR_ASSERTION]: Expected "actual" to be strictly unequal to:
+  
+  '0000000000000000000000000000000000000000000000000000000000000000'
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/manifest.test.js:180:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: '0000000000000000000000000000000000000000000000000000000000000000',
+    expected: '0000000000000000000000000000000000000000000000000000000000000000',
+    operator: 'notStrictEqual',
+    diff: 'simple'
+  }
+exit=1
+
+=== probe 2: sameCompile ignores optionsHash (option component) ===
+1/1 manifest.test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss...FAIL (TestUnexpectedResult)
+/home/agent/.local/share/zigup/0.16.0/files/lib/std/testing.zig:615:14: 0x1242c89 in expect (std.zig)
+    if (!ok) return error.TestUnexpectedResult;
+             ^
+/home/agent/worktrees/pngine50/pngine/src/cli/manifest.zig:915:5: 0x1244b30 in test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss (manifest.zig)
+    try testing.expect(!Manifest.sameCompile(&first, &opted));
+    ^
+0 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/22b7b455fd66ae73a8dfb9242e63c97e/test --seed=0xee56cc3
+exit=1
+
+=== probe 3: sameCompile ignores compilerVersion (compiler-version component) ===
+1/1 manifest.test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss...FAIL (TestUnexpectedResult)
+/home/agent/.local/share/zigup/0.16.0/files/lib/std/testing.zig:615:14: 0x1242c89 in expect (std.zig)
+    if (!ok) return error.TestUnexpectedResult;
+             ^
+/home/agent/worktrees/pngine50/pngine/src/cli/manifest.zig:922:5: 0x12450b6 in test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss (manifest.zig)
+    try testing.expect(!Manifest.sameCompile(&first, &versioned));
+    ^
+0 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/fb665f0180327b4a326c8ba601002fb1/test --seed=0x43b8c90d
+exit=1
+
+=== probe 4: sameCompile ignores input sha256 (dependency-content component) ===
+1/1 manifest.test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss...OK
+All 1 tests passed.
+exit=0
+
+=== probe 5: writeFileAtomic writes directly (atomicity component) ===
+1/2 manifest.test.writeFileAtomic: a reader during the write sees the old file, never a partial one...FAIL (TestUnexpectedResult)
+/home/agent/.local/share/zigup/0.16.0/files/lib/std/testing.zig:615:14: 0x1248789 in expect (std.zig)
+    if (!ok) return error.TestUnexpectedResult;
+             ^
+/home/agent/worktrees/pngine50/pngine/src/cli/manifest.zig:977:5: 0x124900e in test.writeFileAtomic: a reader during the write sees the old file, never a partial one (manifest.zig)
+    try testing.expect(ctx.saw_old);
+    ^
+2/2 manifest.test.writeFileAtomic: a missing parent is an error, not a partial file...OK
+1 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/298ffe5590fd4a49d7653d755d75e263/test --seed=0xe42e49c3
+exit=1
+
+=== probe 4 (same-length content): sameCompile ignores input sha256 ===
+1/1 manifest.test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss...FAIL (TestUnexpectedResult)
+/home/agent/.local/share/zigup/0.16.0/files/lib/std/testing.zig:615:14: 0x1242c89 in expect (std.zig)
+    if (!ok) return error.TestUnexpectedResult;
+             ^
+/home/agent/worktrees/pngine50/pngine/src/cli/manifest.zig:908:5: 0x124463d in test.cache correctness: same content/new mtime hits; content/options/version/dependency changes miss (manifest.zig)
+    try testing.expect(!Manifest.sameCompile(&first, &changed));
+    ^
+0 passed; 0 skipped; 1 failed.
+error: the following test command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/b7906dfcdd368bd44a49e043e702bdba/test --seed=0xcf036ee1
+exit=1
+
+=== probe 6: vanishedInput ignores the previous input set ===
+▶ compile --manifest
+  ✔ records exact absolute paths, kinds, read-byte hashes, options, version and output (819.525834ms)
+  ✔ represent a stdin root with no path and the hash of the piped bytes (121.793917ms)
+  ✔ same content with a changed mtime is byte-identical; changed content with the same mtime misses (338.434325ms)
+  ✔ an option change with identical inputs misses (226.988108ms)
+  ✖ refuses when a file in the previous manifest has vanished, naming it (230.396004ms)
+  ✔ an output write failure leaves the previous manifest byte-identical and writes no artifact (228.403343ms)
+  ✔ --manifest - writes the JSON to stdout; two stdout owners are refused (148.68911ms)
+✖ compile --manifest (2116.696813ms)
+ℹ tests 7
+ℹ suites 1
+ℹ pass 6
+ℹ fail 1
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2239.89031
+
+✖ failing tests:
+
+test at tests/npm/manifest.test.js:202:3
+✖ refuses when a file in the previous manifest has vanished, naming it (230.396004ms)
+  AssertionError [ERR_ASSERTION]: Expected values to be strictly equal:
+  
+  0 !== 1
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/manifest.test.js:215:12)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: true,
+    code: 'ERR_ASSERTION',
+    actual: 0,
+    expected: 1,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+exit=1
+

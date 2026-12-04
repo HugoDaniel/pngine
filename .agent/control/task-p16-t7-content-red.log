@@ -1,0 +1,4 @@
+package: /home/agent/.hermes/cache/scratch/pngine-content-pack-HrxuLb/extract/package
+cli: repository CLI /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine
+content pack: FAIL docs=13 examples=10 example-files=15 excluded=5 cli=4.4.0
+  doc: missing llms.txt

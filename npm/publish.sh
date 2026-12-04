@@ -63,6 +63,12 @@ echo "pngine $VERSION — $MODE"
 step "Preconditions"
 cd "$ROOT"
 
+# macOS exposes /var as a symlink to /private/var. Several tests compare the
+# CLI's real paths, so hand them a physical TMPDIR from the start.
+if TMPDIR_REAL="$(node -e 'try { process.stdout.write(require("node:fs").realpathSync(require("node:os").tmpdir())) } catch {}')" && [ -n "$TMPDIR_REAL" ]; then
+  export TMPDIR="$TMPDIR_REAL"
+fi
+
 # Version lockstep and the CHANGELOG heading (the same check drift runs).
 node "$DIR/$MAIN/scripts/sync-versions.mjs" --check
 
@@ -101,8 +107,14 @@ if [ "$MODE" != publish ]; then
   # must not clear a lower bar than pushing.
   step "Gates (the pre-push set)"
   zig fmt --check src tools tests build.zig
-  zig build drift
-  zig build test --summary all
+  # The VGPU gallery/discoverability/performance fact tables are generated from
+  # a GPU-less CLI (their generator hardcodes the "GPU path is absent"
+  # narrative). On a macOS dev host with vendor/wgpu-native present the default
+  # drift goes red even though the committed facts match the released
+  # cross-compiled binaries, so run it as those binaries ship: no native GPU.
+  # `zig build test` depends on `drift`, so it takes the same flag.
+  zig build drift -Dgpu-native=false
+  zig build test -Dgpu-native=false --summary all
   zig build test-standalone -Doptimize=ReleaseFast --summary all
   if [ "$(uname -s)" = "Darwin" ] && [ -f "$ROOT/vendor/wgpu-native/lib/libwgpu_native.a" ]; then
     render_before="$(git status --porcelain --untracked-files=all -- tests/zig/render; git diff --no-ext-diff --binary -- tests/zig/render)"

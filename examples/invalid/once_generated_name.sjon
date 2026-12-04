@@ -1,0 +1,13 @@
+; INVALID: a one-time queue whose generated one-shot pass name is taken.
+;
+; A queue is not a pass, so the compiler gives it a generated compute pass
+; named `<queue>__once` for exec_pass_once. Here the document already declares
+; `upload__once`, so the synthetic step would silently replace an authored
+; one; the refusal names the queue and the :name that produced the collision.
+(data :name zeros :float32 [0 0 0 0])
+(buffer :name b :size 16 :usage [copy-dst])
+(queue :name upload
+  (write-buffer :buffer b :offset 0 :data zeros))
+(queue :name upload__once
+  (write-buffer :buffer b :offset 0 :data zeros))
+(frame :name main :init [upload] :perform [])

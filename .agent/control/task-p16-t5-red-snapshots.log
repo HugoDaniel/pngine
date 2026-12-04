@@ -1,0 +1,139 @@
+▶ CLI output snapshots
+  ✔ pins an empty host-map listing in both text and --json (217.819152ms)
+  ✖ pins the whole curated corpus listing by shape and counts (347.82766ms)
+  ✔ pins the empty diagnostics listing in both text and --json (220.769491ms)
+  ✖ pins a malformed root document's diagnostics in text and --json (4.613937ms)
+  ✖ pins an imported-fragment diagnostic's file/line/column origin (1.581187ms)
+  ✖ pins inspect's device facts and WGSL list in text and --json (227.777279ms)
+  ✔ pins --extract-wgsl's assembled source shape without claiming pixels (236.898998ms)
+  ✖ pins a malformed compile manifest failing closed (2.931901ms)
+✖ CLI output snapshots (1263.89852ms)
+ℹ tests 8
+ℹ suites 1
+ℹ pass 3
+ℹ fail 5
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1375.5904
+
+✖ failing tests:
+
+test at tests/npm/cli-output-snapshots.test.js:198:3
+✖ pins the whole curated corpus listing by shape and counts (347.82766ms)
+  AssertionError [ERR_ASSERTION]: pass_bloom has no ambiguity
+  + actual - expected
+  
+  + [
+  +   {
+  +     path: 'aspect',
+  +     qualifiedNames: [
+  +       'main__ubuf:aspect',
+  +       'pass0__ubuf:aspect'
+  +     ]
+  +   },
+  +   {
+  +     path: 'height',
+  +     qualifiedNames: [
+  +       'main__ubuf:height',
+  +       'pass0__ubuf:height'
+  +     ]
+  +   },
+  +   {
+  +     path: 'time',
+  +     qualifiedNames: [
+  +       'main__ubuf:time',
+  +       'pass0__ubuf:time'
+  +     ]
+  +   },
+  +   {
+  +     path: 'width',
+  +     qualifiedNames: [
+  +       'main__ubuf:width',
+  +       'pass0__ubuf:width'
+  +     ]
+  +   }
+  + ]
+  - []
+  
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:216:14)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Promise.all (index 0)
+      at async Suite.run (node:internal/test_runner/test:1905:7)
+      at async startSubtestAfterBootstrap (node:internal/test_runner/harness:387:3) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ { path: 'aspect', qualifiedNames: [Array] }, { path: 'height', qualifiedNames: [Array] }, { path: 'time', qualifiedNames: [Array] }, { path: 'width', qualifiedNames: [Array] } ],
+    expected: [],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/cli-output-snapshots.test.js:264:3
+✖ pins a malformed root document's diagnostics in text and --json (4.613937ms)
+  Error: could not run /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine: spawnSync /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine ENOENT
+      at run (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:78:27)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:265:18)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests/npm/cli-output-snapshots.test.js:293:3
+✖ pins an imported-fragment diagnostic's file/line/column origin (1.581187ms)
+  Error: could not run /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine: spawnSync /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine ENOENT
+      at run (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:78:27)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:294:18)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7)
+
+test at tests/npm/cli-output-snapshots.test.js:318:3
+✖ pins inspect's device facts and WGSL list in text and --json (227.777279ms)
+  AssertionError [ERR_ASSERTION]: inspect shader top-level keys
+  + actual - expected
+  
+    [
+      'bindings',
+      'entry_points',
+      'shader_id',
+  -   'source',
+  -   'source_length'
+    ]
+  
+      at assertKeys (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:93:10)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:356:7)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: [ 'bindings', 'entry_points', 'shader_id' ],
+    expected: [ 'bindings', 'entry_points', 'shader_id', 'source', 'source_length' ],
+    operator: 'deepStrictEqual',
+    diff: 'simple'
+  }
+
+test at tests/npm/cli-output-snapshots.test.js:384:3
+✖ pins a malformed compile manifest failing closed (2.931901ms)
+  Error: could not run /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine: spawnSync /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine ENOENT
+      at run (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:78:27)
+      at TestContext.<anonymous> (file:///home/agent/worktrees/pngine50/pngine/tests/npm/cli-output-snapshots.test.js:387:20)
+      at Test.runInAsyncScope (node:async_hooks:226:14)
+      at Test.run (node:internal/test_runner/test:1402:25)
+      at Suite.processPendingSubtests (node:internal/test_runner/test:974:18)
+      at Test.postRun (node:internal/test_runner/test:1542:19)
+      at Test.run (node:internal/test_runner/test:1467:12)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7)

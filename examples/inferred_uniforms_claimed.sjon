@@ -1,0 +1,36 @@
+; VGPU-08 Slice B — the explicit-claim escape hatch.
+;
+; `cam` at @group(0) @binding(0) is claimed by an explicit (entry …), so the
+; explicit entry wins and `:auto-uniforms` synthesizes only the unclaimed
+; `tint` slot at binding 1. No slot is declared twice, and `setUniform` sees
+; each binding once: the complete ordinary form is
+; examples/inferred_uniforms_claimed_hand.sjon, and the two compile to the
+; same payload byte for byte.
+
+(shader-module :name code :code """
+struct Cam { m: mat4x4f }
+@group(0) @binding(0) var<uniform> cam: Cam;
+@group(0) @binding(1) var<uniform> tint: vec4f;
+
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  let p = array(vec2f(-1.0, -3.0), vec2f(-1.0, 1.0), vec2f(3.0, 1.0));
+  return cam.m * vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs() -> @location(0) vec4f { return tint; }
+""")
+
+(buffer :name camBuf :size 64 :usage [uniform copy-dst])
+
+(render-pipeline :name pipe :layout auto
+  (vertex :module code :entry vs)
+  (fragment :module code :entry fs (color-target :format preferred-canvas-format)))
+
+(bind-group :name scene :layout pipe :group 0 :auto-uniforms true
+  (entry :binding 0 :buffer camBuf))
+
+(render-pass :name draw
+  (color-attachment :view context-current-texture :clear-value [0 0 0 1] :load-op clear :store-op store)
+  :pipeline pipe :bind-groups [scene]
+  (draw :vertex-count 3))
+
+(frame :name main :perform [draw])

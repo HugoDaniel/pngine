@@ -1,0 +1,22 @@
+; Invalid: an `:auto-uniforms` group with nothing to infer.
+;
+; The shader declares no binding at @group(0), so the group has no reachable
+; unclaimed fixed-size uniform slot. An empty inferred group would be a
+; bind group that cannot be created; the key refuses instead of emitting one.
+; This is the `:auto-uniforms` half of plan 08 step 5's "a group that would
+; prune empty" shape.
+
+(shader-module :name code :code """
+@compute @workgroup_size(1) fn main() {
+  let v = 1.0;
+  if (v > 1000.0) { return; }
+}
+""")
+
+(compute-pipeline :name pipe :layout auto (compute :module code :entry main))
+
+(bind-group :name scene :group 0 :auto-uniforms true)
+
+(compute-pass :name step :pipeline pipe :bind-groups [scene] (dispatch :workgroups [1]))
+
+(frame :name main :perform [step])

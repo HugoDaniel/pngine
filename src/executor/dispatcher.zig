@@ -947,7 +947,10 @@ pub fn Dispatcher(comptime BackendType: type) type {
         /// The pc of the frame body to run at `time_seconds`: the animation
         /// scene's frame if the payload has a timeline, else the first frame.
         ///
-        /// Mirrors `wasm_entry.executeFrame`'s selection, loop wrap included.
+        /// The native API still uses this choice (`native_api.zig:544,679`).
+        /// The browser executor retired it: `wasm_entry.executeFrame` runs the
+        /// host-pinned frame or the first, with no animation-table lookup
+        /// (`src/wasm_entry.zig:765-792`).
         /// Returns null when the payload defines no frame at all.
         pub fn select_frame_pc(self: *const Self, time_seconds: f32) ?u32 {
             if (self.frame_entries.items.len == 0) return null;

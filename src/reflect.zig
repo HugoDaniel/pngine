@@ -5,6 +5,9 @@
 
 pub const wgslender = @import("reflect/wgslender.zig");
 pub const wgslender_native = @import("reflect/wgslender_native.zig");
+/// VGPU-13 composition hygiene's parsed-symbol seam: one WGSL part's
+/// module-scope declarations, resolved references and identifier inventory.
+pub const wgsl_part = @import("reflect/wgsl_part.zig");
 
 // Re-export main types
 pub const Wgslender = wgslender.Wgslender;

@@ -15,6 +15,11 @@
 //! | ls | List the payloads a PNG or FLAC carries, one row each (02.C2/C3) |
 //! | bundle | Create a ZIP bundle with bytecode and optional assets |
 //! | list | List contents of a ZIP or PNG file |
+//! | types | Generate TypeScript declarations from source or an artifact |
+//! | doctor | Validate an optional verification suite and report host domains |
+//! | verify | Dry-validate a verification suite; refuse a missing backend |
+//! | docs | List, read or verify the installed documentation subset |
+//! | examples | List the curated examples or print one entry source |
 //!
 //! ## Exit Codes
 //!
@@ -24,9 +29,10 @@
 //! | 1 | Invalid arguments |
 //! | 2 | File I/O error |
 //! | 3 | Compilation error |
-//! | 4 | Format error (PNG/PNGB) |
+//! | 4 | Format error (PNG/PNGB) or an invalid verification suite |
 //! | 5 | Execution error |
 //! | 6 | Validation warning |
+//! | 7 | Backend unavailable |
 //! | 99 | Internal: memory leaked (Debug/ReleaseSafe builds only — the leak report precedes it) |
 //!
 //! ## Module Organization
@@ -53,6 +59,9 @@ const play_cmd = @import("cli/play.zig");
 const embed_cmd = @import("cli/embed.zig");
 const bundle_cmd = @import("cli/bundle.zig");
 const diff_cmd = @import("cli/diff.zig");
+const types_cmd = @import("cli/types.zig");
+const doctor_cmd = @import("cli/doctor.zig");
+const docs_cmd = @import("cli/docs.zig");
 const utils = @import("cli/utils.zig");
 const stdio = @import("cli/stdio.zig");
 pub const test_utils = @import("test_utils.zig");
@@ -153,6 +162,16 @@ pub fn run(gpa: Allocator, args: []const [:0]const u8, io: std.Io) !u8 {
         return bundle_cmd.runList(gpa, io, args[2..]);
     } else if (std.mem.eql(u8, command, "diff")) {
         return diff_cmd.run(gpa, io, args[2..]);
+    } else if (std.mem.eql(u8, command, "types")) {
+        return types_cmd.run(gpa, io, args[2..]);
+    } else if (std.mem.eql(u8, command, "doctor")) {
+        return doctor_cmd.runDoctor(gpa, io, args[2..]);
+    } else if (std.mem.eql(u8, command, "verify")) {
+        return doctor_cmd.runVerify(gpa, io, args[2..]);
+    } else if (std.mem.eql(u8, command, "docs")) {
+        return docs_cmd.runDocs(gpa, io, args[2..]);
+    } else if (std.mem.eql(u8, command, "examples")) {
+        return docs_cmd.runExamples(gpa, io, args[2..]);
     } else if (std.mem.eql(u8, command, "help") or
         std.mem.eql(u8, command, "--help") or std.mem.eql(u8, command, "-h"))
     {
@@ -189,6 +208,11 @@ fn printUsage() void {
         \\  bundle    Create ZIP bundle
         \\  list      List contents of ZIP/PNG
         \\  diff      Pixel-compare two PNGs (tolerance model)
+        \\  types     Generate TypeScript declarations (source or artifact)
+        \\  doctor    Validate an optional verification suite (no render)
+        \\  verify    Dry-validate a verification suite (no render)
+        \\  docs      List, read or verify the installed documentation
+        \\  examples  List the curated examples or print one entry source
         \\  help      Show this help
         \\  version   Show version
         \\
@@ -201,6 +225,10 @@ fn printUsage() void {
         \\  pngine embed img.png shader.pngb         Embed into existing PNG
         \\  pngine play shader.sjon -o player.html   Self-contained offline player
         \\  pngine diff a.png b.png                  Pixel-compare two PNGs
+        \\  pngine docs                              List the installed docs
+        \\  pngine docs sjon-reference | less        Read one installed document
+        \\  pngine examples simple_triangle          Print one example's source
+        \\  pngine docs --check                      Verify the installed content
         \\
         \\Piping:
         \\  `-` reads stdin as an input and writes stdout as `-o`. stdin is

@@ -1,0 +1,30 @@
+=== origins/sjon_root_first.sjon
+origins/sjon_root_first.sjon: WGSL error in shader module 'm' at 1:11 (document line 4): use of undeclared identifier 'missing'
+{"message":"WGSL error in shader module 'm' at 1:11 (document line 4): use of undeclared identifier 'missing'","entry":{"severity":"error","line":1,"column":11,"endLine":1,"endColumn":18,"shader":"m","message":"WGSL error in shader module 'm' at 1:11 (document line 4): use of undeclared identifier 'missing'"}}
+=== origins/sjon_root_last.sjon
+origins/sjon_root_last.sjon: WGSL error in shader module 'm' at 3:11 (document line 6): use of undeclared identifier 'missing'
+{"message":"WGSL error in shader module 'm' at 3:11 (document line 6): use of undeclared identifier 'missing'","entry":{"severity":"error","line":3,"column":11,"endLine":3,"endColumn":18,"shader":"m","message":"WGSL error in shader module 'm' at 3:11 (document line 6): use of undeclared identifier 'missing'"}}
+=== origins/inline_fragment_first.sjon
+origins/inline_fragment_first.sjon: WGSL error in fragment 'a' at 1:11 (document line 7; assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in fragment 'a' at 1:11 (document line 7; assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":1,"column":11,"endLine":1,"endColumn":18,"shader":"a","message":"WGSL error in fragment 'a' at 1:11 (document line 7; assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== origins/inline_fragment_last.sjon
+origins/inline_fragment_last.sjon: WGSL error in fragment 'a' at 3:11 (document line 9; assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in fragment 'a' at 3:11 (document line 9; assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":3,"column":11,"endLine":3,"endColumn":18,"shader":"a","message":"WGSL error in fragment 'a' at 3:11 (document line 9; assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== origins/file_fragment_first.sjon
+origins/file_fragment_first.sjon: WGSL error in './lib/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in './lib/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":1,"column":11,"endLine":1,"endColumn":18,"shader":"a","file":"./lib/first.wgsl","message":"WGSL error in './lib/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== origins/file_fragment_last.sjon
+origins/file_fragment_last.sjon: WGSL error in './lib/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in './lib/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":2,"column":11,"endLine":2,"endColumn":18,"shader":"a","file":"./lib/last.wgsl","message":"WGSL error in './lib/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== origins/import_first.sjon
+origins/import_first.sjon: WGSL error in 'imported_first.sjon' at 6:34 (fragment 'a' at 1:11; assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in 'imported_first.sjon' at 6:34 (fragment 'a' at 1:11; assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":6,"column":34,"endLine":6,"endColumn":18,"shader":"a","file":"imported_first.sjon","message":"WGSL error in 'imported_first.sjon' at 6:34 (fragment 'a' at 1:11; assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== origins/import_last.sjon
+origins/import_last.sjon: WGSL error in 'imported_last.sjon' at 8:11 (fragment 'a' at 3:11; assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in 'imported_last.sjon' at 8:11 (fragment 'a' at 3:11; assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":8,"column":11,"endLine":8,"endColumn":18,"shader":"a","file":"imported_last.sjon","message":"WGSL error in 'imported_last.sjon' at 8:11 (fragment 'a' at 3:11; assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== package_origin_first.sjon
+package_origin_first.sjon: WGSL error in 'node_modules/@example/broken/wgsl/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in 'node_modules/@example/broken/wgsl/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":1,"column":11,"endLine":1,"endColumn":18,"shader":"a","file":"node_modules/@example/broken/wgsl/first.wgsl","message":"WGSL error in 'node_modules/@example/broken/wgsl/first.wgsl' at 1:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'"}}
+=== package_origin_last.sjon
+package_origin_last.sjon: WGSL error in 'node_modules/@example/broken/wgsl/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'
+{"message":"WGSL error in 'node_modules/@example/broken/wgsl/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'","entry":{"severity":"error","line":2,"column":11,"endLine":2,"endColumn":18,"shader":"a","file":"node_modules/@example/broken/wgsl/last.wgsl","message":"WGSL error in 'node_modules/@example/broken/wgsl/last.wgsl' at 2:11 (assembled into shader module 'm'): use of undeclared identifier 'missing'"}}

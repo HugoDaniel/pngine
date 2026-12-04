@@ -1,0 +1,20 @@
+agent-smoke-eval: package /home/agent/worktrees/pngine50/pngine/npm/pngine
+agent-smoke-eval: cli     /home/agent/worktrees/pngine50/pngine/zig-out/bin/pngine
+PASS staged-docs — npm/pngine/llms.txt + npm/pngine/docs/sjon-reference.md
+PASS guide-minimal-pass — 8 lines from the guide's (pass …) sugar section
+PASS reference-pass-sugar — pass-graph/pass/:code + pngine uniform at binding 0 + 16-byte inputs
+FAIL doc-program-validates: validate exited 1: 
+
+1 !== 0
+
+FAIL doc-program-compiles: compile exited 3: WGSL error in shader module 'main__shader' at 11:55: expected ')'
+Error: compilation failed: error.ValidationError
+
+3 !== 0
+
+FAIL payload-size: the compiled artifact is missing
+FAIL validate-inspect-agree: the validate report is missing
+FAIL inspect-payload: the inspect report is missing
+PASS wgsl-prelude — 1 shader, PngineInputs/group 0 binding 0, @fragment fs, pngine.time/width/height
+FAIL no-pixels: the inspect --json report is missing
+agent-smoke-eval: 4 passed, 6 failed

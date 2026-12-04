@@ -45,6 +45,9 @@ const TABLES = {
   "Inspect Options": "src/cli/inspect.zig",
   "Compile Options": "src/cli/compile.zig",
   "Play Options": "src/cli/play.zig",
+  "Types Options": "src/cli/types.zig",
+  "Docs Options": "src/cli/docs.zig",
+  "Examples Options": "src/cli/docs.zig",
 };
 
 const claude = readFileSync(CLAUDE_MD, "utf8");

@@ -95,6 +95,19 @@ pub const LimitsTable = struct {
     }
 };
 
+/// The exact number of bytes a serialized limits table occupies at the start
+/// of `data` (0 for the empty slice). A declared count over MAX_LIMITS or a
+/// section too short for its entries is `error.InvalidLimitsTable`. Used to
+/// locate an additive section appended after this one.
+pub fn serializedLength(data: []const u8) error{InvalidLimitsTable}!usize {
+    if (data.len == 0) return 0;
+    const declared = data[0];
+    if (declared > MAX_LIMITS) return error.InvalidLimitsTable;
+    const need = 1 + @as(usize, declared) * ENTRY_BYTES;
+    if (data.len < need) return error.InvalidLimitsTable;
+    return need;
+}
+
 /// Deserialize a limits table. `data` is the slice AFTER the animation table,
 /// non-empty only when the header's `has_device_limits` flag is set (the caller
 /// passes an empty slice otherwise → an empty table).

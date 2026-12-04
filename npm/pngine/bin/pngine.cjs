@@ -64,8 +64,18 @@ function getBinaryPath() {
 // Get the binary path
 const binaryPath = getBinaryPath();
 
+// The discovery commands read the content beside this wrapper, not beside the
+// optional platform package. Pass that one root explicitly; the native command
+// does not search cwd or a global cache for an installed package.
+const args = process.argv.slice(2);
+if (args[0] === 'docs' || args[0] === 'examples') {
+  if (!args.includes('--content-root')) {
+    args.push('--content-root', path.resolve(__dirname, '..'));
+  }
+}
+
 // Spawn the native binary with all arguments
-const child = spawn(binaryPath, process.argv.slice(2), {
+const child = spawn(binaryPath, args, {
   stdio: 'inherit',
   windowsHide: true,
 });

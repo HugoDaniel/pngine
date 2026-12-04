@@ -5,6 +5,140 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [4.5.0] - 2026-12-04
+
+The VGPU arc: the artifact stays the unit of correctness, and every surface now
+executes a document or says why it cannot.
+
+### Added
+
+- **Target capability contracts.** `compile --target <surface>` and
+  `validate --target <surface>` are repeatable and answer "can this surface run
+  this document?" before an artifact is written. One registry
+  (`schema/surface-capabilities.json`, documented in `docs/capabilities.md`)
+  backs both the exporter refusal and the published matrix, so they cannot
+  disagree. `inspect --json` gains per-payload and container verdicts, the
+  registry version, and each frame's command names. A refusal names the
+  requirement and the surface's reason; `node` refuses a render as
+  `headless-backend-unavailable` instead of implying a backend it does not have.
+- **Verification suites.** `pngine doctor` validates a verification suite
+  without rendering, and `pngine verify` dry-validates one. Suite version 1
+  covers cases, draws, captures, tolerances and ordered pause/seek rules, caps
+  exactly at the boundary, and labels recording-fake evidence apart from real
+  render evidence. Failed probes report distinct codes and the execution order
+  that produced them.
+- **Generated TypeScript declarations.** `pngine types` emits declarations from
+  a source file or a compiled artifact, with `render --types` and
+  `compile --types` as shorthands. `PngineInstance<U, B, T>` and the setter
+  signatures type `setUniform`, `setUniforms`, `writeBuffer` and
+  `writeTexture` against the payload's own names and values, so a misspelled
+  member fails at compile time and zero runtime code is added. The
+  constructible error family is exported, so `instanceof` works per entry, and
+  `source`/`code` survive the worker boundary.
+- **General layout reflection and packing.** New payloads carry a host-only
+  layout block describing scalars, vectors, every legal matrix dimension,
+  fixed and runtime-sized arrays, structs and atomics, with offsets, sizes,
+  alignments, column strides and `@align`/`@size` restatements. When the block
+  is present, every non-control `setUniform` packs through its validated type
+  node: mat3x2 columns are 8 bytes, vec3 writes 12 bytes, f16 rounds to
+  binary16, arrays use their reflected stride, typed arrays are kind-checked,
+  and an unsupported path refuses rather than becoming f32. A payload with no
+  block keeps the legacy converter byte for byte.
+- **Scoped uniform identity.** Writes carry the scope they were authored in,
+  with qualified names for pooled members (`"particles:time"`,
+  `"camera:fov"`), pooled selectors and `PNID` carry-through. Four conflict
+  kinds are decided from leaf facts at one selector boundary and reported with
+  their provenance; conflicts that cannot affect a write are inert.
+- **`:auto-uniforms`.** A bind group whose uniform buffers are implied by its
+  shader can synthesize the narrow set the shader actually reads
+  (`(bind-group :auto-uniforms true)`), with a hand-written twin proven byte
+  for byte and a named refusal at the edges of the inference.
+- **One-time `:init` steps.** `(frame … :init [step …])` runs queue, render and
+  compute work once per loaded payload, keyed by the pass. A repeated entry, a
+  step shared with `:before`/`:perform`, and a rewrite of a canvas-bound or
+  pooled resource are refused; the one-time slot adds no wire record, and the
+  one-time contract is documented form by form.
+- **Playback hooks and pacing.** `play()` accepts a synchronous `beforeDraw`
+  reducer that returns `uniforms`, `buffers` and/or `textures` for the coming
+  draw, plus an `fps` target that paces draws rather than display frames.
+  Skipped display frames run no hook, a nested `play()` never inherits it, and
+  an async hook is refused as `before-draw-async`. The optional draw outbox is
+  bounded under a stall and needs an explicit drain acknowledgement; pointer
+  draws are kept rather than silently dropped.
+- **Plain-WGSL packages.** A package manifest declares WGSL fragments and
+  assets resolved offline, with `:imports`, deterministic assembly and a byte
+  twin that compiles identically. Symlinks on package paths, `..`, a declared
+  file that is absent, duplicate fragment names, an import that names nothing,
+  an unreached cycle and nested duplicate JSON keys all refuse with their
+  located path.
+- **Shader hygiene and source evidence.** Proven-private fragment helpers
+  compose without leaking declarations, and diagnostics name the authored
+  origin of a splice instead of pointing at assembled text.
+- **Artifact metrics and generated size tables.** A versioned report describes
+  each artifact surface, multi-payload containers and the recurring frame, with
+  per-measurement environment and command provenance. The README and
+  `docs/publishing.md` size tables are rendered from that report and
+  byte-compared by `zig build drift`.
+- **Installed docs and example discovery.** The package ships a versioned
+  documentation set (`llms.txt` plus the consumer guides), the curated example
+  corpus, and `content-manifest.json` with each file's package path, byte count
+  and SHA-256. `pngine docs`, `pngine docs --check`, `pngine examples` and
+  `pngine examples <id>` work offline from the installed copy, report whether
+  the answer came from the installed package or a checkout, and refuse a
+  package without a manifest as `package-content-unavailable` instead of
+  printing an empty list.
+- **Adaptive quality as a pattern.** `docs/adaptive-quality.md` gives a
+  document pattern of predeclared pipelines and a host recipe driven by user
+  preference and host health signals, never by GPU results, together with the
+  measured performance facts behind it.
+- **Packed-consumer acceptance and remote e2e.** A packed-tarball harness
+  installs the published shape, evaluates every JS door and renders through the
+  installed runtime on a real adapter; the Playwright suite can run against a
+  remote Mac GPU host.
+
+### Changed
+
+- `validate --json` reports target requirements alongside diagnostics, and
+  `inspect --json` reports requirements, every PNG payload and each frame's
+  command names.
+- `compile --manifest <path>` writes the resolved input list and its content
+  hashes atomically beside the artifact. `vite-plugin-pngine` keys HMR by those
+  hashes, watches the whole dependency graph, and launches the CLI
+  asynchronously with exact argv.
+- `pngine docs` and `pngine examples` name the content root that answered and
+  accept a listed package path; an unknown name refuses with the closest
+  listed name.
+- Bundle budgets were re-measured. Each move has its accepted-cost record
+  beside `SIZE_BUDGETS` in `npm/pngine/scripts/bundle.cjs`, and the published
+  size tables are generated from the committed baseline rather than typed.
+
+### Fixed
+
+- `pngine docs`/`pngine examples` refuse symlinked and non-regular files named
+  by the content manifest instead of reading them.
+- Package files are read once per declared entry; a fragment cycle no root
+  reaches is refused; nested duplicate JSON keys report their full path.
+- Target refusals attribute features and limits to the row that owns them, fail
+  closed on an unknown opcode or an unnamed WASM argument, and keep host paths
+  out of shareable evidence.
+- A refused init unwinds instead of leaving a half-initialised payload, and its
+  failures are typed across the worker boundary.
+- `vite-plugin-pngine` rebuilds `dist/` when the package is packed, so an
+  installed plugin is not a stale build.
+
+### Known limits
+
+- The VGPU arc is additive by design. Headless native rendering, real-pixel
+  equivalence for `:auto-uniforms`, browser pixel evidence for playback hooks,
+  the packed Vite/browser integration, GPU timestamp profiling and the optional
+  shared-context multi-canvas remain open or measured-not-required; each plan
+  records its landed subset and what is still unproven.
+- The published npm binaries are built without the native WebGPU backend. On
+  them `pngine render --frame` refuses with `headless-backend-unavailable`
+  rather than writing a file, and `doctor` can report a valid suite with
+  `render: unverified`. A macOS host build that links the gitignored
+  `vendor/wgpu-native` library does render frames.
+
 ## [4.4.0] - 2026-11-24
 
 ### Added

@@ -1,0 +1,12 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✔ sjon_root_first: line 1 is the authored line, named as shader-module 'm' (1499.853469ms)
+  ✔ sjon_root_last: line 3 is the authored line, named as shader-module 'm' (515.022861ms)
+✔ VGPU-13 origin edges: first and last line of every source kind (2060.925637ms)
+ℹ tests 2
+ℹ suites 1
+ℹ pass 2
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 2188.155865

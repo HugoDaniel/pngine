@@ -1,0 +1,11 @@
+
+Running 6 tests using 1 worker
+
+  ✓  1 [chromium] › tests/e2e/gallery.spec.js:80:1 › renders every index entry with its name, payload size and capability summary (3.6s)
+  ✓  2 [chromium] › tests/e2e/gallery.spec.js:124:1 › shows exactly the committed thumbnails, all served and decoded (7.5s)
+  ✓  3 [chromium] › tests/e2e/gallery.spec.js:166:1 › scrolling and navigation do not grow the DOM or accumulate listeners (7.6s)
+  ✓  4 [chromium] › tests/e2e/gallery.spec.js:218:1 › fetches no facts beyond gallery.json (484ms)
+  ✓  5 [chromium] › tests/e2e/gallery.spec.js:233:1 › a missing gallery.json shows a clear failure instead of a blank page (357ms)
+  ✓  6 [chromium] › tests/e2e/gallery.spec.js:248:1 › one malformed entry does not blank the whole list (661ms)
+
+  6 passed (21.5s)

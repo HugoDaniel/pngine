@@ -1,0 +1,15 @@
+; INVALID: a one-time upload whose image source does not resolve.
+;
+; The queue action is legal form by form, but the (data …) it uploads carries
+; a :file the compiler cannot read. A one-time upload runs before any recurring
+; work, so its bytes must be present at compile time; the refusal names the
+; queue and the :image key that led to the missing file.
+(data :name missing :file "./once-no-such-image.png")
+(image-bitmap :name bmp :data missing)
+(texture :name target :size [4 4] :format rgba8unorm
+  :usage [copy-dst texture-binding])
+(queue :name upload
+  (copy-external-image-to-texture
+    (source :image bmp)
+    (destination :texture target)))
+(frame :name main :init [upload] :perform [])

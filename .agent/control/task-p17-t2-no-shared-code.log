@@ -1,0 +1,18 @@
+$ git log --all --oneline -ScreatePngineContext -- .
+1100a67b docs(plans): record VGPU-17 as measured, condition not met (VGPU-17 2)
+601abc5a vgpu plans
+
+$ git log --all --oneline -Spngine/shared -- .
+1100a67b docs(plans): record VGPU-17 as measured, condition not met (VGPU-17 2)
+601abc5a vgpu plans
+
+$ git grep -n -e createPngineContext -e pngine/shared HEAD -- npm/ src/ tests/ scripts/
+(no matches outside docs/plans)
+
+$ git log --all --diff-filter=D --name-only --pretty=format: -- "*shared*"
+native/ios/PngineTestApp/.build/CompilationCache.noindex/generic/v1.1/v3.actions.shared
+native/ios/PngineTestApp/.build/CompilationCache.noindex/generic/v1.1/v8.data.shared
+native/ios/PngineTestApp/.build/CompilationCache.noindex/generic/v1.1/v8.index.shared
+native/ios/PngineTestApp/build-out/CompilationCache.noindex/generic/v1.1/v3.actions.shared
+native/ios/PngineTestApp/build-out/CompilationCache.noindex/generic/v1.1/v8.data.shared
+native/ios/PngineTestApp/build-out/CompilationCache.noindex/generic/v1.1/v8.index.shared

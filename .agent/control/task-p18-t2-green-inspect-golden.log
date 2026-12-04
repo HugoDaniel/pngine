@@ -1,0 +1,16 @@
+adaptive_quality: quality=0 7 commands/1 draws; quality=1 8 commands/2 draws; quality=2 10 commands/4 draws
+▶ examples/adaptive_quality.sjon
+  ✔ declares three predeclared render pipelines (133.302907ms)
+  ✔ quality=0|1|2 selects three different command streams, and prints their counts (380.087666ms)
+  ✔ the authored default is the middle tier (251.983696ms)
+  ✔ clamps out-of-range finite values to the end tiers instead of refusing them (544.720256ms)
+  ✔ commits the base and both end-tier golden traces (0.433012ms)
+✔ examples/adaptive_quality.sjon (1313.387093ms)
+ℹ tests 5
+ℹ suites 1
+ℹ pass 5
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1416.060403

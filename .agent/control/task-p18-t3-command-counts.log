@@ -1,0 +1,4 @@
+# VGPU-18 closing — pattern command streams, re-measured at bb6ccbc6
+quality=0 commands=7 draws=1 pipeline=1 device=wamr pixelEvidence=false
+quality=1 commands=8 draws=2 pipeline=1 device=wamr pixelEvidence=false
+quality=2 commands=10 draws=4 pipeline=1 device=wamr pixelEvidence=false

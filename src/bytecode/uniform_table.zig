@@ -700,6 +700,59 @@ pub fn deserialize(gpa: Allocator, data: []const u8, has_buffer_names: bool, has
     return table;
 }
 
+/// The byte cursor just past the last legacy block that `deserialize` reads.
+/// The identity block (VGPU-05 Task 2b) starts exactly here when header flag
+/// bit 8 is set; this walker mirrors `deserialize`'s count-gated reads but
+/// REFUSES a truncated block instead of silently dropping it, because a
+/// half-read prefix cannot locate the identity bytes safely. A valid payload
+/// always returns; a hostile one returns `error.InvalidUniformTable`.
+pub fn identityCursor(
+    data: []const u8,
+    has_buffer_names: bool,
+    has_control_names: bool,
+    has_texture_names: bool,
+) error{InvalidUniformTable}!usize {
+    if (data.len < 2) return error.InvalidUniformTable;
+    var pos: usize = 0;
+    const binding_count = std.mem.readInt(u16, data[pos..][0..2], .little);
+    pos += 2;
+
+    const bindings: usize = @min(binding_count, MAX_BINDINGS);
+    for (0..bindings) |_| {
+        if (pos + BINDING_HEADER_BYTES > data.len) return error.InvalidUniformTable;
+        const field_count = std.mem.readInt(u16, data[pos + 6 ..][0..2], .little);
+        pos += BINDING_HEADER_BYTES;
+        const fields: usize = @min(field_count, MAX_FIELDS);
+        for (0..fields) |_| {
+            if (pos + FIELD_BYTES > data.len) return error.InvalidUniformTable;
+            pos += FIELD_BYTES;
+        }
+    }
+
+    if (has_buffer_names) {
+        if (pos + 2 > data.len) return error.InvalidUniformTable;
+        const count = std.mem.readInt(u16, data[pos..][0..2], .little);
+        pos += 2;
+        if (@as(usize, count) * BUFFER_NAME_BYTES > data.len - pos) return error.InvalidUniformTable;
+        pos += @as(usize, count) * BUFFER_NAME_BYTES;
+    }
+    if (has_control_names) {
+        if (pos + 2 > data.len) return error.InvalidUniformTable;
+        const count = std.mem.readInt(u16, data[pos..][0..2], .little);
+        pos += 2;
+        if (@as(usize, count) * 2 > data.len - pos) return error.InvalidUniformTable;
+        pos += @as(usize, count) * 2;
+    }
+    if (has_texture_names) {
+        if (pos + 2 > data.len) return error.InvalidUniformTable;
+        const count = std.mem.readInt(u16, data[pos..][0..2], .little);
+        pos += 2;
+        if (@as(usize, count) * TEXTURE_NAME_BYTES > data.len - pos) return error.InvalidUniformTable;
+        pos += @as(usize, count) * TEXTURE_NAME_BYTES;
+    }
+    return pos;
+}
+
 // ============================================================================
 // Tests
 // ============================================================================

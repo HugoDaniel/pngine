@@ -1,0 +1,9 @@
+
+ RUN  v4.1.12 /home/agent/worktrees/pngine50/pngine/npm/vite-plugin-pngine
+
+
+ Test Files  9 passed (9)
+      Tests  74 passed (74)
+   Start at  04:49:38
+   Duration  2.98s (transform 667ms, setup 0ms, import 1.25s, tests 4.62s, environment 2ms)
+

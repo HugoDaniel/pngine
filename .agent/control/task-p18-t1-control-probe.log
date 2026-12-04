@@ -1,0 +1,70 @@
+== default
+{
+  "device": "wamr",
+  "pixelEvidence": false,
+  "status": "ok",
+  "frames": [
+    {
+      "command_count": 5,
+      "draw_count": 1,
+      "commands": [
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "submit"
+      ]
+    },
+    {
+      "command_count": 5,
+      "draw_count": 1,
+      "commands": [
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "submit"
+      ]
+    }
+  ]
+}
+default-exit=0
+== --control scene=1
+{
+  "device": "wamr",
+  "pixelEvidence": false,
+  "status": "ok",
+  "frames": [
+    {
+      "command_count": 9,
+      "draw_count": 2,
+      "commands": [
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "submit"
+      ]
+    },
+    {
+      "command_count": 9,
+      "draw_count": 2,
+      "commands": [
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "begin_render_pass_f32",
+        "set_pipeline",
+        "draw",
+        "end_pass",
+        "submit"
+      ]
+    }
+  ]
+}
+scene1-exit=0

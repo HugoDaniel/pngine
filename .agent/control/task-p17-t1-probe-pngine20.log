@@ -1,0 +1,549 @@
+{
+  "n": 20,
+  "workersDuring": 20,
+  "workersAfter": 0,
+  "created": 20,
+  "stats": [
+    {
+      "i": 0,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 1,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 2,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 3,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 4,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 5,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 6,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 7,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 8,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 9,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 10,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 11,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 12,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 13,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 14,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 15,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 16,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 17,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 18,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    },
+    {
+      "i": 19,
+      "gpu": {
+        "live": {
+          "buffer": 0,
+          "texture": 0,
+          "textureView": 0,
+          "defaultView": 0,
+          "sampler": 0,
+          "shader": 1,
+          "pipeline": 1,
+          "bindGroup": 0,
+          "bindGroupLayout": 0,
+          "pipelineLayout": 0,
+          "imageBitmap": 0,
+          "wasmModule": 0,
+          "renderBundle": 0,
+          "querySet": 0
+        },
+        "total": 2,
+        "cachedBindGroups": 0,
+        "executed": 2
+      },
+      "wasmBytes": 7471104,
+      "moduleLoaded": true,
+      "deviceLost": false
+    }
+  ],
+  "errors": []
+}

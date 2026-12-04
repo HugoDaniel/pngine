@@ -1107,9 +1107,16 @@
 
   ; ---- strings ----
   (value-kind :name file-path
-    :description "File path relative to the source document (non-empty, no newlines)."
+    :description "File path relative to the compile root (non-empty, no newlines)."
     :underlying string
     :string-bounds (string-bounds :format path))
+  ; A package SPECIFIER, not a path: `<name>` or `@<scope>/<name>`, optionally
+  ; followed by `/subpath`. The grammar is enforced by the resolver before any
+  ; candidate path is constructed; this kind exists so the spelling is a named
+  ; authoring concept rather than an unconstrained string.
+  (value-kind :name package-specifier
+    :description "A plain-WGSL package specifier: `name` or `@scope/name`, optionally `/subpath`. No URL, version suffix or `..`."
+    :underlying string)
   ; The one string kind that carries CONTENT rather than a name or a path.
   ; SJON's `:format` set is email|uri|path|uuid|semver, so there is no schema
   ; check for base64 — the emitter decodes and reports `data_base64_invalid`
@@ -1201,6 +1208,21 @@
   (value-kind :name frame-step-list
     :description "Passes and queues run every frame, in order."
     :underlying vector :vector (vector-shape :element frame-step :max-len 2048))
+  ; One frame step, run ONCE per loaded payload (VGPU-09). Same namespace and
+  ; same targets as `frame-step`, and the same spelling — a one-time step is
+  ; written by naming the ordinary form, not by a second declaration of it.
+  ; What is refused on this slot is lifecycle, not syntax: the canvas (a
+  ; per-frame view), a guarded group/select (zero or many runs), a step also
+  ; reached by :before/:perform, a group cycle, a queue whose generated
+  ; one-shot pass name is taken, and an upload whose asset does not resolve.
+  ; See `docs/sjon-reference.md`, "What `:init` means, exactly".
+  (value-kind :name init-step
+    :description "One one-time step: a render-pass, compute-pass or queue name, a named pass-graph/draw-graph/mip-chain (a step group), a step-group name, or a select name (one namespace across the forms)."
+    :underlying symbol
+    :cross-ref (cross-ref :target [render-pass compute-pass queue step-group pass-graph draw-graph select mip-chain]))
+  (value-kind :name init-step-list
+    :description "One-time steps: run once per loaded payload, in order, before the recurring work. A queue write is lowered to a generated one-shot compute pass; a render/compute pass runs through exec_pass_once."
+    :underlying vector :vector (vector-shape :element init-step :max-len 2048))
   ; `:min-len 1` because count 0 is not "no color targets" on the wire — it is
   ; the frozen legacy sentinel meaning "substitute the preferred canvas format"
   ; (docs/abi.md §6.5), which is exactly the fabrication 3.0.0 removes.
@@ -1579,20 +1601,23 @@
   ; reported against the fragment rather than as an unresolved identifier
   ; somewhere in an assembled module the author never wrote.
   (form :name wgsl
-    :description "A named WGSL fragment, from inline :code or a :file, assembled into the modules that :imports it. Not a GPU object: never validated, minified or shipped alone."
+    :description "A named WGSL fragment, from inline :code, a :file, or an installed package's export, assembled into the modules that :imports it. Not a GPU object: never validated, minified or shipped alone."
     (key :name name :type symbol
       :description "Fragment name referenced by another fragment's, a (shader-module …)'s or a (pass …)'s :imports.")
     (key :name code :type string :optional true
-      :description "WGSL source text, kept verbatim. Exactly one of :code or :file.")
+      :description "WGSL source text, kept verbatim. Exactly one of :code, :file or :package.")
     (key :name file :type file-path :optional true
-      :description "Path to a .wgsl file, relative to the source document. Exactly one of :code or :file.")
+      :description "Path to a .wgsl file, relative to the compile root. Exactly one of :code, :file or :package.")
+    (key :name package :type package-specifier :optional true
+      :description "An installed plain-WGSL package export, e.g. \"@example/noise\" or \"@example/noise/math\". Exactly one of :code, :file or :package; a package entry owns its own imports and holes, so :imports and :requires cannot be combined with it.")
     (key :name imports :type wgsl-ref-list :optional true
       :description "Fragments this one is assembled behind, in dependency order. The graph must be acyclic and each fragment appears once per assembled module.")
     (key :name requires :type wgsl-name-list :optional true
       :description "WGSL identifiers this fragment uses but does not declare. Every one must be declared by the module that imports it (or by a sibling fragment) — reached or not, since validation runs before dead-code elimination. `validate` checks the list against the fragment's own text and warns both ways: a listed name never used as a hole, a hole never listed.")
     (exclusive-group :cardinality exactly-one
       (alt :keys [code])
-      (alt :keys [file])))
+      (alt :keys [file])
+      (alt :keys [package])))
 
   (form :name shader-module
     :description "A named WGSL module. The source is opaque text to SJON. With :imports it is the ROOT of an assembled module: its fragments' text in dependency order, then its own."
@@ -1601,7 +1626,7 @@
     (key :name code :type string :optional true
       :description "WGSL source text, kept verbatim (a triple-quoted string's indentation is part of the shader). Exactly one of :code or :file.")
     (key :name file :type file-path :optional true
-      :description "Path to a .wgsl file, relative to the source document. Exactly one of :code or :file.")
+      :description "Path to a .wgsl file, relative to the compile root. Exactly one of :code or :file.")
     (key :name imports :type wgsl-ref-list :optional true
       :description "Fragments assembled ahead of this module's own text. Minification and dead-code elimination run once over the whole assembled module, so names stay consistent across fragment boundaries and unreached fragment code is dropped.")
     (exclusive-group :cardinality exactly-one
@@ -1678,7 +1703,7 @@
   (form :name bytes
     :description "Verbatim bytes as a (data …) source: a sidecar file read at compile time, or inline base64. Stored with no MIME prefix and sized like an inline array, so a buffer's :data can size and fill from it — which (data … :file …) deliberately cannot."
     (key :name file :type file-path :optional true
-      :description "Binary file path relative to the source document, embedded byte-for-byte. Exactly one of :file or :base64.")
+      :description "Binary file path relative to the compile root, embedded byte-for-byte. Exactly one of :file or :base64.")
     (key :name base64 :type base64-text :optional true
       :description "The bytes inline, base64-encoded, for a document that carries its own data. Exactly one of :file or :base64.")
     (exclusive-group :cardinality exactly-one
@@ -2035,6 +2060,21 @@
     ; the layout, so there is nothing to derive a reachable set from.
     (key :name prune-unused :type boolean :default false
       :description "Drop each (entry …) whose (group, binding) no entry point of the :layout pipeline reaches. Prevents the bind-group/auto-layout desync that aborts at set_bind_group. Ignored when :layout names an explicit (bind-group-layout …); refused as redundant on a group with no :layout, which is pruned per pipeline already.")
+    ; VGPU-08 Slice B — the narrow, all-or-nothing compile-time resource
+    ; inference. For each reflected fixed-size uniform binding at this group's
+    ; :group that an entry point of a binding pipeline reaches and no explicit
+    ; (entry …) claims, the emitter synthesizes the ordinary buffer and entry:
+    ; a buffer named `auto_uniforms__g<group>_b<binding>` with the reflected
+    ; struct's exact layout size and [uniform copy-dst] usage, and the
+    ; (entry :binding N :buffer …) that binds it. Explicit entries win; an
+    ; unclaimed storage/texture/sampler binding, incompatible layout variants
+    ; across pipelines, a generated-name collision or a slot past the
+    ; compiler's 8-way destination join refuse with a named code rather than
+    ; guess. Textures, samplers, storage buffers and vertex buffers are never
+    ; synthesized. This is pure emitter inference, not a lowering hook: there
+    ; is no `:lowering` and no sugar-ledger row.
+    (key :name auto-uniforms :type boolean :default false
+      :description "Synthesize an ordinary buffer + entry for every reflected fixed-size uniform binding at this group's :group that a binding pipeline reaches and no explicit (entry …) claims. Explicit entries win; unclaimed non-uniform bindings, incompatible layout variants, name collisions and slots past the compiler's 8-way destination join refuse. Pure emitter inference: no lowering hook.")
     ; Slot-local entry form: `(entry :binding N :buffer|:sampler|:texture|:texture-view R)`.
     ; Resolved LOCAL-FIRST under bind-group, so this `entry` is distinct from the
     ; bind-group-layout's entry. (A global `entry` stand-in used to sit above
@@ -2606,8 +2646,8 @@
   (form :name frame
     :description "Frame program: what runs each frame, in order."
     (key :name name :type symbol)
-    (key :name init :type compute-pass-ref-list :optional true
-      :description "One-shot (init …) steps run on the first frame only (each lowers to a compute-pass of the same name).")
+    (key :name init :type init-step-list :optional true
+      :description "One-time steps, run once per loaded payload in this order and before any recurring work: a (queue …) (its actions are lowered to a generated one-shot compute pass), an offscreen (render-pass …), a (compute-pass …) or an (init …) (which lowers to one), or a named group of those forms. Refused: a canvas target or canvas-sized storage binding (including through a replayed render bundle), a guarded group or (select …), a step also reached from :before/:perform, a group cycle, a generated-name collision, a runtime-provided write source (pngine-inputs, scene-time-inputs, pngine-frame-inputs, pointer-inputs), an upload whose asset does not resolve, and a legal group fan-out that exceeds the emitter's walk budget.")
     (key :name before :type queue-ref-list :optional true
       :description "(queue …) ops run before each frame's passes.")
     (key :name perform :type frame-step-list

@@ -623,6 +623,37 @@ pub const Call = struct {
             else => @tagName(self.call_type),
         };
     }
+
+    /// Data-level equality of two recorded calls, for a determinism oracle.
+    ///
+    /// `describe` is a human trace: it deliberately renders some parameters
+    /// only partially (notably `write_controls`, whose `values` it omits), so
+    /// comparing its text cannot prove two runs did the same thing. This
+    /// compares every recorded parameter. Floats are compared by bit pattern:
+    /// a determinism claim is about the bytes written, and `NaN == NaN` is
+    /// false even for two runs that wrote the same bits.
+    pub fn eql(self: Call, other: Call) bool {
+        if (self.call_type != other.call_type) return false;
+        return switch (self.call_type) {
+            // These call types carry no parameters: the union arm is `.none`.
+            .begin_compute_pass, .end_pass, .submit => true,
+            .write_controls => blk: {
+                const left = self.params.write_controls;
+                const right = other.params.write_controls;
+                if (left.buffer_id != right.buffer_id or
+                    left.offset != right.offset or
+                    left.count != right.count) break :blk false;
+                for (left.values[0..left.count], right.values[0..right.count]) |x, y| {
+                    if (@as(u32, @bitCast(x)) != @as(u32, @bitCast(y))) break :blk false;
+                }
+                break :blk true;
+            },
+            inline else => |tag| std.meta.eql(
+                @field(self.params, @tagName(tag)),
+                @field(other.params, @tagName(tag)),
+            ),
+        };
+    }
 };
 
 /// Mock GPU backend that records all API calls.
@@ -665,6 +696,39 @@ pub const MockGPU = struct {
         size: u16,
     };
 
+    /// One runtime-input window as a verification run's frame body actually
+    /// staged it (VGPU-04 Task 2). `bytes` is the payload the backend would
+    /// have handed `queue.writeBuffer`: complete (all time/canvas/aspect/
+    /// frame-counter lanes), not the wire operands. Only populated when
+    /// `record_patches` is enabled, so every existing MockGPU consumer and
+    /// call-log golden is byte-identical.
+    pub const Patch = struct {
+        kind: enum { time, pointer },
+        buffer_id: u16,
+        offset: u32,
+        /// The wire operand as authored (12/16/20/48 in the corpus).
+        declared_size: u16,
+        /// Bytes staged: `min(declared_size, 20|48)`.
+        len: u16,
+        bytes: [48]u8,
+    };
+
+    /// One verification-run capture observation. `bytes` is the fake's
+    /// deterministic stand-in for a mapped readback, never pixel evidence.
+    pub const Capture = struct {
+        case_index: usize,
+        case_name: []const u8,
+        texture: []const u8,
+        mip_level: u32,
+        format: u8,
+        /// Patches recorded before this capture. The verification runner's
+        /// "after the last draw" invariant is asserted against this.
+        after_patches: usize,
+        success: bool,
+        len: usize,
+        bytes: [16]u8,
+    };
+
     /// The most calls one dispatch will record. Past it, `record` REFUSES —
     /// see there for why this is a budget and not an assert.
     ///
@@ -685,6 +749,36 @@ pub const MockGPU = struct {
     /// identical uniform-write sequences — the runtime-uniform validation track that
     /// the call-log bijection cannot provide.
     uniform_writes: std.ArrayList(UniformWrite),
+
+    // ---- Verification-runner seam (VGPU-04 Task 2) ----------------------
+    //
+    // The reference dispatcher's `write_time_uniform`/`write_pointer_uniform`
+    // stage their payload from BACKEND state (time, canvas size, frame
+    // counter). MockGPU is not a renderer, so it has no such state and no
+    // buffer contents; a verification run cannot assert what a frame body
+    // actually sent without this seam. It is OFF by default: none of the
+    // existing call-log/logical-record contracts move.
+    /// The time a verification run pushes before a draw.
+    time: f32,
+    /// The canvas size the suite declares.
+    width: u32,
+    height: u32,
+    /// The counter the frame body is about to run at (dispatcher frame_counter).
+    frame_counter: u32,
+    /// When true, `write_time_uniform` / `write_pointer_uniform` append their
+    /// complete staged window to `patches`.
+    record_patches: bool,
+    /// Patches in stream order while `record_patches` is on.
+    patches: std.ArrayList(Patch),
+    /// Capture observations, in runner call order.
+    captures: std.ArrayList(Capture),
+    /// When set, `capture` fails for this case index (the failing-readback
+    /// contract), recording `success: false` and returning
+    /// `error.ReadbackUnavailable`.
+    capture_failure_case: ?usize,
+    /// A deterministic byte in every fake capture, so two runs can be compared
+    /// without pretending the bytes are pixels.
+    capture_seed: u8,
 
     /// Resource tracking (bitsets for created resources).
     buffers_created: std.StaticBitSet(MAX_BUFFERS),
@@ -724,6 +818,15 @@ pub const MockGPU = struct {
     pub const empty: Self = .{
         .calls = .empty,
         .uniform_writes = .empty,
+        .time = 0,
+        .width = 0,
+        .height = 0,
+        .frame_counter = 0,
+        .record_patches = false,
+        .patches = .empty,
+        .captures = .empty,
+        .capture_failure_case = null,
+        .capture_seed = 0xA5,
         .buffers_created = std.StaticBitSet(MAX_BUFFERS).initEmpty(),
         .textures_created = std.StaticBitSet(MAX_TEXTURES).initEmpty(),
         .shaders_created = std.StaticBitSet(MAX_SHADERS).initEmpty(),
@@ -774,6 +877,8 @@ pub const MockGPU = struct {
     pub fn deinit(self: *Self, gpa: Allocator) void {
         self.calls.deinit(gpa);
         self.uniform_writes.deinit(gpa);
+        self.patches.deinit(gpa);
+        self.captures.deinit(gpa);
         self.* = undefined;
     }
 
@@ -781,6 +886,14 @@ pub const MockGPU = struct {
     pub fn reset(self: *Self) void {
         self.calls.clearRetainingCapacity();
         self.uniform_writes.clearRetainingCapacity();
+        self.patches.clearRetainingCapacity();
+        self.captures.clearRetainingCapacity();
+        self.time = 0;
+        self.width = 0;
+        self.height = 0;
+        self.frame_counter = 0;
+        self.record_patches = false;
+        self.capture_failure_case = null;
         self.buffers_created = std.StaticBitSet(MAX_BUFFERS).initEmpty();
         self.textures_created = std.StaticBitSet(MAX_TEXTURES).initEmpty();
         self.shaders_created = std.StaticBitSet(MAX_SHADERS).initEmpty();
@@ -1514,10 +1627,118 @@ pub const MockGPU = struct {
 
     pub fn write_time_uniform(self: *Self, gpa: Allocator, buffer_id: u16, buffer_offset: u32, size: u16) !void {
         try self.uniform_writes.append(gpa, .{ .kind = .time, .buffer_id = buffer_id, .offset = buffer_offset, .size = size });
+        if (!self.record_patches) return;
+
+        // The same 20-byte staging `wgpu_native_gpu.write_time_uniform` and
+        // `gpu.js` use: time, width, height, aspect, then the u32 counter.
+        var bytes = [_]u8{0} ** 48;
+        const width_f: f32 = @floatFromInt(self.width);
+        const height_f: f32 = @floatFromInt(self.height);
+        const aspect: f32 = width_f / height_f;
+        @memcpy(bytes[0..4], std.mem.asBytes(&self.time));
+        @memcpy(bytes[4..8], std.mem.asBytes(&width_f));
+        @memcpy(bytes[8..12], std.mem.asBytes(&height_f));
+        @memcpy(bytes[12..16], std.mem.asBytes(&aspect));
+        @memcpy(bytes[16..20], std.mem.asBytes(&self.frame_counter));
+
+        const len: u16 = @min(size, 20);
+        try self.patches.append(gpa, .{
+            .kind = .time,
+            .buffer_id = buffer_id,
+            .offset = buffer_offset,
+            .declared_size = size,
+            .len = len,
+            .bytes = bytes,
+        });
     }
 
     pub fn write_pointer_uniform(self: *Self, gpa: Allocator, buffer_id: u16, buffer_offset: u32, size: u16) !void {
         try self.uniform_writes.append(gpa, .{ .kind = .pointer, .buffer_id = buffer_id, .offset = buffer_offset, .size = size });
+        if (!self.record_patches) return;
+
+        const bytes = [_]u8{0} ** 48;
+        const len: u16 = @min(size, 48);
+        try self.patches.append(gpa, .{
+            .kind = .pointer,
+            .buffer_id = buffer_id,
+            .offset = buffer_offset,
+            .declared_size = size,
+            .len = len,
+            .bytes = bytes,
+        });
+    }
+
+    // ---- Verification-runner seam --------------------------------------
+    //
+    // These are not part of the executor backend contract. A verification
+    // runner pushes the values the reference backend stages, and asks for one
+    // fake capture after a case's last draw. The capture bytes are labelled
+    // fake by the runner (`device: "mock"`, `pixelEvidence: false`).
+
+    pub fn set_time(self: *Self, seconds: f32) void {
+        self.time = seconds;
+    }
+
+    pub fn set_canvas_size(self: *Self, width: u32, height: u32) void {
+        self.width = width;
+        self.height = height;
+    }
+
+    pub fn set_frame_counter(self: *Self, n: u32) void {
+        self.frame_counter = n;
+    }
+
+    pub fn capture(
+        self: *Self,
+        gpa: Allocator,
+        case_index: usize,
+        case_name: []const u8,
+        texture: []const u8,
+        mip_level: u32,
+        format: u8,
+    ) ![]u8 {
+        const after_patches = self.patches.items.len;
+        if (self.capture_failure_case != null and self.capture_failure_case.? == case_index) {
+            try self.captures.append(gpa, .{
+                .case_index = case_index,
+                .case_name = case_name,
+                .texture = texture,
+                .mip_level = mip_level,
+                .format = format,
+                .after_patches = after_patches,
+                .success = false,
+                .len = 0,
+                .bytes = [_]u8{0} ** 16,
+            });
+            return error.ReadbackUnavailable;
+        }
+
+        const bytes = try gpa.alloc(u8, 8);
+        errdefer gpa.free(bytes);
+        bytes[0] = @truncate(case_index);
+        bytes[1] = self.capture_seed;
+        bytes[2] = @truncate(mip_level);
+        bytes[3] = format;
+        const frame = self.frame_counter;
+        bytes[4] = @truncate(frame);
+        bytes[5] = @truncate(frame >> 8);
+        bytes[6] = @truncate(frame >> 16);
+        bytes[7] = @truncate(frame >> 24);
+
+        var capture_record: Capture = .{
+            .case_index = case_index,
+            .case_name = case_name,
+            .texture = texture,
+            .mip_level = mip_level,
+            .format = format,
+            .after_patches = after_patches,
+            .success = true,
+            .len = bytes.len,
+            .bytes = [_]u8{0} ** 16,
+        };
+        @memcpy(capture_record.bytes[0..bytes.len], bytes);
+        try self.captures.append(gpa, capture_record);
+        return bytes;
     }
 
     pub fn write_audio_data(self: *Self, gpa: Allocator, buffer_id: u16, buffer_offset: u32, size: u16) !void {
@@ -1550,6 +1771,21 @@ pub const MockGPU = struct {
     /// Get all recorded runtime-uniform writes (see `uniform_writes`).
     pub fn get_uniform_writes(self: *const Self) []const UniformWrite {
         return self.uniform_writes.items;
+    }
+
+    /// Distinct resource ids the dispatch created, across every tracked kind.
+    ///
+    /// This is the command-side ledger the JS recording fake mirrors on the
+    /// host side. It counts ids, not calls: a duplicate create for one id is
+    /// visible in `calls` (and is deliberately not folded away), while this
+    /// helper answers "how many distinct resources does this payload claim".
+    /// `reset` clears it with the bitsets.
+    pub fn created_resource_count(self: *const Self) usize {
+        return self.buffers_created.count() +
+            self.textures_created.count() +
+            self.shaders_created.count() +
+            self.pipelines_created.count() +
+            self.bind_groups_created.count();
     }
 
     /// Check if call sequence matches expected types.
@@ -1596,4 +1832,8 @@ const testing = std.testing;
 
 // ============================================================================
 // Copy Operation Tests
+// ============================================================================
+
+// ============================================================================
+// VGPU-03 Task 2 — the mock's contract half the JS recording fake mirrors
 // ============================================================================

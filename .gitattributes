@@ -1,0 +1,53 @@
+# Package content is hashed byte-for-byte by npm/pngine/content-manifest.json.
+# Keep the manifest-listed sources and their staged copies LF on every checkout;
+# an autocrlf conversion must not change a reviewed byte between generation,
+# `package-content --check` and `npm pack`. This is scoped to content paths,
+# never a repository-wide renormalization.
+
+# Root authoring sources selected by the manifest.
+/docs/sjon-reference.md text eol=lf
+/docs/architecture.md text eol=lf
+/docs/abi.md text eol=lf
+/docs/capabilities.md text eol=lf
+/docs/typescript.md text eol=lf
+/docs/wgsl-packages.md text eol=lf
+/docs/debugging.md text eol=lf
+/docs/adaptive-quality.md text eol=lf
+/docs/agents.md text eol=lf
+/docs/verify.md text eol=lf
+/docs/measuring.md text eol=lf
+/docs/payload-kinds.md text eol=lf
+/docs/llms.txt text eol=lf
+/examples/simple_triangle.sjon text eol=lf
+/examples/pass_shader_art.sjon text eol=lf
+/examples/pass_bloom.sjon text eol=lf
+/examples/frame_guards.sjon text eol=lf
+/examples/play-phase.sjon text eol=lf
+/examples/test_wgsl_file.sjon text eol=lf
+/examples/lib/test_wgsl_lib.wgsl text eol=lf
+/examples/boids.sjon text eol=lf
+/examples/lib/hash.wgsl text eol=lf
+/examples/test_data_pass.sjon text eol=lf
+/examples/test_data.wat text eol=lf
+/examples/static_texture.sjon text eol=lf
+/examples/adaptive_quality.sjon text eol=lf
+
+# Staged package copies (the generated mirror + the manifest itself).
+/npm/pngine/content-manifest.json text eol=lf
+/npm/pngine/llms.txt text eol=lf
+/npm/pngine/docs/** text eol=lf
+/npm/pngine/examples/** text eol=lf
+
+# Manifest-listed assets and their staged copies are binary, never text.
+/npm/pngine/examples/**/*.png binary
+/npm/pngine/examples/**/*.wasm binary
+/examples/assets/**/*.png binary
+/examples/**/*.wasm binary
+/npm/pngine/examples/assets/static-texture-2x2.png binary
+/examples/assets/static-texture-2x2.png binary
+
+# Repository-provenance renders named by the manifest's reference objects.
+/tests/zig/render/snapshots/simple_triangle.png binary
+/tests/zig/render/snapshots/pass_shader_art.png binary
+/tests/zig/render/snapshots/pass_bloom.png binary
+/tests/zig/render/snapshots/test_data_pass.png binary

@@ -27,12 +27,23 @@
  * marked table, is an ERROR. A drift check that silently matches nothing reads
  * green over nothing at all (CONTRIBUTING pitfall 43).
  *
- * Usage: node scripts/check-bundle-doc.mjs [--check]   # exit 1 on drift
+ * The same gate judges plan 01's generated `METRICS:` blocks (README.md,
+ * npm/pngine/README.md, docs/architecture.md, docs/publishing.md). Their content
+ * is rendered from the committed metrics report, so a hand-edited row fails by
+ * doc and row. The report lives under `tests/`, which a release cut removes;
+ * that comparison then skips with a printed reason while the marker structure is
+ * still checked.
+ *
+ * Usage: node scripts/check-bundle-doc.mjs [--check] [--report <path>]
+ *        exit 1 on drift
  */
 
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+import { loadRuntimeBudgets, loadRuntimeProfiles } from "./lib/pngine-metrics.mjs";
+import { checkMetricsDocs, latestMetricsBaseline } from "./report-pngine-metrics.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const BUNDLER = path.join(ROOT, "npm/pngine/scripts/bundle.cjs");
@@ -52,16 +63,6 @@ const DOCS = [
 function fail(msg) {
   console.error(`check-bundle-doc: ${msg}`);
   process.exit(1);
-}
-
-/** `SIZE_BUDGETS` from the bundler: Map<'viewer.mjs', 49700>. */
-function budgetsFromBundler(src) {
-  const block = src.match(/const SIZE_BUDGETS = \{([\s\S]*?)\n {2}\};/);
-  if (!block) fail("bundle.cjs: no `const SIZE_BUDGETS = {` block found — did the bundler's shape change?");
-  const out = new Map();
-  for (const m of block[1].matchAll(/^\s*'([\w.-]+\.mjs)':\s*(\d+),/gm)) out.set(m[1], Number(m[2]));
-  if (out.size === 0) fail("bundle.cjs: SIZE_BUDGETS parsed to zero entries — the regex has drifted from the source");
-  return out;
 }
 
 /** The marked table in a doc: Map<'viewer.mjs', budget|null>. */
@@ -94,7 +95,33 @@ function exportedFiles(pkg) {
   return out;
 }
 
-const budgets = budgetsFromBundler(readFileSync(BUNDLER, "utf8"));
+/**
+ * The metrics half follows the newest dated baseline by default; `--report`
+ * points it at a specific report (tests, a moved baseline).
+ */
+let metricsReportPath = path.join(ROOT, latestMetricsBaseline(ROOT));
+for (let index = 2; index < process.argv.length; index += 1) {
+  const arg = process.argv[index];
+  if (arg === "--check") continue;
+  if (arg === "--report") {
+    const value = process.argv[index + 1];
+    if (!value) fail("--report needs a path");
+    metricsReportPath = path.resolve(value);
+    index += 1;
+    continue;
+  }
+  fail(`unknown argument ${JSON.stringify(arg)}`);
+}
+
+const bundlerSource = readFileSync(BUNDLER, "utf8");
+let budgets;
+let profiles;
+try {
+  budgets = loadRuntimeBudgets(bundlerSource);
+  profiles = loadRuntimeProfiles(bundlerSource);
+} catch (error) {
+  fail(error.message);
+}
 const exported = exportedFiles(JSON.parse(readFileSync(PKG, "utf8")));
 const problems = [];
 
@@ -108,16 +135,25 @@ for (const { file, budgets: hasBudgets, optional } of DOCS) {
   }
   const rows = rowsFromDoc(readFileSync(abs, "utf8"), file);
   checked += 1;
-  for (const [name, budget] of budgets) {
+  for (const name of profiles) {
+    const budget = budgets.get(name);
     if (!rows.has(name)) problems.push(`${file}: ${name} is emitted by bundle.cjs but absent from the table`);
     else if (hasBudgets && rows.get(name) !== budget) {
       problems.push(`${file}: ${name} budget is ${rows.get(name)}, bundle.cjs says ${budget}`);
     }
   }
   for (const name of rows.keys()) {
-    if (!budgets.has(name)) problems.push(`${file}: ${name} is documented, but bundle.cjs budgets no such output`);
+    if (!profiles.has(name)) problems.push(`${file}: ${name} is documented, but bundle.cjs budgets no such output`);
   }
 }
+
+// The metrics half: the same report renders the marked size blocks, so a doc
+// can be regenerated (`report-pngine-metrics.mjs --docs --write`) and this gate
+// judges the bytes. Markers are checked even when the report is absent; only
+// the size comparison skips (the release cut strips `tests/`).
+const metrics = checkMetricsDocs({ root: ROOT, reportPath: metricsReportPath });
+for (const note of metrics.notes) console.log(`check-bundle-doc: ${note}`);
+problems.push(...metrics.findings);
 
 // Skipping is per-doc and never total: with every table absent this would read
 // green over nothing at all, which is the failure mode the whole check exists
@@ -126,7 +162,7 @@ if (checked === 0) fail("every documented table was skipped — nothing was comp
 
 // The surface check: a bundle nothing exports cannot be imported, however many
 // docs list it.
-for (const name of budgets.keys()) {
+for (const name of profiles) {
   if (!exported.has(name)) {
     problems.push(`package.json: ${name} is built and documented but has no \`exports\` subpath — it would resolve to ERR_PACKAGE_PATH_NOT_EXPORTED`);
   }
@@ -136,11 +172,12 @@ if (problems.length > 0) {
   console.error("=== BUNDLE DRIFT ===");
   for (const p of problems) console.error(`  x ${p}`);
   console.error(
-    "\nThe emitted bundle set, the two documented tables and package.json's\n" +
-      "`exports` have diverged. The tables are hand-written prose, so there is no\n" +
-      "--regen; each is marked with an HTML comment naming this check.",
+    "\nThe emitted bundle set, the documented tables and package.json's `exports`\n" +
+      "have diverged. Bundle-set rows are hand-written prose; the METRICS blocks\n" +
+      "are generated — regenerate them with\n" +
+      "  node scripts/report-pngine-metrics.mjs --docs --write --report <baseline>",
   );
   process.exit(1);
 }
 
-console.log(`check-bundle-doc: ok (${budgets.size} bundles: budgets, ${checked} doc table(s), exports subpaths)`);
+console.log(`check-bundle-doc: ok (${budgets.size} bundles: budgets, ${checked} doc table(s), exports subpaths, ${metrics.checked} metrics block(s))`);

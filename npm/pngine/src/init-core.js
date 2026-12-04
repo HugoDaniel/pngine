@@ -47,7 +47,10 @@ export function awaitWorkerReady(worker, initMessage, transfer, options) {
         routeWorkerMessages(worker, options);
         resolve(e.data);
       } else if (e.data.type === "error") {
-        fail(new Error(e.data.message));
+        // Keep the typed halves the worker now attaches. An INIT failure is a
+        // PngineInitError with source "init" and the underlying refusal code;
+        // a bare message would throw that attribution away at the handshake.
+        fail(workerErrorFromMessage(e.data) ?? new Error(e.data.message));
       } else {
         const err = workerErrorFromMessage(e.data);
         if (err && options.onError) options.onError(err);
@@ -380,6 +383,18 @@ export function destroy(p) {
   i.detachListeners = null;
   i.disconnectResize = null;
   i.animationId = null;
+  // The playback-driver registration and its stored timing state. The hook is
+  // host code and may close over anything; a destroyed handle must not retain
+  // it through the internal bag.
+  i.beforeDraw = null;
+  i.fps = null;
+  i.pace = null;
+  i.frameIndex = 0;
+  i.lastDrawTime = 0;
+  i.loopGeneration = 0;
+  i.inBeforeDraw = false;
+  i.hookFrameChanged = false;
+  i.onError = null;
   i.width = 0;
   i.height = 0;
   i.frameCount = 0;

@@ -1,0 +1,14 @@
+▶ VGPU-13 origin edges: first and last line of every source kind
+  ✔ file_fragment_first: line 1 is the authored line, named as file './lib/first.wgsl' (1492.499114ms)
+  ✔ file_fragment_last: line 2 is the authored line, named as file './lib/last.wgsl' (531.449127ms)
+  ✔ package_origin_first: line 1 is the authored line, named as file 'node_modules/@example/broken/wgsl/first.wgsl' (517.255009ms)
+  ✔ package_origin_last: line 2 is the authored line, named as file 'node_modules/@example/broken/wgsl/last.wgsl' (473.985691ms)
+✔ VGPU-13 origin edges: first and last line of every source kind (3059.598917ms)
+ℹ tests 4
+ℹ suites 1
+ℹ pass 4
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 3180.193322

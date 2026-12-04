@@ -26,6 +26,11 @@ pub const wire_schema = bytecode_mod.wire_schema;
 pub const emitter = bytecode_mod.emitter;
 pub const format = bytecode_mod.format;
 pub const uniform_table = bytecode_mod.uniform_table;
+pub const limits_table = bytecode_mod.limits_table;
+/// The host-only general layout block (VGPU-06). Exported for the declaration
+/// generator, which types identity rows from these nodes rather than from the
+/// legacy enum; nothing on the runtime path reads it through this name.
+pub const layout_section = bytecode_mod.layout_section;
 
 // Executor (use module import)
 const executor_mod = @import("executor");
@@ -332,11 +337,18 @@ pub const dsl_sjon = struct {
     pub const compile = Compiler.compile;
     pub const compileWithOptions = Compiler.compileWithOptions;
     pub const compileWithPlugins = Compiler.compileWithPlugins;
+    /// The reader-side WGSL `enable` scanner and its sink, shared with the
+    /// compiler's own feature recording so `inspect --json` cannot drift.
+    pub const scanWgslFeatures = mod.scanWgslFeatures;
+    pub const WgslFeatureList = mod.WgslFeatureList;
     /// PNGine's own sugar hooks, public for a host that seeds its own
     /// registry (ask P6): `hooks.buildRegistry(gpa)` plus the `pass_v1` /
     /// `init_v1` / `draw_v1` values. The env half of that seam is
     /// `Compiler.buildLoweringEnv`.
     pub const hooks = mod.hooks;
+    /// The compile-time uniform identity table (VGPU-05 Task 1). Public so
+    /// CLI code can name `dsl_sjon.identity.Table`.
+    pub const identity = mod.identity;
 };
 
 // DescriptorEncoder — the single canonical export. Sources the vendored
@@ -344,6 +356,12 @@ pub const dsl_sjon = struct {
 // `dsl/DescriptorEncoder.zig`) via the `dsl_sjon` module boundary; `cli/inspect.zig`
 // reads its `DescriptorType` enum.
 pub const DescriptorEncoder = @import("dsl_sjon").DescriptorEncoder;
+
+// Surface capability registry (VGPU-02). The CLI reads `validate --target`
+// verdicts and `--json` requirements from this same table, never from the
+// generated `schema/surface-capabilities.json`, so the refusal and the
+// published matrix cannot disagree.
+pub const capabilities = @import("capabilities.zig");
 
 // PluginSet — the single canonical export, consumed by cli/compile.zig and
 // cli/render.zig as `pngine.PluginSet` (identical type to `bytecode.format.PluginSet`,
@@ -387,9 +405,12 @@ pub const fixtures = struct {
 
 /// A complete document that uses pngine's `(init …)` sugar plus every form it
 /// references, so a compile through the exported seam can only fail at the seam.
+/// `spawn` is one-time, so it is named only in `:init`: VGPU-09 refuses a step
+/// that is both once-per-load and recurring, and this document is not about
+/// that refusal. `:perform` stays because the frame requires it.
 const p6_init_doc: [:0]const u8 =
     \\(shader-module :name initShader :code "@compute @workgroup_size(64) fn main() {}")
     \\(buffer :name parts :size 1024 :usage [vertex storage] :pool 2)
     \\(init :name spawn :buffer parts :module initShader :workgroups [16])
-    \\(frame :name main :init [spawn] :perform [spawn])
+    \\(frame :name main :init [spawn] :perform [])
 ;

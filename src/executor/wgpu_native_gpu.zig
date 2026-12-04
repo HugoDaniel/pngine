@@ -286,9 +286,7 @@ pub const oracle = struct {
 // Native stub honesty (Arc-3 §1.2, fail-loud)
 // ============================================================================
 //
-// A handful of opcodes are unimplemented on native — indirect draws, query
-// sets, occlusion/timestamp queries, viewport/scissor, buffer/texture copies,
-// image bitmaps, render bundles, the WASM-data ops, pointer input. Each was a
+// A handful of opcode-level behaviors remain stubs on native. Each was a
 // SILENT `_ =`-discard no-op: the frame renders "OK" (exit 0) but the fixture's
 // feature simply did nothing → the coverage.txt capability table lied "OK".
 //
@@ -297,6 +295,10 @@ pub const oracle = struct {
 // coverage runs make render.zig exit nonzero when the flag is set, so the
 // capability table records `stub` instead of `OK`. Normal `--frame` is
 // unaffected (exit 0 + the warning) — the reclassification is a gate concern.
+//
+// Two descriptor-level fallbacks also call stub.note: an unknown texture-format
+// byte falls back to bgra8unorm (decodeTextureFormat) and an unrecognised
+// blend-factor name falls back to one (parseBlendFactor).
 
 var stub_any_hit: bool = false;
 var stub_warned: [32][]const u8 = undefined;

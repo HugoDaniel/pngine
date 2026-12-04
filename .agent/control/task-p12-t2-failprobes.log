@@ -1,0 +1,98 @@
+=== probe: cache key ignores optionsHash ===
+
+ RUN  v4.1.12 /home/agent/worktrees/pngine50/pngine/npm/vite-plugin-pngine
+
+ ❯ __tests__/compile-async.spec.ts (6 tests | 1 failed | 5 skipped) 56ms
+     × an option change with identical inputs misses; a repeat of the new options hits 51ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/compile-async.spec.ts > asynchronous compilation > an option change with identical inputs misses; a repeat of the new options hits
+AssertionError: expected 'PNGDATA-3' to be 'PNGDATA-2' // Object.is equality
+
+Expected: "PNGDATA-2"
+Received: "PNGDATA-3"
+
+ ❯ __tests__/compile-async.spec.ts:193:18
+    191|   expect(first).toBe("PNGDATA-1")
+    192|   expect(second).toBe("PNGDATA-2")
+    193|   expect(repeat).toBe("PNGDATA-2")
+       |                  ^
+    194|   expect(readFileSync(counter, "utf8")).toBe("2")
+    195|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 4 skipped (5)
+      Tests  1 failed | 60 skipped (61)
+   Start at  04:07:16
+   Duration  912ms (transform 428ms, setup 0ms, import 812ms, tests 56ms, environment 2ms)
+
+exit=1
+---
+=== probe: stderr truncation not enforced ===
+
+ RUN  v4.1.12 /home/agent/worktrees/pngine50/pngine/npm/vite-plugin-pngine
+
+ ❯ __tests__/compile-async.spec.ts (6 tests | 1 failed | 5 skipped) 82ms
+     × stderr is truncated at the stated bound instead of accumulating 78ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/compile-async.spec.ts > bounded output > stderr is truncated at the stated bound instead of accumulating
+AssertionError: expected false to be true // Object.is equality
+
+- Expected
++ Received
+
+- true
++ false
+
+ ❯ __tests__/compile-async.spec.ts:216:34
+    214|
+    215|   expect(result.stdout.toString()).toBe("OK")
+    216|   expect(result.stderrTruncated).toBe(true)
+       |                                  ^
+    217|   expect(result.stderr.startsWith("E".repeat(1024))).toBe(true)
+    218|   expect(result.stderr.length).toBeLessThan(1024 + 128)
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 4 skipped (5)
+      Tests  1 failed | 60 skipped (61)
+   Start at  04:07:20
+   Duration  869ms (transform 383ms, setup 0ms, import 755ms, tests 82ms, environment 1ms)
+
+exit=1
+---
+=== probe: supersede: no abort, no stale guard (corrected) ===
+
+ RUN  v4.1.12 /home/agent/worktrees/pngine50/pngine/npm/vite-plugin-pngine
+
+ ❯ __tests__/compile-async.spec.ts (6 tests | 1 failed | 5 skipped) 3496ms
+     × a superseded compile is cancelled and its artifact never replaces the newer one 3492ms
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  __tests__/compile-async.spec.ts > asynchronous compilation > a superseded compile is cancelled and its artifact never replaces the newer one
+AssertionError: expected 'export default "data:image/png;base64…' to be an instance of PngineCompileSupersededError
+ ❯ __tests__/compile-async.spec.ts:154:28
+    152|   const secondCode = await second
+    153|
+    154|   await expect(firstSettled).resolves.toBeInstanceOf(PngineCompileSupe…
+       |                            ^
+    155|   expect(await waitFor(() => existsSync(killLog))).toBe(true)
+    156|
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯[1/1]⎯
+
+
+ Test Files  1 failed | 4 skipped (5)
+      Tests  1 failed | 60 skipped (61)
+   Start at  04:07:30
+   Duration  4.00s (transform 385ms, setup 0ms, import 722ms, tests 3.50s, environment 2ms)
+
+exit=1
+---

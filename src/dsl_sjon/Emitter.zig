@@ -30,6 +30,7 @@ const bytecode = @import("bytecode");
 // — already used by the in-browser compiler). Drives the `validate_shaders`
 // emit-time diagnostics: bad-WGSL rejection + pipeline entry-point existence.
 const reflect = @import("reflect");
+const auto_uniforms_source = @import("auto_uniforms_source.zig");
 
 const Ast = sjon.Ast;
 const Expr = sjon.Expr;
@@ -234,7 +235,8 @@ const Env = values.Env;
 // Plan 01's pure write-layout contract: the static write path validates every
 // destination and span through THIS calculator, so no byte-size arithmetic is
 // duplicated in the emitter.
-const texture_layout = @import("types").texture_layout;
+const types = @import("types");
+const texture_layout = types.texture_layout;
 // The one seam between this walk and the bytes behind a `:file` key. Every read
 // goes through it, so the in-browser compiler (no filesystem) serves the same
 // five keys the CLI does by injecting a table instead.
@@ -243,6 +245,14 @@ const document_import = @import("document_import.zig");
 // The WGSL preprocessor's pure half: the fragment table and the assembler that
 // turns a root plus its `:imports` into the one text wgslender ever sees.
 const fragments = @import("fragments.zig");
+// VGPU-13's conservative composition hygiene: per-collision, parsed-symbol
+// renaming for proven fragment-private functions/consts; everything else is a
+// both-origin refusal. Runs after the graph/hole/binding checks.
+const hygiene = @import("hygiene.zig");
+// Plain-WGSL package manifests: strict parsing, content-addressed instances and
+// the explicit `node_modules` locator. The fragment table borrows the entries
+// this registry prepares; the registry owns their bytes and lifetimes.
+const packages = @import("packages.zig");
 
 // Reused, unchanged backend modules (no Ast/Analyzer coupling — see CONTRIBUTING
 // §17): compile-time shape vertex/index generators + the binary descriptor
@@ -260,6 +270,9 @@ const type_agree = @import("type_agree.zig");
 // talks to wgslender cannot reach the id tables, the builder or the walk — the
 // seam is enforced by what that file does not import, not by convention.
 const uniforms = @import("uniforms.zig");
+const identity = @import("identity.zig");
+const layout_wire = @import("layout_wire.zig");
+const hooks = @import("hooks.zig");
 const FlattenedField = uniforms.FlattenedField;
 const DropCounts = uniforms.DropCounts;
 // Re-exported: the emitter holds a `BindKind`-valued map and a `WgLimits` field,
@@ -435,8 +448,7 @@ fn OwningStringMap(comptime V: type, comptime freeValue: fn (Allocator, *V) void
 /// independent arenas with no cross-references. The predecessor's
 /// reflect-consume-free-immediately policy was defending against a slice from
 /// module A outliving A's arena; audited, nothing stores one — `EmittedShape`
-/// and `FieldOwner` hold `ref.name` (a SOURCE slice, which outlives the emit)
-/// and gpa-owned path dupes.
+/// holds `ref.name` (a SOURCE slice, which outlives the emit).
 const ModuleAnalysis = struct {
     /// gpa-owned; the shipped text (minified when `--minify`, else the author's).
     /// `const` because the minify path hands back a `[]const u8` — ownership is
@@ -459,6 +471,17 @@ const IndexData = struct { data_id: u16, byte_len: u32, format: u8 };
 // Static `(wasm-data …)` mesh generator, keyed by data name; consumed by a buffer's
 // `:size` (byte_size) and `:data` (call_wasm_func + write_buffer_from_wasm).
 const WasmMeshData = struct { module_id: u16, func_name_id: u16, byte_size: u32 };
+
+/// The document-global fallback for a `(group, binding)` slot: the LAST writer's
+/// base buffer id plus its entry slice. Used only when no per-pipeline scoped
+/// row matches (explicit-bgl groups, or a module no pipeline instantiates);
+/// `uniform_binding_ambiguous` still marks a slot whose writers named different
+/// BUFFERS, so its buffer is non-authoritative for the R1 checks.
+const GlobalBinding = struct {
+    buffer: u16,
+    slice_offset: u32 = 0,
+    slice_size: u32 = 0,
+};
 
 /// Correlation key joining a reflected uniform/storage binding to the GPU buffer
 /// bound at its `(group, binding)`. Recorded in `emitBindGroup`, consumed by
@@ -484,7 +507,17 @@ const ModulePipeline = struct { module: []const u8, entry: []const u8, pipeline:
 /// `emitBindGroup` for groups whose `:layout` names a pipeline
 /// (a group whose `:layout` names a bind-group-layout has no pipeline scope → no row; the global
 /// `uniform_bindings` join covers it). A flat multimap over bounded scans.
-const ScopedBinding = struct { pipeline: u16, group: u8, binding: u8, buffer: u16 };
+/// `slice_offset`/`slice_size` are the entry's `:offset`/`:size` (0/0 for the
+/// whole buffer), duplicated here so a row can report the PHYSICAL range the
+/// shader reads.
+const ScopedBinding = struct {
+    pipeline: u16,
+    group: u8,
+    binding: u8,
+    buffer: u16,
+    slice_offset: u32 = 0,
+    slice_size: u32 = 0,
+};
 
 /// One (bind-group name → pipeline) row: a source pass or bundle names the
 /// group in its `:bind-groups` and that pipeline in its `:pipeline`. Collected
@@ -498,6 +531,127 @@ const GroupBinder = struct { group: []const u8, pipeline: u16 };
 /// above every group index that pipeline reaches (no wire group; the pass sets
 /// nothing at that slot). `group` is the form's `:group`, kept for messages.
 const DerivedBindGroup = struct { name: []const u8, pipeline: u16, group: u8, base: u16, size: u8, omitted: bool };
+
+/// One `(entry …)` a `(bind-group … :auto-uniforms true)` infers: the wire
+/// group/binding and the deterministic buffer name its synthesized
+/// `(buffer …)` emitted under. The name is owned by the group's plan.
+const AutoUniformSlot = struct { group: u8, binding: u8, buffer_name: []const u8 };
+
+/// The layout facts one `:auto-uniforms` slot must agree on, carried through
+/// planning so two same-size variants with different alignment or member layout
+/// refuse instead of sharing one deterministic buffer. `fields` is borrowed
+/// from the module's reflection arena, which outlives every plan.
+const AutoUniformLayout = struct {
+    size: u32,
+    alignment: u32,
+    fields: []const reflect.Field,
+
+    fn of(binding: reflect.Binding) AutoUniformLayout {
+        return .{ .size = binding.layout.size, .alignment = binding.layout.alignment, .fields = binding.layout.fields };
+    }
+};
+
+/// Do two variants differ in any fact the synthesized buffer carries? Size,
+/// alignment and every member's name/type/offset/size/alignment. Two structs
+/// with equal bytes but a different member order are different layouts: the
+/// uniform table describes one of them, so one buffer cannot serve both.
+fn autoLayoutsDiffer(a: AutoUniformLayout, b: AutoUniformLayout) bool {
+    if (a.size != b.size or a.alignment != b.alignment) return true;
+    if (a.fields.len != b.fields.len) return true;
+    for (a.fields, b.fields) |fa, fb| {
+        if (fa.offset != fb.offset or fa.size != fb.size or fa.alignment != fb.alignment) return true;
+        if (!std.mem.eql(u8, fa.name, fb.name)) return true;
+        if (!std.mem.eql(u8, fa.type, fb.type)) return true;
+        if (!std.mem.eql(u8, fa.elem_type, fb.elem_type) or fa.elem_count != fb.elem_count) return true;
+    }
+    return false;
+}
+
+/// "size N B, alignment A, member layout [x@0, y@16]" — the facts a
+/// layout-conflict sentence names. Bounded to three members so two variants fit
+/// the 512-byte diagnostic headline; a truncated digest still differs whenever
+/// the layouts do (the first three are enough for every realistic conflict).
+fn autoLayoutDesc(buf: []u8, layout: AutoUniformLayout) []const u8 {
+    var w: std.Io.Writer = .fixed(buf);
+    w.print("size {d} B, alignment {d}, member layout [", .{ layout.size, layout.alignment }) catch return "layout";
+    for (layout.fields, 0..) |f, i| {
+        if (i == 3) {
+            w.writeAll(", …") catch return "layout";
+            break;
+        }
+        if (i > 0) w.writeAll(", ") catch return "layout";
+        w.print("{s}@{d}", .{ f.name, f.offset }) catch return "layout";
+    }
+    if (layout.fields.len == 0) w.writeAll("none") catch return "layout";
+    w.writeAll("]") catch return "layout";
+    return w.buffered();
+}
+
+/// One bind group's `:auto-uniforms` plan, keyed by the form's `:name`.
+const AutoUniformGroup = struct { group: u8, slots: []AutoUniformSlot };
+
+/// One (module, group, binding) an `:auto-uniforms` group synthesized an entry
+/// for. The uniform-table join refuses a TRUNCATED candidate list at one of
+/// these: a slot with more than the 8-way join cap's destinations cannot be
+/// inferred by name, and guessing is the one thing the key must not do.
+const AutoUniformMark = struct {
+    module: []const u8,
+    group: u8,
+    binding: u8,
+    /// The inferred buffer's name — the (N+1)th destination the cap drops.
+    /// Borrowed from the owning group's slot.
+    buffer_name: []const u8,
+    loc: ?Diag.Located = null,
+};
+
+fn freeAutoUniformSlots(gpa: Allocator, slots: []AutoUniformSlot) void {
+    for (slots) |slot| gpa.free(slot.buffer_name);
+    gpa.free(slots);
+}
+
+/// VGPU-08 Slice B's `:auto-uniforms` state. `order` is the plan order (form
+/// order) because a hash-map walk must never decide the emission sequence;
+/// `buffer_layouts` is keyed by the owned deterministic name so two groups that
+/// resolve the same (group, binding) identity reuse one buffer, or refuse if
+/// their layouts disagree. `marks` are read by `populateUniformTable`'s join.
+const AutoUniformPlans = struct {
+    groups: std.StringHashMapUnmanaged(AutoUniformGroup) = .empty,
+    order: std.ArrayListUnmanaged([]const u8) = .empty,
+    buffer_layouts: std.StringHashMapUnmanaged(AutoUniformLayout) = .empty,
+    marks: std.ArrayListUnmanaged(AutoUniformMark) = .empty,
+
+    fn deinit(self: *AutoUniformPlans, gpa: Allocator) void {
+        var groups = self.groups.valueIterator();
+        while (groups.next()) |g| freeAutoUniformSlots(gpa, g.slots);
+        self.groups.deinit(gpa);
+        self.order.deinit(gpa);
+        var layouts = self.buffer_layouts.keyIterator();
+        while (layouts.next()) |name| gpa.free(name.*);
+        self.buffer_layouts.deinit(gpa);
+        self.marks.deinit(gpa);
+    }
+
+    fn find(self: *const AutoUniformPlans, name: []const u8) ?AutoUniformGroup {
+        return self.groups.get(name);
+    }
+
+    fn markFor(self: *const AutoUniformPlans, module: []const u8, group: u8, binding: u8) ?AutoUniformMark {
+        for (self.marks.items) |mark| {
+            if (mark.group == group and mark.binding == binding and std.mem.eql(u8, mark.module, module)) return mark;
+        }
+        return null;
+    }
+};
+
+/// One entry in a bind group's entry list: an authored `(entry …)` node, or an
+/// `:auto-uniforms` slot synthesized at compile time. The authored path and
+/// the derived-instance path walk this ONE list, so pruning, the reach join,
+/// metadata harvesting and descriptor encoding cannot disagree about what a
+/// group holds.
+const GroupEntry = union(enum) {
+    authored: NodeIndex,
+    auto: AutoUniformSlot,
+};
 
 /// One (pipeline, group, binding) → what SJON bound there row, for the HANDLE
 /// joins. The buffer join has had `ScopedBinding` since the per-pipeline
@@ -518,35 +672,102 @@ const ScopedHandle = struct {
     loc: ?Diag.Located,
 };
 
-/// One shader module in EMIT order (+ whether it lowered from `(pass …)`/`(init …)`
-/// sugar). `populateUniformTable` iterates this list instead of `shader_analysis`'s
-/// hash order so the uniform table is deterministic; `lowered` exempts the
-/// sugar's per-pass prelude modules (identical field names by construction)
-/// from the cross-buffer name-collision warning.
-const ShaderRef = struct { name: []const u8, lowered: bool };
+/// One shader module in EMIT order, plus the lowering provenance the identity
+/// table records. `populateUniformTable` iterates this list instead of
+/// `shader_analysis`'s hash order so the uniform table is deterministic.
+const ShaderRef = struct { name: []const u8, lowerer: identity.Lowerer };
 
-/// Cap on distinct buffers one module's (group, binding) can resolve to across
-/// its pipelines (9+ distinct reuses of one slot is beyond any real document;
-/// extras are silently capped — the table just lists the first 8).
+/// Cap on distinct (buffer, slice) DESTINATIONS one module's (group, binding)
+/// can resolve to across its pipelines (9+ distinct reuses of one slot is
+/// beyond any real document; the table lists the first 8 and `truncated` makes
+/// the caller say so).
 const MAX_UNIFORM_CANDIDATES = 8;
 
-/// The buffers a module's (group, binding) resolves to: the per-pipeline
-/// scoped join's distinct hits, or (when it finds none) the single global
-/// `uniform_bindings` fallback. `scoped` marks which — a scoped resolution is
-/// authoritative (the R1 buffer checks always run), a global one only when the
-/// slot isn't ambiguous.
-const Candidates = struct {
-    ids: [MAX_UNIFORM_CANDIDATES]u16 = undefined,
-    len: u8 = 0,
-    scoped: bool = false,
+/// VGPU-08 Slice B — the largest fixed-size uniform binding `:auto-uniforms`
+/// will synthesize. The uniform table addresses a binding's leaves with u16
+/// offsets/sizes, and WebGPU's default `maxUniformBufferBindingSize` is 64 KiB;
+/// a larger binding is refused rather than emitted as a buffer the table
+/// cannot describe.
+const MAX_AUTO_UNIFORM_BYTES: u32 = 64 * 1024;
 
-    /// Append a distinct id (bounded, capped — see MAX_UNIFORM_CANDIDATES).
-    fn add(self: *Candidates, id: u16) void {
+/// One physical destination a module's (group, binding) resolves to: the bound
+/// buffer plus the bind-group entry's slice (0/0 = whole buffer). Two entries
+/// binding the same buffer at different slices are two destinations, hence two
+/// identity rows.
+const CandidateBuffer = struct {
+    buffer: u16,
+    slice_offset: u32 = 0,
+    slice_size: u32 = 0,
+};
+
+/// The buffers a module's (group, binding) resolves to: the per-pipeline
+/// scoped join's distinct destinations, or (when it finds none) the single
+/// global `uniform_bindings` fallback. `scoped` marks which — a scoped
+/// resolution is authoritative (the R1 buffer checks always run), a global one
+/// only when the slot isn't ambiguous. `truncated` is set when a ninth-or-later
+/// distinct destination was dropped at the cap, never silently: `joinBinding`
+/// warns.
+const Candidates = struct {
+    items: [MAX_UNIFORM_CANDIDATES]CandidateBuffer = undefined,
+    len: u8 = 0,
+    /// Every DISTINCT destination seen, including the ones past the cap. A
+    /// `:auto-uniforms` refusal names this count; the ordinary truncation
+    /// warning keeps naming only the cap. Deduplicated against ALL seen rows,
+    /// not just the retained eight, so a repeated past-cap destination cannot
+    /// inflate it.
+    total: u16 = 0,
+    scoped: bool = false,
+    truncated: bool = false,
+
+    /// Append a distinct destination (bounded, capped — see
+    /// MAX_UNIFORM_CANDIDATES). `seen` carries every distinct destination,
+    /// including the ones past the cap, so `total` is the true distinct count
+    /// even when a ninth-or-later row is visited again by another
+    /// (module, entry → pipeline) row. Two entries that bind the same buffer at
+    /// the SAME slice are one destination; different slices are not.
+    fn add(
+        self: *Candidates,
+        gpa: Allocator,
+        seen: *std.ArrayListUnmanaged(CandidateBuffer),
+        buffer: u16,
+        slice_offset: u32,
+        slice_size: u32,
+    ) Allocator.Error!void {
         std.debug.assert(self.len <= MAX_UNIFORM_CANDIDATES);
-        for (self.ids[0..self.len]) |existing| if (existing == id) return;
-        if (self.len >= MAX_UNIFORM_CANDIDATES) return;
-        self.ids[self.len] = id;
+        for (seen.items) |existing| {
+            if (existing.buffer == buffer and
+                existing.slice_offset == slice_offset and
+                existing.slice_size == slice_size) return;
+        }
+        try seen.append(gpa, .{ .buffer = buffer, .slice_offset = slice_offset, .slice_size = slice_size });
+        self.total = @intCast(@min(seen.items.len, std.math.maxInt(u16)));
+        if (self.len >= MAX_UNIFORM_CANDIDATES) {
+            self.truncated = true;
+            return;
+        }
+        self.items[self.len] = seen.items[seen.items.len - 1];
         self.len += 1;
+    }
+
+    /// How many DISTINCT BUFFERS the destinations name. Collision (a) asks
+    /// whether one slot fanned out to different buffers; two slices of one
+    /// buffer are one buffer and must not read as a fan-out.
+    fn distinctBuffers(self: *const Candidates) u8 {
+        var seen: [MAX_UNIFORM_CANDIDATES]u16 = undefined;
+        var n: u8 = 0;
+        for (self.items[0..self.len]) |e| {
+            var dup = false;
+            for (seen[0..n]) |b| {
+                if (b == e.buffer) {
+                    dup = true;
+                    break;
+                }
+            }
+            if (dup) continue;
+            seen[n] = e.buffer;
+            n += 1;
+        }
+        return n;
     }
 };
 
@@ -554,20 +775,6 @@ const Candidates = struct {
 /// (the dedup test — same buffer + same shape → one record) and the first
 /// module that emitted it (named in the shape-disagreement warning).
 const EmittedShape = struct { shape_hash: u64, module: []const u8 };
-
-/// The first buffer/module a leaf field name was emitted for, plus whether
-/// that module lowered from sugar (two lowered modules sharing prelude names
-/// are exempt from the ambiguity warning). Keys of the owning map are
-/// gpa-owned path dupes.
-const FieldOwner = struct { buffer: u16, module: []const u8, lowered: bool };
-const FieldOwners = std.StringHashMapUnmanaged(FieldOwner);
-
-/// Free the gpa-owned path keys, then the map.
-fn freeFieldOwners(gpa: Allocator, owners: *FieldOwners) void {
-    var it = owners.keyIterator();
-    while (it.next()) |k| gpa.free(k.*);
-    owners.deinit(gpa);
-}
 
 /// Bound-buffer facts the R1 cross-validation checks join against reflection at
 /// the `populateUniformTable` reflection join: the declared byte-size (for the
@@ -652,6 +859,104 @@ const ViewMeta = struct {
     /// (aspect-resolved by `attachmentInfo`).
     format: ?values.TextureFormat,
     format_str: ?[]const u8,
+};
+
+/// One validated leaf of a frame's one-time `:init` list (VGPU-09). `name` is
+/// the ordinary form's own name — a pass or a queue — and is what the message
+/// printed when the slot refused. A queue lowers to a synthetic compute pass
+/// (`<name>__once`) so the existing `exec_pass_once` machinery can run its
+/// actions once, in list order, with the wire unchanged.
+const OnceInitKind = enum { pass, queue };
+
+const OnceInitLeaf = struct {
+    name: []const u8,
+    kind: OnceInitKind,
+};
+
+/// One in-flight frame of the `:init` group expansion (explicit worklist, no
+/// recursion): the list it walks, how far, the group that owns it, the
+/// top-level entry it was reached through, and whether that group is authored.
+const OnceInitExpFrame = struct {
+    r: *const Reader,
+    steps: []const NodeIndex,
+    at: usize = 0,
+    group: ?[]const u8 = null,
+    /// The top-level :init entry this leaf was reached through, for the
+    /// duplicate message ("named directly" vs "reached via group G").
+    via: []const u8 = "",
+    authored: bool = false,
+};
+
+/// One file-backed upload source, resolved from a form the schema declares:
+/// the `(data :file …)` key itself, a positional `(bytes :file …)` /
+/// `(wasm-data :file …)` child, or a `(wasm-call :file …)`. `reader`/`node`
+/// locate the authored path so the refusal can point at it.
+const OnceInitSourceFile = struct {
+    reader: *const Reader,
+    node: NodeIndex,
+    path: []const u8,
+    /// The form whose file slot holds it (`data`, `bytes`, `wasm-data`,
+    /// `wasm-call`), printed in the refusal so the family is legible.
+    owner: []const u8,
+};
+
+/// The form-side facts VGPU-09's one-time `:init` validation joins: every
+/// declared pass/queue is already known by name before ids exist, and a
+/// queue's upload can be traced through `(image-bitmap :data …)` to every
+/// schema-accepted file source (`data :file`, `bytes :file`, `wasm-data
+/// :file`, `wasm-call :file`). Built once, before emission.
+const OnceInitCtx = struct {
+    passes: std.StringHashMapUnmanaged(void) = .empty,
+    render_passes: std.StringHashMapUnmanaged(FormRef) = .empty,
+    compute_passes: std.StringHashMapUnmanaged(FormRef) = .empty,
+    /// Bind groups by name, so a compute pass's `:bind-groups` can be followed
+    /// to the textures it may write (compute passes have no attachments).
+    bind_groups: std.StringHashMapUnmanaged(FormRef) = .empty,
+    /// Explicit `(bind-group-layout …)` forms, so a storage-texture entry can
+    /// be recognized even before the texture's usage flags are consulted.
+    bind_group_layouts: std.StringHashMapUnmanaged(FormRef) = .empty,
+    /// `(render-bundle …)` forms, so a one-time render pass that replays one
+    /// through `:execute-bundles` has the bundle's own `:bind-groups` checked
+    /// too. A bundle is an independent binding route: a pass can carry no
+    /// `:bind-groups` of its own and still write through the bundle.
+    render_bundles: std.StringHashMapUnmanaged(FormRef) = .empty,
+    /// Every named upload-source form that carries bytes from a file, keyed by
+    /// the name a queue action's `:data` (or an image-bitmap's `:data`) uses.
+    /// One map for every family the schema accepts: `(data :file …)`, a
+    /// positional `(bytes :file …)`, a positional `(wasm-data :file …)`, and a
+    /// `(wasm-call :file …)`. The owner head is kept for the message.
+    source_files: std.StringHashMapUnmanaged(OnceInitSourceFile) = .empty,
+    bitmap_data: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// `(texture :size canvas)` names — recreated on resize, so one-time work
+    /// into them would be stale after the first resize (VGPU-09 Slice 1).
+    canvas_textures: std.StringHashMapUnmanaged(void) = .empty,
+    /// Textures declaring `storage-binding` usage: a compute pass binding one
+    /// can write it, so a canvas-sized one is a stale one-time destination.
+    storage_textures: std.StringHashMapUnmanaged(void) = .empty,
+    /// Textures declaring `:pool`. A pooled canvas texture bound with
+    /// `:ping-pong` is a feedback target, the documented `pass :init` seed
+    /// shape (plan VGPU-09's "feedback/pools touched by init"), not a static
+    /// canvas bake.
+    pooled_textures: std.StringHashMapUnmanaged(void) = .empty,
+    /// `(texture-view :texture X)` → X, so an attachment or a compute binding
+    /// naming a view of a canvas-sized texture is followed to the texture.
+    texture_views: std.StringHashMapUnmanaged([]const u8) = .empty,
+
+    fn deinit(self: *OnceInitCtx, gpa: Allocator) void {
+        self.passes.deinit(gpa);
+        self.render_passes.deinit(gpa);
+        self.compute_passes.deinit(gpa);
+        self.bind_groups.deinit(gpa);
+        self.bind_group_layouts.deinit(gpa);
+        self.render_bundles.deinit(gpa);
+        self.source_files.deinit(gpa);
+        self.bitmap_data.deinit(gpa);
+        self.canvas_textures.deinit(gpa);
+        self.storage_textures.deinit(gpa);
+        self.pooled_textures.deinit(gpa);
+        self.texture_views.deinit(gpa);
+        self.* = .{};
+    }
 };
 
 /// A texture's effective sample count, whichever metadata shape it has: the
@@ -771,6 +1076,10 @@ const EntrySet = std.StringHashMapUnmanaged(void);
 /// by the move out of this file.
 pub const Diag = @import("diag.zig").Diag;
 
+/// The resolved package-instance report, re-exported so `Compiler.CompileInfo`
+/// can own one without a second import edge.
+pub const PackageList = packages.PackageList;
+
 /// The emit -> validate join: what each emission phase recorded about which
 /// resource it bound where, consumed after the walk by the R1/R4/R5
 /// cross-validation checks and by the uniform-table population.
@@ -790,9 +1099,10 @@ const BindJoin = struct {
     // Uniform-table reflection state (revives runtime setUniform-by-name, dead
     // since the SJON migration dropped the legacy emitter's table population —
     // docs/journal.md §96). Maps a bind group's (group, binding) → the BASE buffer
-    // id bound there, recorded in emitBindGroup; populateUniformTable joins these
-    // against reflected uniform/storage bindings at the end of run().
-    uniform_bindings: std.AutoHashMapUnmanaged(UniformBindingKey, u16) = .empty,
+    // id bound there (with the entry's slice), recorded in emitBindGroup;
+    // populateUniformTable joins these against reflected uniform/storage bindings
+    // at the end of run().
+    uniform_bindings: std.AutoHashMapUnmanaged(UniformBindingKey, GlobalBinding) = .empty,
     // Buffer BASE id → {size, usage}, recorded in emitBuffer. Feeds the R1
     // cross-validation checks (buffer-too-small-for-struct + address-space
     // agreement) at the populateUniformTable join; read only under
@@ -1089,6 +1399,27 @@ pub const Emitter = struct {
     // only to deduplicate the pre-pass: the slices borrow the tree and die with
     // this Emitter.
     wanted_files: std.ArrayList([]const u8) = .empty,
+    /// Paths `wanted_files` could not read. Borrowed tree slices, appended once
+    /// per deduplicated path. VGPU-09's one-time upload check reads this list
+    /// instead of opening every asset a second time.
+    unreadable_files: std.ArrayList([]const u8) = .empty,
+
+    // ---- VGPU-09 one-time `:init` -----------------------------------------
+    // The frame's :init list, expanded through named groups and validated,
+    // keyed by frame name. Filled before any opcode is emitted.
+    once_init_leaves: std.StringHashMapUnmanaged([]OnceInitLeaf) = .empty,
+    /// A queue's generated one-shot compute-pass name (`<queue>__once`), owned
+    /// by `once_init_names` so the pass table may key on it.
+    once_init_generated: std.StringHashMapUnmanaged([]const u8) = .empty,
+    /// Queue name → synthetic once-pass id, assigned in `prepareOnceInitPasses`.
+    once_init_queue_passes: std.StringHashMapUnmanaged(u16) = .empty,
+    /// Backing for the generated names above; freed together in `deinit`.
+    once_init_names: std.ArrayList([]u8) = .empty,
+    /// True while a queue's actions are emitted into its synthetic once-pass:
+    /// an init write must not be flagged `frame_written` (VGPU-09 task 8 owns
+    /// the host-write half; the flag itself is wrong here either way).
+    once_init_emitting: bool = false,
+    once_init_prepared: bool = false,
     // Optional caller-owned sink for the paths the host could not supply
     // (`file_resolver.Needs`). Filled by `collectWantedFiles` BEFORE the walk,
     // because the walk aborts at the first unreadable file: without the pre-pass
@@ -1098,10 +1429,39 @@ pub const Emitter = struct {
     // diagnoses — `unreadableFile` still owns the refusal, at the form that
     // named the file.
     needs: ?*file_resolver.Needs = null,
+    // Optional caller-owned list of every file this compile actually read, by
+    // resolved path and kind. Recorded at `readFile` (WGSL/data) and by
+    // `document_import` (imports), so a path appears only when its bytes were
+    // handed over. Null on every caller that does not ask; the CLI's
+    // `validate --json` supplies one.
+    dependencies: ?*file_resolver.DependencyList = null,
+    // Optional caller-owned list of WGSL `enable` features named by the
+    // assembled shader modules this payload carries. Filled per module below,
+    // deduplicated; null (all other callers) pays nothing.
+    features: ?*FeatureList = null,
+    // Optional caller-owned set of the selection facts this walk observed
+    // (VGPU-02 R63). A fact selects a capability sub-class that owns no opcode
+    // of its own — the 20-byte frame-inputs write, an omitted-`:size` dynamic
+    // texture write, a second `(frame …)`. Recorded beside the opcode set, so
+    // `validate --target` can reach those rows; null (all other callers) pays
+    // nothing and changes no byte.
+    selection_facts: ?*types.SelectionFactSet = null,
     // Every `(wgsl …)` fragment in the document, collected before the walk.
     // Fragments are not GPU objects and have no phase: they exist to be
     // assembled into the modules that import them.
     frags: fragments.Table = .{},
+    // `(wgsl … :package …)` forms, collected in the first pass and expanded in
+    // the second, after every document-authored fragment name is known (so a
+    // synthetic package name can never collide with one).
+    package_forms: std.ArrayList(FormRef) = .empty,
+    // Instances, content digests and prepared entry names for this compile.
+    // Entries added to `frags` borrow this registry's bytes.
+    package_registry: packages.Registry = .{},
+    // The `(wgsl …)` form each table entry came from, index-aligned with
+    // `frags.items`. The whole-graph cycle pass reports at the closing
+    // fragment's own `:imports` entry, so it needs the Reader and node that
+    // own that span — not a root's.
+    frag_forms: std.ArrayList(FormRef) = .empty,
     // Owned backing for the `:imports`/`:requires` name slices the fragment
     // table and the roots point at. One list rather than per-fragment
     // ownership: the slices outlive individual reads and are freed together.
@@ -1184,6 +1544,20 @@ pub const Emitter = struct {
     tables: Tables = .{},
     /// The (group, binding) cross-validation state. See `BindJoin`.
     binds: BindJoin = .{},
+    /// VGPU-08 Slice B — the `:auto-uniforms` plans, built once after the
+    /// buffer phase and read by the bind-group phases. Owns the synthesized
+    /// buffer names and each group's slot list.
+    auto_plans: AutoUniformPlans = .{},
+    /// VGPU-05 Task 1: the compile-time uniform identity table. Built in
+    /// `populateUniformTable` (always — its ambiguities replace the old
+    /// first-owner warning); ownership moves to `Compiler.CompileInfo` when
+    /// the caller asks for it, otherwise `deinit` frees it here.
+    identity_table: identity.Table = .{},
+    /// VGPU-06 Task 3: reflected binding trees for the additive host-only
+    /// layout block. Built in the same `populateUniformTable` walk as the
+    /// identity table; `format.Builder.finalize` serializes the list after
+    /// the identity block. The arena and node slices live until `deinit`.
+    layout_builder: layout_wire.Builder,
 
     /// The one id space with no registry: nothing looks a frame up by name, so
     /// there is no map to pair this counter with and nothing for `Tables` to own.
@@ -1263,6 +1637,33 @@ pub const Emitter = struct {
     /// kept, is the bound the dedupe cannot be.
     generated_bytes: u64 = 0,
 
+    /// Every WGSL `enable` feature name one payload's shader modules use.
+    ///
+    /// Owned strings: the assembled text is freed with the module, and the
+    /// requirements envelope outlives the compile. Deduplicated, insertion
+    /// ordered. Bounded by the source's own text — WGSL admits a handful.
+    pub const FeatureList = struct {
+        pub const empty: FeatureList = .{};
+
+        items: std.ArrayListUnmanaged([]u8) = .empty,
+
+        pub fn add(self: *FeatureList, gpa: Allocator, name: []const u8) error{OutOfMemory}!void {
+            std.debug.assert(name.len > 0);
+            for (self.items.items) |f| {
+                if (std.mem.eql(u8, f, name)) return;
+            }
+            const owned = try gpa.dupe(u8, name);
+            errdefer gpa.free(owned);
+            try self.items.append(gpa, owned);
+        }
+
+        pub fn deinit(self: *FeatureList, gpa: Allocator) void {
+            for (self.items.items) |f| gpa.free(f);
+            self.items.deinit(gpa);
+            self.* = .empty;
+        }
+    };
+
     /// How the Emitter reaches the outside world. A struct rather than four
     /// positional arguments because this list grows: `resolver` is the third
     /// thing to be threaded through the same eleven call sites, and there will
@@ -1274,6 +1675,11 @@ pub const Emitter = struct {
         /// Where "the host could not supply these files" is reported. See the
         /// `needs` field.
         needs: ?*file_resolver.Needs = null,
+        /// Optional requirement-recording sinks. See the fields of the same
+        /// names; null on every caller that does not ask.
+        dependencies: ?*file_resolver.DependencyList = null,
+        features: ?*FeatureList = null,
+        selection_facts: ?*types.SelectionFactSet = null,
         validate_shaders: bool = false,
     };
 
@@ -1292,6 +1698,9 @@ pub const Emitter = struct {
             .io = cfg.io,
             .resolver = cfg.resolver,
             .needs = cfg.needs,
+            .dependencies = cfg.dependencies,
+            .features = cfg.features,
+            .selection_facts = cfg.selection_facts,
             .validate_shaders = cfg.validate_shaders,
             // PNGine author-position expressions (sizes, counts, dispatch) use
             // only the `core` plugin's arithmetic (`* / + ceil floor …`).
@@ -1301,6 +1710,7 @@ pub const Emitter = struct {
             // schema, so core-only is sufficient.
             .schema = Schema.Schema.init(&.{sjon.plugins.core.plugin}),
             .builder = format.Builder.init(),
+            .layout_builder = layout_wire.Builder.init(gpa),
             .src = src_reader,
             .low = low_reader,
             .has_low = has_low,
@@ -1315,12 +1725,26 @@ pub const Emitter = struct {
         self.builder.deinit(self.gpa);
         self.forms.deinit(self.gpa);
         self.wanted_files.deinit(self.gpa);
+        self.unreadable_files.deinit(self.gpa);
+        var leaf_it = self.once_init_leaves.valueIterator();
+        while (leaf_it.next()) |leaves| self.gpa.free(leaves.*);
+        self.once_init_leaves.deinit(self.gpa);
+        self.once_init_generated.deinit(self.gpa);
+        self.once_init_queue_passes.deinit(self.gpa);
+        for (self.once_init_names.items) |n| self.gpa.free(n);
+        self.once_init_names.deinit(self.gpa);
         self.frags.deinit(self.gpa);
+        self.package_forms.deinit(self.gpa);
+        self.package_registry.deinit(self.gpa);
+        self.frag_forms.deinit(self.gpa);
         for (self.frag_lists.items) |l| self.gpa.free(l);
         self.frag_lists.deinit(self.gpa);
         self.env_bindings.deinit(self.gpa);
         self.tables.deinit(self.gpa);
         self.binds.deinit(self.gpa);
+        self.auto_plans.deinit(self.gpa);
+        self.identity_table.deinit();
+        self.layout_builder.deinit();
         self.frame_written.deinit(self.gpa);
         self.frame_written_textures.deinit(self.gpa);
         self.write_texture_writes.deinit(self.gpa);
@@ -1471,11 +1895,31 @@ pub const Emitter = struct {
         // text and then the root's, and that whole text is what gets math
         // constants substituted, specialised, validated, minified and shipped.
         try self.collectFragments();
+        // …and, before any root assembles, the whole DECLARED graph walked
+        // once. A cycle a root reaches is still assembly's refusal, at that
+        // root's `:imports`; this catches the cycle no root can see, which
+        // used to validate and compile cleanly (VGPU-11's reproduced defect).
+        // Unconditional: not a lint rule and not gated by `validate_shaders`.
+        try self.checkFragmentCycles();
         // …and, under `validate`, each fragment's `:requires` checked against
         // the names it actually leaves unresolved (R11). BEFORE any root
         // assembles, because the check assembles each fragment as if it were
         // one and must leave no `imported` bit behind.
         try self.checkRequiresSignatures();
+
+        // The two name tables the frame walk reads are collected HERE, before
+        // any phase, so VGPU-09's one-time `:init` validation can run before
+        // the first opcode is written. Neither collector consumes emitted ids:
+        // a queue/group is stored as its FORM node, and the lowered tree is
+        // already complete at validation time. The frame walk still reads the
+        // same tables; only the point of collection moved earlier.
+        try self.collectQueues();
+        try self.collectStepGroups();
+        // The one-time slot is validated as a whole (all frames, including the
+        // lowered ones) before emission: every refusal is reported with no
+        // opcode written, and the emission below only replays the flattened,
+        // already-checked list.
+        try self.validateOnceInit();
 
         // User (source) resources first. `self.forms` holds source forms only,
         // so each phase naturally emits user resources. The pre-split phases run
@@ -1488,6 +1932,14 @@ pub const Emitter = struct {
             // (unreflected) module. Comptime-selected — a no-op on other phases.
             if (comptime std.mem.eql(u8, ph.head, "shader-module")) {
                 if (self.shader_error_count > 0) return error.ValidationError;
+            }
+            // VGPU-08 Slice B: `:auto-uniforms` buffers are ordinary buffers,
+            // so they are emitted HERE — after the last authored `(buffer …)`
+            // (a synthesized name can then be checked for collision, and the
+            // buffer's id/position matches its hand-written twin) and before
+            // the first descriptor that binds them.
+            if (comptime std.mem.eql(u8, ph.head, "buffer")) {
+                try self.planAndEmitAutoUniforms();
             }
             // The bind-group phase is next, and a layout-less group derives one
             // instance per pipeline that binds it — a fact written on the pass
@@ -1504,11 +1956,10 @@ pub const Emitter = struct {
         // the lowered walk preserves emission order. For `(init …)` this lands the
         // synthesized compute-pipeline + bind-group + compute-pass-define here;
         // for `(pass …)` it lands the whole per-pass resource set + the auto-frame.
-        // Collect queues (source + lowered) BEFORE emitLowered: the pass-v1
-        // auto-frame is a lowered form emitted inside emitLowered, and it
-        // resolves its per-pass uniform-write queue steps against this map.
-        try self.collectQueues();
-        try self.collectStepGroups();
+        // Queues and step groups were collected before the phases above (the
+        // one-time `:init` validation reads them); emitLowered emits the
+        // lowered resources, and the pass-v1 auto-frame resolves its
+        // per-pass uniform-write queues against the same tables.
         try self.emitLowered();
         // F5: the `(init …)`/`(pass …)` sugar emits its own shader modules interleaved with
         // pipelines here; a broken lowered module records into the same counter, so
@@ -1556,6 +2007,10 @@ pub const Emitter = struct {
         // …and the texture-name block LAST: every declared texture in base
         // order, for host writes and reflection (plan 04 D14).
         try self.populateTextureNames();
+        // …then the identity block's wire rows. This MUST be after every
+        // legacy intern above: a missing identity name is appended, never
+        // inserted before an id a legacy record already references.
+        try self.populateIdentityRows();
     }
 
     /// The recorded descriptor facts for a declared texture, keyed by its BASE
@@ -1565,6 +2020,21 @@ pub const Emitter = struct {
     /// descriptor consumers.
     pub fn textureMeta(self: *const Emitter, id: u16) ?TextureMeta {
         return self.binds.texture_meta.get(id);
+    }
+
+    /// VGPU-05 Task 1: the built identity table, for an in-process caller that
+    /// owns the Emitter (the unit tests and the Compiler's compile_info handoff).
+    /// Callers through `Compiler` read `CompileInfo.identity` instead.
+    pub fn identityTable(self: *const Emitter) *const identity.Table {
+        return &self.identity_table;
+    }
+
+    /// Hand the identity table's ownership to the caller. The Emitter keeps an
+    /// empty table afterwards, so its `deinit` is still correct.
+    pub fn takeIdentityTable(self: *Emitter) identity.Table {
+        const table = self.identity_table;
+        self.identity_table = .{};
+        return table;
     }
 
     /// The `(write-texture …)` resolutions the frame walk recorded, in inline
@@ -2014,6 +2484,24 @@ pub const Emitter = struct {
         }
     }
 
+    /// The head of the source form that declares `name`, when one does. R10's
+    /// one-namespace rule means the deterministic `:auto-uniforms` spelling
+    /// must be checked against EVERY named form, not just `tables.buffers`: an
+    /// authored texture or pipeline with that name is the same collision as an
+    /// authored buffer. Walks the same source forest `checkNameNamespace` does
+    /// — including the forms `collectForms` drops after lowering — so the two
+    /// cannot disagree about which names the document owns. Returns the head so
+    /// the refusal can name the kind it collided with.
+    fn sourceDeclaresName(self: *const Emitter, name: []const u8) ?[]const u8 {
+        std.debug.assert(name.len > 0);
+        for (self.result.data_forest) |idx| {
+            if (self.result.tree.tagOf(idx) != .form) continue;
+            const declared = self.src.symbol(idx, "name") orelse continue;
+            if (std.mem.eql(u8, declared, name)) return self.src.head(idx);
+        }
+        return null;
+    }
+
     /// Resolve every `(define …)` into the expression env. A constant's value
     /// is a REAL (02 R7 — negative and fractional allowed; the slot that reads
     /// it decides integrality and range), and it may name another constant
@@ -2262,6 +2750,101 @@ pub const Emitter = struct {
         }
     }
 
+    /// Record every WGSL `enable` feature named by an assembled shader module.
+    ///
+    /// WGSL spells the directive `enable a, b;`; `fragments.assemble` hoists
+    /// directives to the module head, but the scan walks the whole text so an
+    /// inline root's own directive is found wherever it was written. Comments
+    /// are skipped, so `// enable f16;` is not a requirement. A comment inside
+    /// the directive is whitespace too, so it neither ends the list nor
+    /// contributes a name. Only modules the payload actually ships are scanned:
+    /// a `(wgsl …)` fragment nothing imports never reaches a module and so is
+    /// never a requirement.
+    fn collectFeatures(self: *Emitter, code: []const u8) Error!void {
+        const sink = self.features orelse return;
+        scanWgslFeatures(self.gpa, code, sink) catch return error.OutOfMemory;
+    }
+
+    /// The scanner `collectFeatures` uses, exported so a reader of an existing
+    /// payload (the CLI's `inspect --json`) can report the same features the
+    /// compiler recorded, without a second parsing rule that could drift.
+    pub fn scanWgslFeatures(gpa: Allocator, code: []const u8, sink: *FeatureList) error{OutOfMemory}!void {
+        var i: usize = 0;
+        while (i < code.len) {
+            // A directive in a comment is not a directive.
+            if (code[i] == '/' and i + 1 < code.len and code[i + 1] == '/') {
+                while (i < code.len and code[i] != '\n') i += 1;
+                continue;
+            }
+            if (code[i] == '/' and i + 1 < code.len and code[i + 1] == '*') {
+                i += 2;
+                while (i + 1 < code.len and !(code[i] == '*' and code[i + 1] == '/')) i += 1;
+                i = @min(i + 2, code.len);
+                continue;
+            }
+            if (!isWgslIdent(code[i])) {
+                i += 1;
+                continue;
+            }
+            const start = i;
+            while (i < code.len and isWgslIdent(code[i])) i += 1;
+            if (!std.mem.eql(u8, code[start..i], "enable")) continue;
+
+            // A directive is whitespace-insensitive, so the list may start on
+            // the next line. It may also wrap after a comma: `enable f16,`
+            // newline `clip_distances;` is ONE directive — and a comment
+            // anywhere in the list is whitespace, so it neither ends the list
+            // nor needs to sit before the comma. A newline ends the scan only
+            // where the last significant byte is not a comma, so a directive
+            // missing its semicolon cannot swallow the shader.
+            while (i < code.len and (isWgslSpace(code[i]) or code[i] == '\n')) i += 1;
+            const list_start = i;
+            var last_significant: u8 = 0;
+            while (i < code.len and code[i] != ';') {
+                // A `;` or newline inside a comment does not end the directive.
+                if (code[i] == '/' and i + 1 < code.len and code[i + 1] == '/') {
+                    while (i < code.len and code[i] != '\n') i += 1;
+                    continue;
+                }
+                if (code[i] == '/' and i + 1 < code.len and code[i + 1] == '*') {
+                    i += 2;
+                    while (i + 1 < code.len and !(code[i] == '*' and code[i + 1] == '/')) i += 1;
+                    i = @min(i + 2, code.len);
+                    continue;
+                }
+                if (code[i] == '\n') {
+                    if (last_significant != ',') break;
+                    i += 1;
+                    continue;
+                }
+                if (!isWgslSpace(code[i])) last_significant = code[i];
+                i += 1;
+            }
+            if (i >= code.len or code[i] != ';') continue;
+            // Comments are whitespace, but the split below is textual: a
+            // comma or a name inside one must not participate. Blank the
+            // comments out (a space per byte) and keep the comma-separated
+            // shape the split expects.
+            const list = gpa.alloc(u8, i - list_start) catch return error.OutOfMemory;
+            defer gpa.free(list);
+            @memcpy(list, code[list_start..i]);
+            blankWgslComments(list);
+            var it = std.mem.splitScalar(u8, list, ',');
+            while (it.next()) |raw| {
+                const name = std.mem.trim(u8, raw, " \t\r\n");
+                if (name.len == 0) continue;
+                var valid = true;
+                for (name) |c| {
+                    if (!isWgslIdent(c)) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (valid) sink.add(gpa, name) catch return error.OutOfMemory;
+            }
+        }
+    }
+
     /// Fold the optional top-level `(canvas …)` form into the builder's header
     /// flag: `:alpha-mode premultiplied` sets `canvas_alpha_premultiplied`
     /// (bit 3), consumed by the JS runtime BEFORE the executor runs (canvas
@@ -2453,7 +3036,7 @@ pub const Emitter = struct {
             return error.EmitError;
         };
 
-        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
         defer self.gpa.free(wasm_bytes);
         const data_id = self.builder.addData(self.gpa, wasm_bytes) catch return error.OutOfMemory;
 
@@ -2486,7 +3069,7 @@ pub const Emitter = struct {
         std.debug.assert(r.tree.tagOf(form) == .form);
 
         const bytes: []u8 = if (r.string(form, "file")) |url|
-            self.readFile(url, MAX_DATA_FILE_BYTES) catch |e|
+            self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e|
                 return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e)
         else if (r.string(form, "base64")) |text|
             try self.decodeBase64(r, form, name, text)
@@ -2558,7 +3141,7 @@ pub const Emitter = struct {
     /// it used to be an UNLOCATED headline, which `--json` drops from the array.
     fn emitBlobData(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, url: []const u8, mime: []const u8) Error!void {
         std.debug.assert(name.len > 0);
-        const file_data = self.readFile(url, MAX_DATA_FILE_BYTES) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const file_data = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
         defer self.gpa.free(file_data);
 
         var bytes: std.ArrayList(u8) = .empty;
@@ -2585,6 +3168,39 @@ pub const Emitter = struct {
         self.builder.getEmitter().createImageBitmap(self.gpa, bitmap_id, blob_data_id) catch return error.OutOfMemory;
     }
 
+    /// Which lowering stage produced this MODULE form, for the identity
+    /// table's `lowerer` column. This is module provenance, not buffer
+    /// provenance: `provenanceChain` is source-first, so `chain[0]` is the
+    /// first hook that rewrote the authored form, NOT the terminal writer of
+    /// the buffer the module is later bound to. Authored modules come from the
+    /// document itself (or an `(import …)`ed document's composed region);
+    /// lowered modules name their first hook. A missing chain, or an id this
+    /// build does not know, is `.unknown_hook` — NOT `.pass_hook`, because the
+    /// table must not claim a hook it cannot name. No hook emits a
+    /// shader-module directly under `pngine/draw-v1` (the draw graph references
+    /// the author's modules), so there is no `.draw_graph` arm; a future
+    /// producer falls to `.unknown_hook` until it is taught here. The ids come
+    /// from `hooks.zig`'s published hook values, never duplicated here.
+    fn lowererOf(self: *const Emitter, r: *const Reader, form: NodeIndex) identity.Lowerer {
+        const from_hook = self.has_low and r == @as(*const Reader, &self.low);
+        if (!from_hook) {
+            if (self.composed) |c| {
+                const span = r.tree.spanOf(form);
+                if (c.localise(span.start).path.len > 0) return .import;
+            }
+            return .authored;
+        }
+        var chain_buf: [sjon.Lowering.MAX_LOWERING_STAGES]Host.Hop = undefined;
+        const chain = self.result.provenanceChain(form, &chain_buf);
+        if (chain.len == 0) return .unknown_hook;
+        const hook_id = chain[0].hook_id;
+        if (std.mem.eql(u8, hook_id, hooks.mip_chain_v1.id)) return .mips_hook;
+        if (std.mem.eql(u8, hook_id, hooks.pass_v1.id) or
+            std.mem.eql(u8, hook_id, hooks.init_v1.id) or
+            std.mem.eql(u8, hook_id, hooks.select_v1.id)) return .pass_hook;
+        return .unknown_hook;
+    }
+
     fn emitShaderModule(self: *Emitter, r: *const Reader, form: NodeIndex) Error!void {
         const name = try self.requiredSymbol(r, form, "name");
         // The ROOT's own text: `:code` inline, or a `:file` read through the
@@ -2592,9 +3208,15 @@ pub const Emitter = struct {
         var own_owned: ?[]u8 = null;
         defer if (own_owned) |b| self.gpa.free(b);
         var root_origin: fragments.Origin = .{ .inline_code = name };
-        const own_text: []const u8 = if (r.string(form, "code")) |c| c else blk: {
+        const own_text: []const u8 = if (r.string(form, "code")) |c| blk: {
+            // Inline root text: keep the exact document position of its first
+            // line, so a WGSL line can be translated back to the .sjon line
+            // the author edits (G2). A lowered/synthetic form falls back.
+            root_origin = self.inlineOrigin(r, form, name);
+            break :blk c;
+        } else blk: {
             const path = try self.requiredString(r, form, "file");
-            const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES) catch |e| {
+            const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES, .wgsl) catch |e| {
                 const node = r.authorNode(form, "file") orelse form;
                 return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, e);
             };
@@ -2611,6 +3233,11 @@ pub const Emitter = struct {
         var assembled = try self.assembleRoot(r, form, name, root_origin, own_text, imports);
         defer assembled.deinit(self.gpa);
         const code = assembled.text;
+
+        // The payload-requirement scan runs on the assembled text: a feature a
+        // fragment enables is a feature the module needs, and a fragment
+        // nothing imports never reaches here.
+        try self.collectFeatures(code);
 
         // Inline math constants (PI/TAU/E) so the WGSL matches the legacy path.
         const subst = values.substituteMathConstants(self.gpa, code) catch return error.OutOfMemory;
@@ -2646,9 +3273,11 @@ pub const Emitter = struct {
         // line 7 of a document the author never wrote the code in, and the
         // `--json` entry carries no `file` key to say otherwise. Map it too, so
         // "where did this line come from" has the same answer with and without
-        // an `:imports` list (§438). An INLINE root with no imports still leaves
-        // it null, which is every pre-fragments document.
-        self.assembling = if (assembled.rows.len > 0 or root_origin.isFile()) &assembled else null;
+        // an `:imports` list (§438). An INLINE root with no imports is mapped
+        // for the same reason now that its exact document line is known: the
+        // no-rows fast path still answers through `root_origin`, so this costs
+        // no allocation and every pre-fragments document keeps its bytes.
+        self.assembling = if (assembled.rows.len > 0 or root_origin.isFile() or root_origin.hasDocumentPos()) &assembled else null;
         defer self.assembling = null;
         const validated = if (self.validate_shaders) try self.validateShader(name, source) else false;
 
@@ -2685,7 +3314,7 @@ pub const Emitter = struct {
         // `locate` uses): the deterministic walk index for populateUniformTable.
         // BEFORE the put, so the put is the last fallible operation in this
         // function — see below.
-        try self.tables.shader_order.append(self.gpa, .{ .name = name, .lowered = r.tree != self.src.tree });
+        try self.tables.shader_order.append(self.gpa, .{ .name = name, .lowerer = self.lowererOf(r, form) });
 
         // Ownership of `analysis` transfers here, and this is the ONLY place it
         // can. The `errdefer` above covers every fallible step between the build
@@ -2811,6 +3440,14 @@ pub const Emitter = struct {
         const analysis = self.tables.shader_analysis.map.getPtr(module) orelse return null;
         if (analysis.reflection) |*rd| return rd;
         return null;
+    }
+
+    /// The WGSL text this module ships (the minified text when `--minify`), for
+    /// the source-level checks that cannot trust a reflection list. Null when
+    /// the module is unknown — the same state `reflectionOf` names.
+    fn moduleWgsl(self: *const Emitter, module: []const u8) ?[]const u8 {
+        const analysis = self.tables.shader_analysis.map.getPtr(module) orelse return null;
+        return analysis.wgsl;
     }
 
     /// Minify-INFRA failure (wgslender errored on a module that just passed
@@ -2948,9 +3585,11 @@ pub const Emitter = struct {
     /// column are local to that form's text for the same reason.
     ///
     /// A FILE origin has no document position at all, so the message carries
-    /// `path:line:col` and the located squiggle is dropped rather than pointed
-    /// somewhere wrong. (README D5: a `file` field in the JSON envelope is the
-    /// upgrade, when pstudio asks for one.)
+    /// `path:line:col` and the entry carries the same `file` + file-local
+    /// line/column (README D5's upgrade), never a squiggle pointed at the
+    /// document. Inline text in the document adds its exact document line;
+    /// inline text in an IMPORTED document names that document and the
+    /// position inside it, with the form-local position as context.
     ///
     /// **A fragment's defect is reported once per compile, not once per root
     /// that imports it.** `Diag` is a bounded push with no deduplication and
@@ -2983,15 +3622,72 @@ pub const Emitter = struct {
         }
 
         const span_lines: u32 = if (d.end_line >= d.line) d.end_line - d.line else 0;
+        const doc_file = at.origin.docFile();
         if (at.origin.isFile()) {
+            // Text that lives in a file: the message already names the path and
+            // the line inside it, and the structured entry says the same thing
+            // (`file` + file-local line/column) instead of dropping the
+            // location. A machine reader loses nothing the human sees (G3).
             self.diagnose(
                 .wgsl,
-                null, // no document position for text that lives in a file
+                .{ .line = at.line, .col = d.column, .end_line = at.line + span_lines, .end_col = d.end_column, .file = at.origin.name() },
                 at.name,
                 "WGSL error in '{s}' at {d}:{d} (assembled into shader module '{s}'): {s}",
                 .{ at.origin.name(), at.line, d.column, name, d.message },
             );
+        } else if (doc_file.len != 0) {
+            // Inline text authored by an IMPORTED document: name the file the
+            // text actually came from, with the line/column inside it, and keep
+            // the form-local position as context. The importer never stands in
+            // for the location (G1).
+            const doc_line = at.origin.docLine(at.line).?;
+            const doc_col = at.origin.docColumn(at.line, d.column);
+            // The source span moves with the text on its FIRST line; a span
+            // that reaches a later line ends where that line starts, so its
+            // end column is the local one.
+            const end_col = if (span_lines == 0) doc_col + (d.end_column -| d.column) else d.end_column;
+            if (is_root) {
+                self.diagnose(
+                    .wgsl,
+                    .{ .line = doc_line, .col = doc_col, .end_line = doc_line + span_lines, .end_col = end_col, .file = doc_file },
+                    at.name,
+                    "WGSL error in '{s}' at {d}:{d} (shader module '{s}' at {d}:{d}): {s}",
+                    .{ doc_file, doc_line, doc_col, at.name, at.line, d.column, d.message },
+                );
+            } else {
+                self.diagnose(
+                    .wgsl,
+                    .{ .line = doc_line, .col = doc_col, .end_line = doc_line + span_lines, .end_col = end_col, .file = doc_file },
+                    at.name,
+                    "WGSL error in '{s}' at {d}:{d} (fragment '{s}' at {d}:{d}; assembled into shader module '{s}'): {s}",
+                    .{ doc_file, doc_line, doc_col, at.name, at.line, d.column, name, d.message },
+                );
+            }
+        } else if (at.origin.docLine(at.line)) |doc_line| {
+            // Inline text in the document the command named: keep the
+            // shader-relative position and add the exact line in the document
+            // the author edits, in the same `document line N` form the repo
+            // uses for a finding whose text lives inside a form (G2).
+            if (is_root) {
+                self.diagnose(
+                    .wgsl,
+                    .{ .line = at.line, .col = d.column, .end_line = at.line + span_lines, .end_col = d.end_column },
+                    at.name,
+                    "WGSL error in shader module '{s}' at {d}:{d} (document line {d}): {s}",
+                    .{ at.name, at.line, d.column, doc_line, d.message },
+                );
+            } else {
+                self.diagnose(
+                    .wgsl,
+                    .{ .line = at.line, .col = d.column, .end_line = at.line + span_lines, .end_col = d.end_column },
+                    at.name,
+                    "WGSL error in fragment '{s}' at {d}:{d} (document line {d}; assembled into shader module '{s}'): {s}",
+                    .{ at.name, at.line, d.column, doc_line, name, d.message },
+                );
+            }
         } else {
+            // No document position (a synthetic lowered form): the old
+            // shader-relative message, unchanged.
             self.diagnose(
                 .wgsl,
                 .{ .line = at.line, .col = d.column, .end_line = at.line + span_lines, .end_col = d.end_column },
@@ -3252,6 +3948,25 @@ pub const Emitter = struct {
         return .{ .line = lc.line, .col = lc.col, .end_line = end_line, .end_col = end_col, .file = file };
     }
 
+    /// The origin of an inline `:code` string, with the exact document
+    /// position its first text line starts at. Falls back to a plain inline
+    /// origin when the string's source span cannot be mapped: a synthetic
+    /// lowered tree has no source bytes, and a quoted string with escapes
+    /// decodes to a different length than the source it was written in.
+    fn inlineOrigin(self: *const Emitter, r: *const Reader, form: NodeIndex, name: []const u8) fragments.Origin {
+        std.debug.assert(name.len > 0);
+        // A lowered tree built by a test borrows real source bytes that are not
+        // THIS document's, so its spans do not index `user_source`; `locate`
+        // refuses the same case. A host-built lowered tree is finalised with an
+        // empty source, and its synthetic `:code` has no position either.
+        if (r.tree != self.src.tree and r.tree.source.len != 0) return .{ .inline_code = name };
+        const node = r.authorNode(form, "code") orelse return .{ .inline_code = name };
+        const start = stringBodyStart(r.tree, node) orelse return .{ .inline_code = name };
+        const text, const base, const file = self.localiseSpan(start);
+        const lc = Diag.lineColOf(text, start - base);
+        return .{ .inline_code_at = .{ .name = name, .file = file, .line = lc.line, .col = lc.col } };
+    }
+
     /// The text a composed-source offset should be counted against, the offset
     /// that text starts at, and the file to name (empty for the author's own
     /// document, which needs no file to explain it).
@@ -3265,6 +3980,23 @@ pub const Emitter = struct {
             return .{ c.source[reg.start..reg.end], reg.start, reg.path };
         }
         return .{ self.user_source, 0, "" };
+    }
+
+    /// Byte offset of a string node's body inside its tree source, when that
+    /// body begins at a source position whose line/column can be counted from.
+    ///
+    /// A raw `"""…"""` body starts three bytes after the node's span; a quoted
+    /// string starts one byte after it, but escapes can make the decoded text
+    /// a different length from the source, so a quoted string containing a
+    /// backslash is deliberately left unmapped rather than reported at a line
+    /// the author did not write.
+    fn stringBodyStart(tree: *const Ast.Tree, node: NodeIndex) ?u32 {
+        const span = tree.spanOf(node);
+        if (span.start >= tree.source.len or span.end > tree.source.len or span.end <= span.start) return null;
+        const lexeme = tree.source[span.start..span.end];
+        if (std.mem.startsWith(u8, lexeme, "\"\"\"")) return span.start + 3;
+        if (lexeme.len >= 2 and lexeme[0] == '"' and std.mem.indexOfScalar(u8, lexeme, '\\') == null) return span.start + 1;
+        return null;
     }
 
     /// Read an OPTIONAL numeric slot: the value, or null when the key is absent
@@ -3565,6 +4297,51 @@ pub const Emitter = struct {
         if (self.diag) |sink| sink.reportAt(domain, loc, shader, fmt, args);
     }
 
+    /// `diagnose` with a stable code. The human headline is unchanged; the
+    /// located JSON entry additionally carries `code`, so a refusal can be
+    /// matched by machine without parsing prose (VGPU-09's one-time `:init`
+    /// lifecycle checks are its first Emitter users).
+    fn diagnoseCode(
+        self: *Emitter,
+        code: []const u8,
+        domain: Diag.Domain,
+        loc: ?Diag.Located,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        comptime std.debug.assert(fmt.len > 0);
+        if (loc) |l| std.debug.assert(l.line >= 1 and l.col >= 1);
+        if (builtin.target.os.tag != .freestanding and self.diag == null)
+            std.debug.print("\n" ++ fmt ++ "\n", args);
+        if (self.diag) |sink| sink.reportAtCode(domain, loc, code, shader, fmt, args);
+    }
+
+    /// `diagnoseCode` for a refusal whose evidence is a field path in another
+    /// document (the package manifest). The sink composes the path into the
+    /// headline and emits it as a structured `path` key; the sink-less CLI path
+    /// prints the same composed headline, so `compile`/`render` also name the
+    /// offending manifest field.
+    fn diagnoseCodePath(
+        self: *Emitter,
+        code: []const u8,
+        domain: Diag.Domain,
+        loc: ?Diag.Located,
+        path: []const u8,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        comptime std.debug.assert(fmt.len > 0);
+        if (loc) |l| std.debug.assert(l.line >= 1 and l.col >= 1);
+        if (builtin.target.os.tag != .freestanding and self.diag == null) {
+            var raw_buf: [1024]u8 = undefined;
+            const raw = std.fmt.bufPrint(&raw_buf, fmt, args) catch "diagnostic message too long";
+            std.debug.print("\n{s} [{s}]\n", .{ raw, path });
+        }
+        if (self.diag) |sink| sink.reportAtCodePath(domain, loc, code, path, shader, fmt, args);
+    }
+
     /// The advisory counterpart to `diagnose`: warning severity, never fails the
     /// compile, never claims the error headline. Same rendering split — stderr
     /// (with a `warning:` prefix) for the sink-less CLI human, the Diag sink's
@@ -3817,7 +4594,16 @@ pub const Emitter = struct {
                 // @builtin inputs have no vertex-buffer attribute; only @location
                 // inputs must be provided by the declared layout.
                 if (io.builtin.len != 0) continue;
-                const need = io.location orelse continue;
+                // An input with NEITHER attribute is the shape no layout can
+                // ever provide: wgslender's validator accepts it today, but
+                // WebGPU has no way to feed it (a vertex input is either a
+                // builtin or a vertex-buffer attribute at a location). Silently
+                // skipping it renders garbage from an uninitialised parameter,
+                // so refuse it here where the vertex stage is in hand.
+                const need = io.location orelse {
+                    self.diagnose(.wgsl, self.locate(r, vtx), "", "vertex entry '{s}' input '{s}' has neither @location nor @builtin — WebGPU cannot provide it; give it a @location that a vertex-buffer attribute provides", .{ entry, io.name });
+                    return error.ValidationError;
+                };
                 var match: ?DeclaredAttr = null;
                 for (declared.items) |d| {
                     if (d.location == need) {
@@ -3977,6 +4763,17 @@ pub const Emitter = struct {
     fn emitBuffer(self: *Emitter, r: *const Reader, form: NodeIndex) Error!void {
         const name = try self.requiredSymbol(r, form, "name");
         std.debug.assert(name.len > 0); // pre: named form (validator guarantees it)
+
+        // VGPU-05 Task 1: a qualified uniform identity is `<buffer>:<path>`,
+        // split at its first colon. A buffer name carrying `:` would make that
+        // split ambiguous. The grammar proof lives in identity_test.zig (the
+        // lexer emits no `.symbol` containing `:`, and a real document is
+        // rejected with SJON's `positional_not_allowed`), so this guard is
+        // belt-and-braces for a synthetic/host-built name — not the proof.
+        if (std.mem.indexOfScalar(u8, name, ':') != null) {
+            self.diagnose(.sjon, self.locate(r, form), "", "buffer name '{s}' contains ':' — qualified uniform identities are spelled '<buffer>:<field.path>', so a buffer name must not contain the separator", .{name});
+            return error.ValidationError;
+        }
 
         try self.checkMappableUsage(r, form, name);
 
@@ -4175,7 +4972,7 @@ pub const Emitter = struct {
     /// IO unavailable → emit error.
     fn emitWasmDataBuffer(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, wasm_path: []const u8, usage: BufferUsage) Error!void {
         std.debug.assert(name.len > 0);
-        const wasm_bytes = self.readFile(wasm_path, MAX_DATA_FILE_BYTES) catch |e| return self.unreadableFile(r, form, wasm_path, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(wasm_path, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, wasm_path, MAX_DATA_FILE_BYTES, e);
         defer self.gpa.free(wasm_bytes);
         const info = wasm_data.parseWasmDataInfo(wasm_bytes) orelse {
             self.diagnose(.sjon, self.locate(r, form), "", "'{s}' is not a data WASM the compiler can read — it needs an exported `l` (byte length) and a data segment, and may export `gen`", .{wasm_path});
@@ -4277,7 +5074,7 @@ pub const Emitter = struct {
         }
         // Registered under the file path, which is what the dedup above looks up.
         const module_id = try self.reserveId(r, form, .wasm_modules, url);
-        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
         defer self.gpa.free(wasm_bytes);
         const data_id = self.builder.addData(self.gpa, wasm_bytes) catch return error.OutOfMemory;
         self.builder.getEmitter().initWasmModule(self.gpa, module_id, data_id.toInt()) catch return error.OutOfMemory;
@@ -4393,6 +5190,11 @@ pub const Emitter = struct {
     /// from a table the browser handed in, and a future third source gets them
     /// for free.
     ///
+    /// `kind` is recorded with the resolved path only after the bytes were
+    /// actually handed over, so `validate --json`'s `dependencies` cannot name
+    /// a file this compile failed to read (that failure is already a source
+    /// error). The optional sink is null on every caller that did not ask.
+    ///
     /// The `FilesystemResolver` is built here, per call, rather than stored on
     /// the Emitter: a `FileResolver` holds a pointer to its implementation, and
     /// an Emitter is returned BY VALUE from `init` (`Compiler.initEmitter` does
@@ -4400,14 +5202,31 @@ pub const Emitter = struct {
     /// copy. A local outlives the call and cannot be stale.
     ///
     /// Complexity: O(path.len) + the resolver's.
-    fn readFile(self: *Emitter, rel_path: []const u8, limit: u32) file_resolver.ReadError![]u8 {
+    fn readFile(
+        self: *Emitter,
+        rel_path: []const u8,
+        limit: u32,
+        kind: ?file_resolver.DependencyKind,
+    ) file_resolver.ReadError![]u8 {
         std.debug.assert(rel_path.len > 0);
         std.debug.assert(limit > 0);
-        if (self.resolver) |r| return r.read(self.gpa, rel_path, limit);
-        const base = self.base_dir orelse return error.ReadFailed;
-        const io = self.io orelse return error.ReadFailed;
-        var fs = file_resolver.FilesystemResolver{ .base_dir = base, .io = io };
-        return fs.resolver().read(self.gpa, rel_path, limit);
+        const bytes = if (self.resolver) |r|
+            try r.read(self.gpa, rel_path, limit)
+        else blk: {
+            const base = self.base_dir orelse return error.ReadFailed;
+            const io = self.io orelse return error.ReadFailed;
+            var fs = file_resolver.FilesystemResolver{ .base_dir = base, .io = io };
+            break :blk try fs.resolver().read(self.gpa, rel_path, limit);
+        };
+        if (self.dependencies) |deps| {
+            if (kind) |k| {
+                deps.add(self.gpa, k, rel_path, bytes) catch {
+                    self.gpa.free(bytes);
+                    return error.OutOfMemory;
+                };
+            }
+        }
+        return bytes;
     }
 
     /// Read shape vertex formats from a shape sub-form's `:format` list, defaulting
@@ -5165,6 +5984,450 @@ pub const Emitter = struct {
         try json.append(self.gpa, '}');
     }
 
+    /// One reflected binding an `:auto-uniforms` plan considers, before the
+    /// slots are grouped: the exact from-whom-and-what a conflict refusal
+    /// names. Built by `planAutoUniformGroup` and freed with it.
+    const AutoUniformFact = struct {
+        binding: u8,
+        address_space: reflect.Binding.AddressSpace,
+        layout: AutoUniformLayout,
+        module: []const u8,
+        pipeline: []const u8,
+        binding_name: []const u8,
+        /// "texture"/"sampler" when this is a source-level handle fact, empty
+        /// when reflection supplied the kind. Only the refusal message reads it.
+        handle_kind: []const u8 = "",
+    };
+
+    /// VGPU-08 Slice B — plan every source `(bind-group … :auto-uniforms true)`
+    /// and emit the ordinary buffers its slots need.
+    ///
+    /// Runs immediately after the buffer phase (see `run`): every authored
+    /// `(buffer …)` has an id, so a synthesized name can be checked for a
+    /// collision, and the shader phase has already built every module's
+    /// reflection. The buffers land here — after the authored ones, before
+    /// the descriptors that bind them — which is exactly where the hand twin's
+    /// buffer lands, so the two payloads can be byte-identical.
+    ///
+    /// The inferred-entry half is emitted at the group's own phase; this pass
+    /// only proves the facts and names the buffers.
+    ///
+    /// ORDERING, corrected in fix round 1: this is NOT "plan everything before
+    /// anything is synthesized". It emits one buffer per slot here; bind groups
+    /// (and their scoped destination rows) emit later, and the 8-way join-cap
+    /// refusal can only fire at `populateUniformTable`, when the candidate join
+    /// sees the full destination set. A failed `compile` discards the builder,
+    /// so no partial PNGB escapes — but the refusal is post-emission, and the
+    /// claim that it preceded all synthesis is withdrawn.
+    fn planAndEmitAutoUniforms(self: *Emitter) Error!void {
+        std.debug.assert(self.auto_plans.order.items.len == 0); // pre: runs once
+        var pipelines: std.StringHashMapUnmanaged(FormRef) = .empty;
+        defer pipelines.deinit(self.gpa);
+        var bgl_names: std.StringHashMapUnmanaged(void) = .empty;
+        defer bgl_names.deinit(self.gpa);
+        for (self.forms.items) |f| {
+            const head = f.reader.head(f.idx);
+            const name = f.reader.symbol(f.idx, "name") orelse continue;
+            if (std.mem.eql(u8, head, "render-pipeline") or std.mem.eql(u8, head, "compute-pipeline")) {
+                try pipelines.put(self.gpa, name, f);
+            } else if (std.mem.eql(u8, head, "bind-group-layout")) {
+                try bgl_names.put(self.gpa, name, {});
+            }
+        }
+
+        for (self.forms.items) |f| {
+            if (!std.mem.eql(u8, f.reader.head(f.idx), "bind-group")) continue;
+            if (!(f.reader.boolean(f.idx, "auto-uniforms") orelse false)) continue;
+            try self.planAutoUniformGroup(f, &pipelines, &bgl_names);
+        }
+    }
+
+    /// Plan ONE auto-uniform bind group: resolve the pipelines it is inferred
+    /// for, collect the reachable unclaimed reflected bindings, refuse every
+    /// variant the narrow derivation does not hold, and emit one buffer per
+    /// surviving slot.
+    fn planAutoUniformGroup(
+        self: *Emitter,
+        f: FormRef,
+        pipelines: *const std.StringHashMapUnmanaged(FormRef),
+        bgl_names: *const std.StringHashMapUnmanaged(void),
+    ) Error!void {
+        const r = f.reader;
+        const form = f.idx;
+        const name = try self.requiredSymbol(r, form, "name");
+        const group_index: u8 = @intCast((try self.optBounded(r, form, "group", .byte)) orelse 0);
+        const loc: ?Diag.Located = if (self.validate_shaders) self.locate(r, form) else null;
+
+        // Explicit entries claim their slots before inference sees them.
+        var claimed: std.AutoHashMapUnmanaged(u8, void) = .empty;
+        defer claimed.deinit(self.gpa);
+        var has_entries = false;
+        var eit = r.childrenWithHead(form, "entry");
+        while (eit.next()) |e| {
+            has_entries = true;
+            try claimed.put(self.gpa, try self.groupEntryBinding(r, .{ .authored = e }), {});
+        }
+
+        // The pipelines this group is inferred for: the named :layout pipeline,
+        // or (a layout-less group) every source pass/bundle that binds it —
+        // the same binder relation `collectGroupBinders` records later.
+        var pipeline_names: std.ArrayListUnmanaged([]const u8) = .empty;
+        defer pipeline_names.deinit(self.gpa);
+        var seen_pipelines: std.StringHashMapUnmanaged(void) = .empty;
+        defer seen_pipelines.deinit(self.gpa);
+        if (r.symbol(form, "layout")) |layout_name| {
+            if (bgl_names.contains(layout_name)) {
+                self.diagnoseCode("auto_uniforms_explicit_layout", .sjon, loc, "", "bind-group '{s}' sets :auto-uniforms but its :layout names an explicit (bind-group-layout …) — that layout IS the binding set, so there is no reflected reach to synthesize from; give the group the ordinary (entry …) forms", .{name});
+                return error.ValidationError;
+            }
+            if (!pipelines.contains(layout_name)) return; // emitBindGroup reports the dangling :layout
+            try self.appendAutoPipeline(&pipeline_names, &seen_pipelines, layout_name);
+        } else {
+            for (self.forms.items) |pf| {
+                const phead = pf.reader.head(pf.idx);
+                const binds_groups = std.mem.eql(u8, phead, "render-pass") or
+                    std.mem.eql(u8, phead, "compute-pass") or
+                    std.mem.eql(u8, phead, "render-bundle");
+                if (!binds_groups) continue;
+                const pname = pf.reader.symbol(pf.idx, "pipeline") orelse continue;
+                if (!pipelines.contains(pname)) continue;
+                const groups = pf.reader.vectorNodes(pf.idx, "bind-groups") orelse continue;
+                var binds_this = false;
+                for (groups) |g| {
+                    const gname = pf.reader.elemSymbol(g) orelse continue;
+                    if (std.mem.eql(u8, gname, name)) {
+                        binds_this = true;
+                        break;
+                    }
+                }
+                if (binds_this) try self.appendAutoPipeline(&pipeline_names, &seen_pipelines, pname);
+            }
+        }
+
+        // Every reachable, unclaimed reflected binding of those pipelines.
+        var facts: std.ArrayListUnmanaged(AutoUniformFact) = .empty;
+        defer facts.deinit(self.gpa);
+        for (pipeline_names.items) |pname| {
+            const pf = pipelines.get(pname) orelse continue;
+            try self.gatherAutoUniformFacts(pf, pname, group_index, &claimed, &facts);
+        }
+
+        // Group the facts by wire binding. A second variant is where the
+        // "one buffer from the slot identity" derivation stops being complete:
+        // refuse rather than pick a size or an address space.
+        const Contribution = struct { module: []const u8, pipeline: []const u8 };
+        const Aggregate = struct {
+            binding: u8,
+            first: AutoUniformFact,
+            contributions: std.ArrayListUnmanaged(Contribution) = .empty,
+        };
+        var aggregates: std.ArrayListUnmanaged(Aggregate) = .empty;
+        defer {
+            for (aggregates.items) |*a| a.contributions.deinit(self.gpa);
+            aggregates.deinit(self.gpa);
+        }
+        var aggregate_index: std.AutoHashMapUnmanaged(u8, usize) = .empty;
+        defer aggregate_index.deinit(self.gpa);
+        for (facts.items) |fact| {
+            if (aggregate_index.get(fact.binding)) |i| {
+                const a = &aggregates.items[i];
+                if (a.first.address_space != fact.address_space or
+                    (fact.address_space == .uniform and autoLayoutsDiffer(a.first.layout, fact.layout)))
+                {
+                    var first_desc_buf: [160]u8 = undefined;
+                    var fact_desc_buf: [160]u8 = undefined;
+                    const first_desc = autoLayoutDesc(&first_desc_buf, a.first.layout);
+                    const fact_desc = autoLayoutDesc(&fact_desc_buf, fact.layout);
+                    self.diagnoseCode("auto_uniforms_layout_conflict", .sjon, loc, "", "bind-group '{s}': :auto-uniforms cannot infer one buffer for @group({d}) @binding({d}) — pipeline '{s}' (module '{s}', binding '{s}') has {s}, but pipeline '{s}' (module '{s}', binding '{s}') has {s}; incompatible variants of one slot are refused rather than picking one", .{
+                        name,              group_index,    a.binding,
+                        a.first.pipeline,  a.first.module, a.first.binding_name,
+                        first_desc,        fact.pipeline,  fact.module,
+                        fact.binding_name, fact_desc,
+                    });
+                    return error.ValidationError;
+                }
+                try a.contributions.append(self.gpa, .{ .module = fact.module, .pipeline = fact.pipeline });
+            } else {
+                try aggregate_index.put(self.gpa, fact.binding, aggregates.items.len);
+                try aggregates.append(self.gpa, .{ .binding = fact.binding, .first = fact });
+                try aggregates.items[aggregates.items.len - 1].contributions.append(self.gpa, .{ .module = fact.module, .pipeline = fact.pipeline });
+            }
+        }
+        std.mem.sort(Aggregate, aggregates.items, {}, struct {
+            fn lt(_: void, a: Aggregate, b: Aggregate) bool {
+                return a.binding < b.binding;
+            }
+        }.lt);
+
+        // The surviving slots: one per fixed-size uniform binding. Every other
+        // outcome is a named refusal, because the form is all-or-nothing.
+        var slots: std.ArrayListUnmanaged(AutoUniformSlot) = .empty;
+        defer {
+            for (slots.items) |slot| self.gpa.free(slot.buffer_name);
+            slots.deinit(self.gpa);
+        }
+        for (aggregates.items) |*a| {
+            const first = a.first;
+            if (first.address_space != .uniform) {
+                var what_buf: [64]u8 = undefined;
+                const what = if (first.handle_kind.len > 0)
+                    std.fmt.bufPrint(&what_buf, "{s} handle", .{first.handle_kind}) catch "handle"
+                else
+                    std.fmt.bufPrint(&what_buf, "var<{s}>", .{@tagName(first.address_space)}) catch "binding";
+                self.diagnoseCode("auto_uniforms_unsupported_binding", .sjon, loc, "", "bind-group '{s}': :auto-uniforms synthesizes only fixed-size uniform buffers, but @group({d}) @binding({d}) in module '{s}' (pipeline '{s}', binding '{s}') is a {s} binding; give the slot an explicit (entry …) or drop :auto-uniforms", .{ name, group_index, a.binding, first.module, first.pipeline, first.binding_name, what });
+                return error.ValidationError;
+            }
+            if (first.layout.size == 0) {
+                self.diagnoseCode("auto_uniforms_unfixed_size", .sjon, loc, "", "bind-group '{s}': :auto-uniforms needs a fixed-size uniform, but @group({d}) @binding({d}) in module '{s}' (binding '{s}') reflects size 0 (a runtime-sized array); bind the slot explicitly", .{ name, group_index, a.binding, first.module, first.binding_name });
+                return error.ValidationError;
+            }
+            if (first.layout.size < 16) {
+                self.diagnoseCode("auto_uniforms_too_small", .sjon, loc, "", "bind-group '{s}': :auto-uniforms cannot synthesize @group({d}) @binding({d}) in module '{s}' — the shader struct is {d} bytes, below WebGPU's 16-byte uniform floor; bind the slot explicitly", .{ name, group_index, a.binding, first.module, first.layout.size });
+                return error.ValidationError;
+            }
+            if (first.layout.size > MAX_AUTO_UNIFORM_BYTES) {
+                self.diagnoseCode("auto_uniforms_too_large", .sjon, loc, "", "bind-group '{s}': :auto-uniforms cannot synthesize @group({d}) @binding({d}) in module '{s}' — the shader struct is {d} bytes, past the {d}-byte uniform table bound; bind the slot explicitly", .{ name, group_index, a.binding, first.module, first.layout.size, MAX_AUTO_UNIFORM_BYTES });
+                return error.ValidationError;
+            }
+
+            var name_buf: [48]u8 = undefined;
+            const spelling = std.fmt.bufPrint(&name_buf, "auto_uniforms__g{d}_b{d}", .{ group_index, a.binding }) catch unreachable;
+            if (self.auto_plans.buffer_layouts.get(spelling)) |planned_layout| {
+                if (autoLayoutsDiffer(planned_layout, first.layout)) {
+                    var planned_desc_buf: [160]u8 = undefined;
+                    var first_desc_buf: [160]u8 = undefined;
+                    const planned_desc = autoLayoutDesc(&planned_desc_buf, planned_layout);
+                    const first_desc = autoLayoutDesc(&first_desc_buf, first.layout);
+                    self.diagnoseCode("auto_uniforms_layout_conflict", .sjon, loc, "", "bind-group '{s}': :auto-uniforms derives buffer '{s}' for @group({d}) @binding({d}), but another auto-uniform group already derives it with {s}; this slot needs {s} — one deterministic name cannot carry two layouts", .{ name, spelling, group_index, a.binding, planned_desc, first_desc });
+                    return error.ValidationError;
+                }
+            } else {
+                if (self.sourceDeclaresName(spelling)) |decl_head| {
+                    self.diagnoseCode("auto_uniforms_name_collision", .sjon, loc, "", "bind-group '{s}': :auto-uniforms would synthesize buffer '{s}', but the document already declares that name as a ({s} …) — any form kind shares one namespace, and the deterministic synthetic spelling is reserved for inference; rename the authored resource", .{ name, spelling, decl_head });
+                    return error.ValidationError;
+                }
+                const owned = try self.gpa.dupe(u8, spelling);
+                self.auto_plans.buffer_layouts.put(self.gpa, owned, first.layout) catch |err| {
+                    self.gpa.free(owned);
+                    return err;
+                };
+                self.emitSynthesizedUniformBuffer(r, form, owned, first.layout.size, loc) catch |err| {
+                    if (self.auto_plans.buffer_layouts.fetchRemove(spelling)) |removed| self.gpa.free(removed.key);
+                    return err;
+                };
+            }
+            const owned = try self.gpa.dupe(u8, spelling);
+            slots.append(self.gpa, .{ .group = group_index, .binding = a.binding, .buffer_name = owned }) catch |err| {
+                self.gpa.free(owned);
+                return err;
+            };
+            for (a.contributions.items) |c| {
+                try self.auto_plans.marks.append(self.gpa, .{
+                    .module = c.module,
+                    .group = group_index,
+                    .binding = a.binding,
+                    .buffer_name = owned,
+                    .loc = loc,
+                });
+            }
+        }
+
+        if (slots.items.len == 0 and !has_entries) {
+            self.diagnoseCode("auto_uniforms_empty", .sjon, loc, "", "bind-group '{s}' sets :auto-uniforms but no reachable unclaimed fixed-size uniform binding needs a buffer — there is nothing to infer; drop the key or write the (entry …) forms", .{name});
+            return error.ValidationError;
+        }
+
+        const owned_slots = try slots.toOwnedSlice(self.gpa);
+        self.auto_plans.order.append(self.gpa, name) catch |err| {
+            freeAutoUniformSlots(self.gpa, owned_slots);
+            return err;
+        };
+        self.auto_plans.groups.put(self.gpa, name, .{ .group = group_index, .slots = owned_slots }) catch |err| {
+            freeAutoUniformSlots(self.gpa, owned_slots);
+            return err;
+        };
+    }
+
+    fn appendAutoPipeline(
+        self: *Emitter,
+        names: *std.ArrayListUnmanaged([]const u8),
+        seen: *std.StringHashMapUnmanaged(void),
+        name: []const u8,
+    ) Error!void {
+        if (seen.contains(name)) return;
+        try seen.put(self.gpa, name, {});
+        try names.append(self.gpa, name);
+    }
+
+    /// Gather the facts `planAutoUniformGroup` aggregates: for each stage of
+    /// `pipeline`, every reflected binding at `group_index` the stage's resolved
+    /// entry reaches and no explicit entry claims.
+    fn gatherAutoUniformFacts(
+        self: *Emitter,
+        f: FormRef,
+        pipeline_name: []const u8,
+        group_index: u8,
+        claimed: *const std.AutoHashMapUnmanaged(u8, void),
+        facts: *std.ArrayListUnmanaged(AutoUniformFact),
+    ) Error!void {
+        const r = f.reader;
+        if (r.child(f.idx, "compute")) |stage| {
+            try self.gatherAutoUniformStage(r, stage, .compute, pipeline_name, group_index, claimed, facts);
+            return;
+        }
+        if (r.child(f.idx, "vertex")) |stage| {
+            try self.gatherAutoUniformStage(r, stage, .vertex, pipeline_name, group_index, claimed, facts);
+        }
+        if (r.child(f.idx, "fragment")) |stage| {
+            try self.gatherAutoUniformStage(r, stage, .fragment, pipeline_name, group_index, claimed, facts);
+        }
+    }
+
+    fn gatherAutoUniformStage(
+        self: *Emitter,
+        r: *const Reader,
+        stage: NodeIndex,
+        stage_kind: reflect.EntryPoint.Stage,
+        pipeline_name: []const u8,
+        group_index: u8,
+        claimed: *const std.AutoHashMapUnmanaged(u8, void),
+        facts: *std.ArrayListUnmanaged(AutoUniformFact),
+    ) Error!void {
+        const module = try self.requiredSymbol(r, stage, "module");
+        const entry = try self.resolveStageEntry(r, stage, stage_kind);
+        const rd = self.reflectionOf(module) orelse {
+            self.diagnoseCode("auto_uniforms_unreflected", .wgsl, null, module, "shader module '{s}' did not reflect, so :auto-uniforms cannot know the bindings pipeline '{s}' reaches; name explicit (entry …) forms or fix the module", .{ module, pipeline_name });
+            return error.ValidationError;
+        };
+        for (rd.bindings) |binding| {
+            if (binding.group != group_index) continue;
+            if (binding.binding > std.math.maxInt(u8)) continue; // unbindable on the wire; the existing join skips it too
+            const wire_binding: u8 = @intCast(binding.binding);
+            if (claimed.contains(wire_binding)) continue;
+            if (!autoStageReaches(rd, entry, binding.name)) continue;
+            try facts.append(self.gpa, .{
+                .binding = wire_binding,
+                .address_space = binding.address_space,
+                .layout = AutoUniformLayout.of(binding),
+                .module = module,
+                .pipeline = pipeline_name,
+                .binding_name = binding.name,
+                .handle_kind = if (binding.address_space == .handle) reflectedHandleKind(binding.resource) else "",
+            });
+        }
+
+        // Reflection's `resources` list is documented as unreliable for
+        // texture/sampler bindings used as sampling-builtin arguments. A handle
+        // this pass reaches but reflection did not report must still refuse:
+        // silently omitting it emits an incomplete bind group that cannot run.
+        // The cross-check is the WGSL text's declaration + the entry's call
+        // graph, not `entry.resources` again. See `auto_uniforms_source.zig`.
+        const wgsl = self.moduleWgsl(module) orelse return;
+        const handles = auto_uniforms_source.reachedHandlesAtGroup(self.gpa, wgsl, entry, group_index) catch return error.OutOfMemory;
+        defer self.gpa.free(handles);
+        for (handles) |handle| {
+            if (claimed.contains(handle.binding)) continue;
+            var already = false;
+            for (facts.items) |fact| {
+                if (fact.binding == handle.binding and
+                    std.mem.eql(u8, fact.module, module) and
+                    std.mem.eql(u8, fact.pipeline, pipeline_name))
+                {
+                    already = true;
+                    break;
+                }
+            }
+            if (already) continue;
+            try facts.append(self.gpa, .{
+                .binding = handle.binding,
+                .address_space = .handle,
+                .layout = .{ .size = 0, .alignment = 0, .fields = &.{} },
+                .module = module,
+                .pipeline = pipeline_name,
+                .binding_name = handle.name,
+                .handle_kind = handle.kind,
+            });
+        }
+    }
+
+    /// The `:auto-uniforms` buffers are ordinary buffers, so emit them with the
+    /// ordinary facts: one id under the deterministic name, the reflected
+    /// layout size, `[uniform copy-dst]` usage, and the base-id metadata the
+    /// R1 size/address-space joins read.
+    fn emitSynthesizedUniformBuffer(
+        self: *Emitter,
+        r: *const Reader,
+        form: NodeIndex,
+        name: []const u8,
+        size: u32,
+        loc: ?Diag.Located,
+    ) Error!void {
+        std.debug.assert(name.len > 0);
+        try self.checkIdsFit(r, form, .buffers, name, 1);
+        const buffer_id = try self.tables.buffers.intern(self.gpa, name);
+        const usage = values.BufferUsage.uniform_copy_dst;
+        try self.binds.buffer_meta.put(self.gpa, buffer_id, .{ .size = size, .usage = usage, .loc = loc });
+        self.builder.getEmitter().createBuffer(self.gpa, buffer_id, size, usage) catch return error.OutOfMemory;
+    }
+
+    /// The wire binding of one group entry, authored or inferred.
+    fn groupEntryBinding(self: *Emitter, r: *const Reader, entry: GroupEntry) Error!u8 {
+        return switch (entry) {
+            .authored => |e| @intCast((try self.optBounded(r, e, "binding", .byte)) orelse 0),
+            .auto => |a| a.binding,
+        };
+    }
+
+    /// The buffer name one entry names, if any. An inferred entry always names
+    /// its synthesized buffer; an authored entry may bind a sampler/texture.
+    fn groupEntryBufferName(_: *Emitter, r: *const Reader, entry: GroupEntry) ?[]const u8 {
+        return switch (entry) {
+            .authored => |e| r.symbol(e, "buffer"),
+            .auto => |a| a.buffer_name,
+        };
+    }
+
+    /// The resource kind one entry declares (see `bindEntryKind`).
+    fn groupEntryKind(_: *Emitter, r: *const Reader, entry: GroupEntry) ?BindKind {
+        return switch (entry) {
+            .authored => |e| bindEntryKind(r, e),
+            .auto => .buffer,
+        };
+    }
+
+    /// The user span a diagnostic squiggles, when there is one. An inferred
+    /// entry has no authored (entry …) node; the group form's own span is the
+    /// plan's `loc`, which the refusals that can name an entry already use.
+    fn groupEntryLoc(self: *Emitter, r: *const Reader, entry: GroupEntry) ?Diag.Located {
+        return switch (entry) {
+            .authored => |e| self.locate(r, e),
+            .auto => null,
+        };
+    }
+
+    /// Append the plan's inferred entries to a group's entry list. The plan was
+    /// built after the buffer phase; a lowered group cannot have one (its
+    /// shaders do not reflect until `emitLowered`), and a source group with the
+    /// key is always planned unless its `:layout` is unresolved — which the
+    /// caller reports first. Both misses are named, never silently empty.
+    fn appendAutoUniformEntries(
+        self: *Emitter,
+        r: *const Reader,
+        form: NodeIndex,
+        name: []const u8,
+        entries: *std.ArrayList(GroupEntry),
+    ) Error!void {
+        if (r == @as(*const Reader, &self.low)) {
+            self.diagnoseCode("auto_uniforms_lowered", .sjon, self.locate(r, form), "", "bind-group '{s}' sets :auto-uniforms inside a lowering hook's output — compile-time inference plans only the source document's groups (after the source buffer and shader phases); a hook must emit ordinary (buffer …) and (entry …) forms instead", .{name});
+            return error.ValidationError;
+        }
+        const plan = self.auto_plans.find(name) orelse {
+            self.diagnoseCode("auto_uniforms_unplanned", .sjon, self.locate(r, form), "", "bind-group '{s}' sets :auto-uniforms but no plan was built for it — the key is inferred after the source buffer and shader phases, so a group that reached emission without one cannot be derived", .{name});
+            return error.ValidationError;
+        };
+        for (plan.slots) |slot| try entries.append(self.gpa, .{ .auto = slot });
+    }
+
     fn emitBindGroup(self: *Emitter, r: *const Reader, form: NodeIndex) Error!void {
         const name = try self.requiredSymbol(r, form, "name");
         // `:layout` names ONE thing (02 R5): the pipeline whose auto-layout this
@@ -5206,10 +6469,15 @@ pub const Emitter = struct {
             self.diagnoseWarn(.sjon, self.locate(r, r.authorNode(form, "group") orelse form), "", "bind-group '{s}' names an explicit (bind-group-layout …) as its :layout, so :group {d} selects nothing — an index picks a @group out of a PIPELINE's layout, and an explicit layout is already the one being bound", .{ name, group_index });
         }
 
-        var entry_nodes: std.ArrayList(NodeIndex) = .empty;
-        defer entry_nodes.deinit(self.gpa);
+        var entries: std.ArrayList(GroupEntry) = .empty;
+        defer entries.deinit(self.gpa);
         var be_it = r.childrenWithHead(form, "entry");
-        while (be_it.next()) |c| try entry_nodes.append(self.gpa, c);
+        while (be_it.next()) |c| try entries.append(self.gpa, .{ .authored = c });
+        // The inferred slots join the authored ones BEFORE pruning and
+        // harvesting, so one entry list drives every downstream join.
+        if (r.boolean(form, "auto-uniforms") orelse false) {
+            try self.appendAutoUniformEntries(r, form, name, &entries);
+        }
 
         // `:prune-unused` — CONTRIBUTING pitfall 37, retired for whoever opts
         // in. Drops the entries this pipeline's layout will not contain, BEFORE
@@ -5217,37 +6485,39 @@ pub const Emitter = struct {
         // scoped-binding row either, or the uniform-table join would describe a
         // resource that is not in the descriptor.
         if (r.boolean(form, "prune-unused") orelse false) {
-            if (!try self.pruneUnusedEntries(r, form, name, scope_pid, &entry_nodes)) return;
+            if (!try self.pruneUnusedEntries(r, form, name, scope_pid, &entries)) return;
         }
 
         // Harvest the (group, binding) → resource cross-validation side tables from
         // this group's entries — BEFORE emission, so populateUniformTable's R1/R4
         // joins (run at the end of run()) see them. Fires for source AND lowered
         // (`(pass …)`/`(init …)`) groups because it lives in this shared emit path.
-        try self.harvestBindMetadata(r, entry_nodes.items, group_index, scope_pid);
+        try self.harvestBindMetadata(r, entries.items, group_index, scope_pid);
 
         const reserved = try self.reservePool(r, form, .bind_groups, name);
         // §5 advisory state: which POOLED resources this group's entries bind,
         // joined at pass emission into pass_pool_refs. Here, once, so the
         // authored and derived paths cannot disagree.
-        for (entry_nodes.items) |en| {
-            if (r.symbol(en, "buffer")) |bname| {
+        for (entries.items) |en| {
+            if (en != .authored) continue;
+            const an = en.authored;
+            if (r.symbol(an, "buffer")) |bname| {
                 if (self.tables.buffers.pool(bname) != null)
                     try self.group_pool_refs.append(self.gpa, .{ .owner = name, .res = bname });
             }
-            if (r.symbol(en, "texture")) |tname| {
+            if (r.symbol(an, "texture")) |tname| {
                 if (self.tables.textures.pool(tname) != null)
                     try self.group_pool_refs.append(self.gpa, .{ .owner = name, .res = tname });
             }
         }
-        try self.emitBindGroupInstances(r, form, name, entry_nodes.items, group_index, reserved.base, reserved.size, layout_id);
+        try self.emitBindGroupInstances(r, form, name, entries.items, group_index, reserved.base, reserved.size, layout_id);
     }
 
     /// Emit `pool_size` `create_bind_group`s for one entry list against one
     /// layout: instance `i` resolves each entry's `:ping-pong` for pool slot `i`
     /// and the reused encoder produces the blob. Shared by the authored and the
     /// derived paths, so the two cannot encode a descriptor differently.
-    fn emitBindGroupInstances(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, entry_nodes: []const NodeIndex, group_index: u8, base: u16, pool_size: u8, layout_id: u16) Error!void {
+    fn emitBindGroupInstances(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, group_entries: []const GroupEntry, group_index: u8, base: u16, pool_size: u8, layout_id: u16) Error!void {
         std.debug.assert(pool_size > 0); // pre: a pool of nothing is not a resource
         std.debug.assert(@as(u32, base) + pool_size <= self.tables.bind_groups.next); // pre: ids reserved
 
@@ -5258,9 +6528,10 @@ pub const Emitter = struct {
         // 256 walked into the assert and panicked (and in ReleaseFast
         // truncated the count byte instead). Refused here — the one path both
         // the authored and the derived group emit through — where the group
-        // can still be named (pitfall 89, §437).
-        if (entry_nodes.len > 255) {
-            self.diagnose(.sjon, self.locate(r, form), "", "bind-group '{s}' has {d} (entry …) children, but the descriptor encodes its count in ONE byte — at most 255 fit", .{ name, entry_nodes.len });
+        // can still be named (pitfall 89, §437). Inferred entries count too:
+        // the descriptor cannot see where a row came from.
+        if (group_entries.len > 255) {
+            self.diagnose(.sjon, self.locate(r, form), "", "bind-group '{s}' has {d} entries, but the descriptor encodes its count in ONE byte — at most 255 fit", .{ name, group_entries.len });
             return error.ValidationError;
         }
         for (0..pool_size) |i| {
@@ -5269,7 +6540,7 @@ pub const Emitter = struct {
 
             var entries: std.ArrayList(DescriptorEncoder.BindGroupEntry) = .empty;
             defer entries.deinit(self.gpa);
-            for (entry_nodes) |e| try entries.append(self.gpa, try self.bindGroupEntry(r, e, pool_idx));
+            for (group_entries) |e| try entries.append(self.gpa, try self.bindGroupEntry(r, e, pool_idx));
 
             const blob = DescriptorEncoder.encodeBindGroupDescriptor(self.gpa, group_index, entries.items) catch return error.OutOfMemory;
             defer self.gpa.free(blob);
@@ -5312,14 +6583,20 @@ pub const Emitter = struct {
         // instance, so `:pool N` is N ids for EACH pipeline.
         const pool_size = try self.poolSizeOf(r, form, name);
 
-        var entry_nodes: std.ArrayList(NodeIndex) = .empty;
-        defer entry_nodes.deinit(self.gpa);
+        var entries: std.ArrayList(GroupEntry) = .empty;
+        defer entries.deinit(self.gpa);
         var be_it = r.childrenWithHead(form, "entry");
-        while (be_it.next()) |c| try entry_nodes.append(self.gpa, c);
+        while (be_it.next()) |c| try entries.append(self.gpa, .{ .authored = c });
+        // Inferred slots join the authored ones before any instance prunes:
+        // the plan is the union over every pipeline that binds the group, and
+        // each instance keeps only the slots its own entry points reach.
+        if (r.boolean(form, "auto-uniforms") orelse false) {
+            try self.appendAutoUniformEntries(r, form, name, &entries);
+        }
         // Per entry: did ANY binding pipeline reach it? An entry no pipeline
         // reaches is dropped from every instance without a word, which is a
         // typo's shape as much as a design's — the one advisory below.
-        const reached = try self.gpa.alloc(bool, entry_nodes.items.len);
+        const reached = try self.gpa.alloc(bool, entries.items.len);
         defer self.gpa.free(reached);
         @memset(reached, false);
 
@@ -5328,17 +6605,21 @@ pub const Emitter = struct {
             const pid: u16 = @intCast(pid_usize);
             if (!self.groupBoundBy(name, pid)) continue;
             binders += 1;
-            try self.emitDerivedInstance(r, form, name, group_index, entry_nodes.items, reached, pool_size, pid);
+            try self.emitDerivedInstance(r, form, name, group_index, entries.items, reached, pool_size, pid);
         }
         if (!self.validate_shaders) return;
         if (binders == 0) {
             self.diagnoseWarn(.sjon, self.locate(r, form), "", "bind-group '{s}' names no :layout and no pass or bundle binds it, so there is no pipeline to derive it for — it emits nothing", .{name});
             return;
         }
-        for (entry_nodes.items, reached) |e, hit| {
+        for (entries.items, reached) |e, hit| {
             if (hit) continue;
-            const b: u8 = @intCast((try self.optBounded(r, e, "binding", .byte)) orelse 0);
-            self.diagnoseWarn(.sjon, self.locate(r, e), "", "bind-group '{s}': the entry at @group({d}) @binding({d}) is reached by no entry point of any pipeline that binds the group, so every derived instance drops it", .{ name, group_index, b });
+            // An inferred slot's absence from one pipeline's reach is the plan
+            // working (the union is derived for ALL binders), not an author's
+            // typo — the advisory is only for authored entries.
+            if (e != .authored) continue;
+            const b = try self.groupEntryBinding(r, e);
+            self.diagnoseWarn(.sjon, self.locate(r, e.authored), "", "bind-group '{s}': the entry at @group({d}) @binding({d}) is reached by no entry point of any pipeline that binds the group, so every derived instance drops it", .{ name, group_index, b });
         }
     }
 
@@ -5351,7 +6632,7 @@ pub const Emitter = struct {
         form: NodeIndex,
         name: []const u8,
         group_index: u8,
-        entries: []const NodeIndex,
+        entries: []const GroupEntry,
         reached: []bool,
         pool_size: u8,
         pid: u16,
@@ -5367,10 +6648,10 @@ pub const Emitter = struct {
             self.diagnose(.sjon, self.locate(r, form), "", "bind-group '{s}' names no :layout, but pipeline '{s}' binds it through an explicit (pipeline-layout …) — there is no auto-derived layout to derive an instance from; name the (bind-group-layout …) as this group's :layout instead", .{ name, pname });
             return error.ValidationError;
         }
-        var kept: std.ArrayList(NodeIndex) = .empty;
+        var kept: std.ArrayList(GroupEntry) = .empty;
         defer kept.deinit(self.gpa);
         for (entries, reached) |e, *hit| {
-            const b: u8 = @intCast((try self.optBounded(r, e, "binding", .byte)) orelse 0);
+            const b = try self.groupEntryBinding(r, e);
             if (!self.pipelineReachesSlot(pid, group_index, b)) continue;
             hit.* = true;
             try kept.append(self.gpa, e);
@@ -5478,16 +6759,16 @@ pub const Emitter = struct {
     /// base buffer id (R1 ①/②/③ — pre-ping-pong, the reflection anchor). Every
     /// slot reused across pipelines with a DIFFERENT kind/id marks its
     /// ambiguity set so the corresponding check skips the non-authoritative join.
-    fn harvestBindMetadata(self: *Emitter, r: *const Reader, entry_nodes: []const NodeIndex, group_index: u8, scope_pid: ?u16) Error!void {
-        for (entry_nodes) |e| {
-            const eb: u8 = @intCast((try self.optBounded(r, e, "binding", .byte)) orelse 0);
+    fn harvestBindMetadata(self: *Emitter, r: *const Reader, group_entries: []const GroupEntry, group_index: u8, scope_pid: ?u16) Error!void {
+        for (group_entries) |e| {
+            const eb = try self.groupEntryBinding(r, e);
             const bk = UniformBindingKey{ .group = group_index, .binding = eb };
             // Record the SJON-declared resource kind at this slot for the R1 bind
             // resource-kind check — EVERY entry (texture/sampler too), not just
             // buffers. Reuse of the slot with a DIFFERENT kind across pipelines
             // makes the global join ambiguous → the check skips it (same
             // non-authoritative-join caveat as the buffer-id ambiguity below).
-            if (bindEntryKind(r, e)) |kind| {
+            if (self.groupEntryKind(r, e)) |kind| {
                 if (self.binds.bind_kinds.get(bk)) |prev| {
                     if (prev != kind) try self.binds.bind_kind_ambiguous.put(self.gpa, bk, {});
                 }
@@ -5496,7 +6777,7 @@ pub const Emitter = struct {
                 // check's squiggle (R2b; validate_shaders only — a lowered/`(pass …)` entry
                 // has no user span, so `locate` returns null and it's simply skipped).
                 if (self.validate_shaders) {
-                    if (self.locate(r, e)) |loc| try self.binds.bind_kind_locs.put(self.gpa, bk, loc);
+                    if (self.groupEntryLoc(r, e)) |loc| try self.binds.bind_kind_locs.put(self.gpa, bk, loc);
                 }
             }
             // R4: record the texture/sampler id bound at this slot for the sample-
@@ -5505,19 +6786,22 @@ pub const Emitter = struct {
             // (the phase order), so the id lookups resolve. Slot reuse with a DIFFERENT
             // id across pipelines makes the global handle join non-authoritative → mark
             // ambiguous so the R4 checks skip it (the buffer-id ambiguity, for handles).
-            if (r.symbol(e, "texture")) |tname| {
-                if (self.tables.textures.get(tname)) |tid| {
-                    if (self.binds.bind_texture_ids.get(bk)) |prev| {
-                        if (prev != tid) try self.binds.bind_handle_ambiguous.put(self.gpa, bk, {});
+            if (e == .authored) {
+                const an = e.authored;
+                if (r.symbol(an, "texture")) |tname| {
+                    if (self.tables.textures.get(tname)) |tid| {
+                        if (self.binds.bind_texture_ids.get(bk)) |prev| {
+                            if (prev != tid) try self.binds.bind_handle_ambiguous.put(self.gpa, bk, {});
+                        }
+                        try self.binds.bind_texture_ids.put(self.gpa, bk, tid);
                     }
-                    try self.binds.bind_texture_ids.put(self.gpa, bk, tid);
-                }
-            } else if (r.symbol(e, "sampler")) |sname| {
-                if (self.tables.samplers.get(sname)) |sid| {
-                    if (self.binds.bind_sampler_ids.get(bk)) |prev| {
-                        if (prev != sid) try self.binds.bind_handle_ambiguous.put(self.gpa, bk, {});
+                } else if (r.symbol(an, "sampler")) |sname| {
+                    if (self.tables.samplers.get(sname)) |sid| {
+                        if (self.binds.bind_sampler_ids.get(bk)) |prev| {
+                            if (prev != sid) try self.binds.bind_handle_ambiguous.put(self.gpa, bk, {});
+                        }
+                        try self.binds.bind_sampler_ids.put(self.gpa, bk, sid);
                     }
-                    try self.binds.bind_sampler_ids.put(self.gpa, bk, sid);
                 }
             }
             // The scoped side of the two joins above. Recorded for a
@@ -5525,48 +6809,87 @@ pub const Emitter = struct {
             // scope and stays on the document-wide fallback, exactly as the
             // buffer join does.
             if (scope_pid) |pid| {
+                const texture_name = if (e == .authored) r.symbol(e.authored, "texture") else null;
+                const sampler_name = if (e == .authored) r.symbol(e.authored, "sampler") else null;
                 try self.binds.scoped_handles.append(self.gpa, .{
                     .pipeline = pid,
                     .group = group_index,
                     .binding = eb,
-                    .kind = bindEntryKind(r, e),
-                    .texture = if (r.symbol(e, "texture")) |t| self.tables.textures.get(t) else null,
-                    .sampler = if (r.symbol(e, "sampler")) |sm| self.tables.samplers.get(sm) else null,
-                    .loc = if (self.validate_shaders) self.locate(r, e) else null,
+                    .kind = self.groupEntryKind(r, e),
+                    .texture = if (texture_name) |t| self.tables.textures.get(t) else null,
+                    .sampler = if (sampler_name) |sm| self.tables.samplers.get(sm) else null,
+                    .loc = if (self.validate_shaders) self.groupEntryLoc(r, e) else null,
                 });
             }
 
-            const bname = r.symbol(e, "buffer") orelse continue;
+            const bname = self.groupEntryBufferName(r, e) orelse continue;
             const base_id = self.tables.buffers.get(bname) orelse continue;
+            // The entry's buffer slice (`:offset`/`:size`). The same values go
+            // to the wire in `bindGroupEntry`; here they make the identity
+            // row's offset PHYSICAL, so a resolver cannot write into the wrong
+            // slice of a buffer bound more than once. 0/0 = whole buffer. An
+            // inferred entry always binds the whole synthesized buffer.
+            const slice_offset = if (e == .authored) (try self.optU32(r, e.authored, "offset")) orelse 0 else 0;
+            const slice_size = if (e == .authored) (try self.optU32(r, e.authored, "size")) orelse 0 else 0;
             // Slot reuse across pipelines (a different buffer already recorded at
             // this (group, binding)) makes the global join ambiguous → the R1
             // buffer-specific checks skip it (see populateUniformTable).
             if (self.binds.uniform_bindings.get(bk)) |prev| {
-                if (prev != base_id) try self.binds.uniform_binding_ambiguous.put(self.gpa, bk, {});
+                if (prev.buffer != base_id) try self.binds.uniform_binding_ambiguous.put(self.gpa, bk, {});
             }
-            try self.binds.uniform_bindings.put(self.gpa, bk, base_id);
+            try self.binds.uniform_bindings.put(self.gpa, bk, .{
+                .buffer = base_id,
+                .slice_offset = slice_offset,
+                .slice_size = slice_size,
+            });
             // The scoped join side: a pipeline-layout group pins this slot's
             // buffer TO THAT PIPELINE (a group whose :layout is an explicit bgl records no row
             // and stays on the global-fallback join above).
-            if (scope_pid) |pid| try self.recordScopedBinding(pid, bk, base_id);
+            if (scope_pid) |pid| try self.recordScopedBinding(pid, bk, base_id, slice_offset, slice_size);
         }
     }
 
     /// Append one (pipeline, group, binding) → buffer row, skipping an exact
     /// duplicate (two groups may legitimately re-declare the same bind).
-    /// Bounded linear scan — documents hold a handful of bind entries.
-    fn recordScopedBinding(self: *Emitter, pid: u16, bk: UniformBindingKey, buffer: u16) Error!void {
+    /// Bounded linear scan — documents hold a handful of bind entries. The
+    /// slice is part of the identity: the same buffer bound at two slices is
+    /// two rows, not one.
+    fn recordScopedBinding(self: *Emitter, pid: u16, bk: UniformBindingKey, buffer: u16, slice_offset: u32, slice_size: u32) Error!void {
         std.debug.assert(pid < self.tables.pipelines.next);
         std.debug.assert(buffer < self.tables.buffers.next); // a BASE id from tables.buffers
         for (self.binds.scoped_bindings.items) |sb| {
-            if (sb.pipeline == pid and sb.group == bk.group and sb.binding == bk.binding and sb.buffer == buffer) return;
+            if (sb.pipeline == pid and sb.group == bk.group and sb.binding == bk.binding and
+                sb.buffer == buffer and sb.slice_offset == slice_offset and sb.slice_size == slice_size) return;
         }
-        try self.binds.scoped_bindings.append(self.gpa, .{ .pipeline = pid, .group = bk.group, .binding = bk.binding, .buffer = buffer });
+        try self.binds.scoped_bindings.append(self.gpa, .{
+            .pipeline = pid,
+            .group = bk.group,
+            .binding = bk.binding,
+            .buffer = buffer,
+            .slice_offset = slice_offset,
+            .slice_size = slice_size,
+        });
+    }
+
+    /// Resolve one group entry to a wire BindGroupEntry. An inferred slot is
+    /// the whole synthesized buffer at its deterministic binding (no slice, no
+    /// pool); an authored node goes through the ordinary resolver below.
+    fn bindGroupEntry(self: *Emitter, r: *const Reader, entry: GroupEntry, pool_idx: u8) Error!DescriptorEncoder.BindGroupEntry {
+        return switch (entry) {
+            .auto => |a| blk: {
+                const resource_id = self.tables.buffers.get(a.buffer_name) orelse {
+                    self.diagnoseCode("auto_uniforms_unplanned", .sjon, null, "", "internal: inferred buffer '{s}' for @group({d}) @binding({d}) was never emitted — the :auto-uniforms plan and the bind-group phase disagree", .{ a.buffer_name, a.group, a.binding });
+                    return error.ValidationError;
+                };
+                break :blk .{ .binding = a.binding, .resource_type = .buffer, .resource_id = resource_id, .offset = 0, .size = 0 };
+            },
+            .authored => |node| try self.bindGroupEntryAuthored(r, node, pool_idx),
+        };
     }
 
     /// Resolve one `(entry …)` entry to a BindGroupEntry, picking the present resource
     /// (buffer / sampler / texture) and applying the ping-pong offset for buffers.
-    fn bindGroupEntry(self: *Emitter, r: *const Reader, entry: NodeIndex, pool_idx: u8) Error!DescriptorEncoder.BindGroupEntry {
+    fn bindGroupEntryAuthored(self: *Emitter, r: *const Reader, entry: NodeIndex, pool_idx: u8) Error!DescriptorEncoder.BindGroupEntry {
         const binding: u8 = @intCast((try self.optBounded(r, entry, "binding", .byte)) orelse 0);
         // GPUBufferBinding.offset/size describe a buffer slice — reject them on
         // a sampler/texture entry rather than silently dropping them. Since
@@ -5664,12 +6987,15 @@ pub const Emitter = struct {
         // doc-global; §256.)
         var emitted: std.AutoHashMapUnmanaged(u16, EmittedShape) = .empty;
         defer emitted.deinit(self.gpa);
-        // Doc-wide leaf-name → first-owner map for the setUniform-ambiguity
-        // warning (gpu.js keys uniforms by BARE field name). Keys are gpa-owned
-        // dupes (flattened paths die per binding); written only under
-        // validate_shaders, so the golden/parity path pays nothing.
-        var owners: FieldOwners = .empty;
-        defer freeFieldOwners(self.gpa, &owners);
+
+        // VGPU-05 Task 1: the identity table's rows are accumulated here, in
+        // the same walk, and classified once every binding has been joined
+        // (`finish`). Gpa-backed arena; `deinit` is a no-op after a successful
+        // finish, which is how the `defer` covers the failure path too.
+        var id_builder = identity.Builder.init(self.gpa);
+        defer id_builder.deinit();
+        for (self.controls.items) |c| try id_builder.addControl(c.name);
+        self.layout_builder.reset();
 
         // Walk modules in EMIT order (shader_order), not shader_analysis's hash
         // order — table order and buffer attribution are deterministic.
@@ -5681,8 +7007,66 @@ pub const Emitter = struct {
             // cannot target its fields and `--types` omits them.
             const rd = self.reflectionOf(ref.name) orelse continue;
 
-            for (rd.bindings) |binding| try self.joinBinding(&emitted, &owners, ref, rd, binding);
+            for (rd.bindings) |binding| try self.joinBinding(&emitted, &id_builder, &self.layout_builder, ref, rd, binding);
         }
+
+        self.identity_table.deinit();
+        self.identity_table = try id_builder.finish();
+        self.builder.setLayoutBindings(self.layout_builder.bindingsSlice());
+    }
+
+    /// VGPU-05 Task 2b: mirror the finished compile-time table into the wire
+    /// rows the uniform section's tail carries. Runs AFTER every legacy name
+    /// block, so a missing identity name is APPENDED to the main string table
+    /// and no existing string id — hence no legacy record — renumbers. A name
+    /// that cannot be emitted fails the compile with a located diagnostic: a
+    /// new payload without the identity metadata would silently re-enable
+    /// last-parsed-wins bare routing, which is the one thing the block exists
+    /// to prevent.
+    fn populateIdentityRows(self: *Emitter) Error!void {
+        self.builder.clearIdentityRows();
+        for (self.identity_table.rows) |row| {
+            const buffer_id = try self.internIdentityName(row, row.buffer_name, "buffer");
+            const module_id = try self.internIdentityName(row, row.module, "module");
+            const variable_id = try self.internIdentityName(row, row.binding_variable, "binding variable");
+            const path_id = try self.internIdentityName(row, row.path, "path");
+            self.builder.addIdentityRow(self.gpa, .{
+                .buffer_id = row.buffer_id,
+                .buffer_name_id = buffer_id,
+                .module_id = module_id,
+                .binding_variable_id = variable_id,
+                .path_id = path_id,
+                .group = row.group,
+                .binding = row.binding,
+                .pool = switch (row.pool) {
+                    .none => .none,
+                    .pooled => |n| .{ .pooled = n },
+                },
+                .offset = row.offset,
+                .size = row.size,
+                .slice_offset = row.slice_offset,
+                .slice_size = row.slice_size,
+                .layout_signature = row.layout_signature,
+                .uniform_type = row.uniform_type,
+                .elem_count = row.elem_count,
+                .lowerer = @enumFromInt(@intFromEnum(row.lowerer)),
+            }) catch return error.OutOfMemory;
+        }
+    }
+
+    /// Resolve one identity name through the main string table, interning it
+    /// only when absent. The diagnostic names the row's qualified spelling so
+    /// the author can see which field could not be described.
+    fn internIdentityName(self: *Emitter, row: identity.IdentityRow, name: []const u8, what: []const u8) Error!u16 {
+        if (self.builder.strings.findId(name)) |id| return id.toInt();
+        const id = self.builder.internString(self.gpa, name) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                self.diagnose(.sjon, null, "", "uniform identity row '{s}' cannot be written: its {s} name '{s}' does not fit the string table (64 KiB of names); refusing to emit a payload without the identity metadata", .{ row.qualified_name, what, name });
+                return error.ValidationError;
+            },
+        };
+        return id.toInt();
     }
 
     /// Join ONE reflected binding to the resources bound at its (group, binding):
@@ -5695,7 +7079,8 @@ pub const Emitter = struct {
     fn joinBinding(
         self: *Emitter,
         emitted: *std.AutoHashMapUnmanaged(u16, EmittedShape),
-        owners: *FieldOwners,
+        id_builder: *identity.Builder,
+        layout_builder: *layout_wire.Builder,
         ref: ShaderRef,
         rd: *const reflect.ReflectionData,
         binding: reflect.Binding,
@@ -5728,14 +7113,42 @@ pub const Emitter = struct {
         // Per-pipeline join: which buffers is THIS module's slot bound
         // to, across the pipelines that instantiate it? No candidate →
         // the preserved R1 ② used-but-unbound check, else a benign skip.
-        const cands = self.candidateBuffersFor(ref.name, key);
+        const cands = try self.candidateBuffersFor(ref.name, key);
         if (cands.len == 0) return try self.checkUnboundBinding(rd, ref, binding);
+        // The layout block is per reflected BINDING (module + variable), not
+        // per destination: one type tree serves every buffer/slice this slot
+        // reaches. Built before the flattening early-outs so a runtime-sized
+        // array (which has no host-writable leaf) still has a layout a host
+        // can read.
+        layout_builder.addBinding(rd, ref.name, binding) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+        };
         // Collision (a): ONE module's slot fanning out to ≥2 buffers
         // across its pipelines. Every record still emits (below) —
         // setUniform reaches each buffer via its own record — but the
-        // fan-out is usually a copy-paste slot clash worth seeing.
-        if (self.validate_shaders and cands.len >= 2) {
-            self.diagnoseWarn(.wgsl, self.binds.bind_kind_locs.get(key), "", "binding '{s}' (@group({d}) @binding({d})) in module '{s}' is bound to {d} different buffers across its pipelines", .{ binding.name, binding.group, binding.binding, ref.name, cands.len });
+        // fan-out is usually a copy-paste slot clash worth seeing. When the
+        // cap bit, say THAT instead: the first warning would undercount the
+        // destinations, and the dropped tail has no record at all. This one is
+        // UNGATED like the other table-cap warnings (`warnUniformTableFull`):
+        // it changes the PAYLOAD, not just a validation opinion.
+        if (cands.truncated) {
+            // An inferred slot is different from an authored one here: the
+            // compiler is being asked to NAME one buffer for it, and the join
+            // cannot even see every destination. Refuse with the slot, the
+            // destinations and the cap — the one answer that is not a guess.
+            if (self.auto_plans.markFor(ref.name, key.group, key.binding)) |mark| {
+                var listed: std.ArrayList(u8) = .empty;
+                defer listed.deinit(self.gpa);
+                for (cands.items[0..cands.len], 0..) |cand, i| {
+                    if (i > 0) listed.appendSlice(self.gpa, ", ") catch return error.OutOfMemory;
+                    listed.appendSlice(self.gpa, self.bufferNameOf(cand.buffer)) catch return error.OutOfMemory;
+                }
+                self.diagnoseCode("auto_uniforms_join_cap", .wgsl, mark.loc, "", "@group({d}) @binding({d}) in module '{s}' resolves to {d} distinct destinations across the pipelines that instantiate it ({s}); :auto-uniforms would add buffer '{s}' as the next, but a slot past the compiler's {d}-way join cap cannot be inferred by name — name the destinations with explicit (entry …) entries instead", .{ key.group, key.binding, ref.name, cands.total, listed.items, mark.buffer_name, MAX_UNIFORM_CANDIDATES });
+                return error.ValidationError;
+            }
+            self.diagnoseWarn(.wgsl, self.binds.bind_kind_locs.get(key), "", "binding '{s}' (@group({d}) @binding({d})) in module '{s}' is bound to more than {d} distinct destinations (a buffer plus its slice) across its pipelines — the uniform and identity tables list only the first {d}, so setUniform()/qualified names for the rest are absent", .{ binding.name, binding.group, binding.binding, ref.name, MAX_UNIFORM_CANDIDATES, MAX_UNIFORM_CANDIDATES });
+        } else if (self.validate_shaders and cands.distinctBuffers() >= 2) {
+            self.diagnoseWarn(.wgsl, self.binds.bind_kind_locs.get(key), "", "binding '{s}' (@group({d}) @binding({d})) in module '{s}' is bound to {d} different buffers across its pipelines", .{ binding.name, binding.group, binding.binding, ref.name, cands.distinctBuffers() });
         }
 
         // Flatten ONCE per module binding — the shape is buffer-independent.
@@ -5743,7 +7156,7 @@ pub const Emitter = struct {
         defer uniforms.freeFlattenedFields(self.gpa, &flattened);
         if (!self.flattenBinding(rd, binding, &flattened)) return;
 
-        try self.emitCandidates(emitted, owners, ref, binding, key, cands, flattened.items);
+        try self.emitCandidates(emitted, id_builder, ref, binding, key, cands, flattened.items);
     }
 
     /// The §4.4 struct agreement, joined: the WGSL struct bound to a buffer
@@ -5803,16 +7216,17 @@ pub const Emitter = struct {
         }
     }
 
-    /// Emit one table record per candidate buffer for a flattened binding,
-    /// deduping by (buffer, shape hash) and reporting the two gated collision
-    /// warnings: (b) one buffer bound with DISAGREEING shapes by two modules
-    /// (both records emit — consumers key by field name, but the disagreement
-    /// usually means two structs drifted apart), and — via `noteFieldOwners` —
-    /// (c) one leaf name living in two different buffers.
+    /// Emit one uniform-table record per candidate BUFFER (deduped by (buffer,
+    /// shape hash)) and one identity row per candidate DESTINATION (buffer plus
+    /// entry slice), reporting the gated collision (b): one buffer bound with
+    /// DISAGREEING shapes by two modules (both records emit — consumers key by
+    /// field name, but the disagreement usually means two structs drifted
+    /// apart). Collision (c) — one leaf name living in two different buffers —
+    /// is the identity table's Ambiguity now, not a warning.
     fn emitCandidates(
         self: *Emitter,
         emitted: *std.AutoHashMapUnmanaged(u16, EmittedShape),
-        owners: *FieldOwners,
+        id_builder: *identity.Builder,
         ref: ShaderRef,
         binding: reflect.Binding,
         key: UniformBindingKey,
@@ -5822,7 +7236,8 @@ pub const Emitter = struct {
         std.debug.assert(cands.len > 0);
         std.debug.assert(flattened.len > 0);
         const shape_hash = uniforms.shapeHashOf(flattened);
-        for (cands.ids[0..cands.len]) |buffer_id| {
+        for (cands.items[0..cands.len]) |cand| {
+            const buffer_id = cand.buffer;
             // Buffer-side R1 checks (③ address space, ① size) — a scoped
             // resolution is authoritative, so they run where the old global
             // join had to skip as ambiguous.
@@ -5837,22 +7252,74 @@ pub const Emitter = struct {
                 if (self.validate_shaders) try self.checkControlStruct(ref, binding, buffer_id, write);
                 continue;
             }
+            // The WIRE uniform table keeps one record per (buffer, shape). The
+            // identity table is per DESTINATION, so a second SLICE of a buffer
+            // that was already recorded still gets its own row below — that is
+            // what makes the slice offsets visible (and the `.sliced_binding`
+            // conflict possible).
+            var has_record = false;
             if (emitted.get(buffer_id)) |prev| {
-                if (prev.shape_hash == shape_hash) continue; // same buffer, same shape → one record
-                if (self.validate_shaders) {
+                if (prev.shape_hash == shape_hash) {
+                    has_record = true; // same buffer, same shape → one record
+                } else if (self.validate_shaders) {
                     self.diagnoseWarn(.wgsl, null, ref.name, "buffer '{s}' is bound with different struct shapes by modules '{s}' and '{s}' (@group({d}) @binding({d})) — both field maps are listed", .{ self.bufferNameOf(buffer_id), prev.module, ref.name, binding.group, binding.binding });
                 }
             }
-            // Bound the binding count below addBinding's MAX_BINDINGS assert.
-            if (self.builder.getUniformTable().bindings.items.len >= uniform_table.MAX_BINDINGS) return;
-            if (try self.emitRecord(binding, buffer_id, flattened)) {
-                // `try`, not `catch {}`: this IS the dedup record. Dropping it on
-                // OOM does not lose a diagnostic, it silently changes the OUTPUT —
-                // the next module binding this same buffer with this same shape
-                // finds no `prev`, skips the `continue` above, and emits a second
-                // record for one buffer. Fail the compile instead.
-                try emitted.put(self.gpa, buffer_id, .{ .shape_hash = shape_hash, .module = ref.name });
-                if (self.validate_shaders) try self.noteFieldOwners(owners, flattened, buffer_id, ref);
+            if (!has_record) {
+                // Bound the binding count below addBinding's MAX_BINDINGS assert.
+                if (self.builder.getUniformTable().bindings.items.len >= uniform_table.MAX_BINDINGS) return;
+                if (try self.emitRecord(binding, buffer_id, flattened)) {
+                    // `try`, not `catch {}`: this IS the dedup record. Dropping it on
+                    // OOM does not lose a diagnostic, it silently changes the OUTPUT —
+                    // the next module binding this same buffer with this same shape
+                    // finds no `prev`, skips the `continue` above, and emits a second
+                    // record for one buffer. Fail the compile instead.
+                    try emitted.put(self.gpa, buffer_id, .{ .shape_hash = shape_hash, .module = ref.name });
+                    has_record = true;
+                }
+            }
+            if (!has_record) continue; // emitRecord refused (string table full)
+            // VGPU-05 Task 1: mirror the destination into the identity table.
+            // A pool is recorded as a FACT — that it is pooled and how
+            // many members it has. Which member a write selects is the
+            // call's argument (`poolIndex`), not the table's decision.
+            const buffer_name = self.bufferNameOf(buffer_id);
+            const pool: identity.PoolRef = if (self.tables.buffers.pool(buffer_name)) |p|
+                .{ .pooled = p.size }
+            else
+                .none;
+            for (flattened) |f| {
+                // The row's offset is PHYSICAL: the entry's slice offset plus
+                // the struct field's offset. A resolver writing there writes
+                // the bytes the shader reads, not the buffer's start.
+                const physical_offset = std.math.add(u32, cand.slice_offset, f.offset) catch {
+                    self.diagnose(.sjon, null, "", "buffer '{s}' field '{s}' cannot be given a physical identity: the bind-group slice offset {d} plus the field offset {d} overflows a 32-bit byte range", .{ buffer_name, f.path, cand.slice_offset, f.offset });
+                    return error.ValidationError;
+                };
+                id_builder.addRow(.{
+                    .buffer_id = buffer_id,
+                    .buffer_name = buffer_name,
+                    .module = ref.name,
+                    .binding_variable = binding.name,
+                    .group = @intCast(binding.group),
+                    .binding = @intCast(binding.binding),
+                    .path = f.path,
+                    .offset = physical_offset,
+                    .size = f.size,
+                    .slice_offset = cand.slice_offset,
+                    .slice_size = cand.slice_size,
+                    .layout_signature = identity.layoutSignature(shape_hash, @intFromEnum(f.uniform_type), f.elem_count),
+                    .uniform_type = @intFromEnum(f.uniform_type),
+                    .elem_count = f.elem_count,
+                    .pool = pool,
+                    .lowerer = ref.lowerer,
+                }) catch |err| switch (err) {
+                    error.OutOfMemory => return error.OutOfMemory,
+                    else => {
+                        self.diagnose(.sjon, null, "", "buffer '{s}' field '{s}' cannot be given a qualified uniform identity ({s}) — a buffer name must not contain ':' (the separator) and a path must be dot-separated non-empty leaves", .{ buffer_name, f.path, @errorName(err) });
+                        return error.ValidationError;
+                    },
+                };
             }
         }
     }
@@ -5885,7 +7352,7 @@ pub const Emitter = struct {
         form: NodeIndex,
         name: []const u8,
         scope_pid: ?u16,
-        entry_nodes: *std.ArrayList(NodeIndex),
+        entries: *std.ArrayList(GroupEntry),
     ) Error!bool {
         const pid = scope_pid orelse {
             self.diagnose(.sjon, self.locate(r, r.authorNode(form, "prune-unused") orelse form), "", "bind-group '{s}' sets :prune-unused but its :layout names an explicit (bind-group-layout …) — there is no auto-derived layout to prune against, since that layout IS the one being bound", .{name});
@@ -5893,18 +7360,20 @@ pub const Emitter = struct {
         };
         const group_index: u8 = @intCast((try self.optBounded(r, form, "group", .byte)) orelse 0);
 
-        var kept: std.ArrayList(NodeIndex) = .empty;
+        var kept: std.ArrayList(GroupEntry) = .empty;
         defer kept.deinit(self.gpa);
         var dropped: u32 = 0;
-        for (entry_nodes.items) |e| {
-            const b: u8 = @intCast((try self.optBounded(r, e, "binding", .byte)) orelse 0);
+        for (entries.items) |e| {
+            const b = try self.groupEntryBinding(r, e);
             if (self.pipelineReachesSlot(pid, group_index, b)) {
                 kept.append(self.gpa, e) catch return error.OutOfMemory;
                 continue;
             }
             dropped += 1;
-            if (self.validate_shaders) {
-                self.diagnoseWarn(.sjon, self.locate(r, e), "", "bind-group '{s}': dropped the entry at @group({d}) @binding({d}) — no entry point of pipeline '{s}' reaches it, so its auto-derived layout has no slot for it (:prune-unused)", .{ name, group_index, b, self.tables.pipelines.nameOf(pid) orelse "?" });
+            // An inferred slot the pipeline does not reach is the plan's union
+            // doing its job; only an authored entry's typo is worth a warning.
+            if (self.validate_shaders and e == .authored) {
+                self.diagnoseWarn(.sjon, self.locate(r, e.authored), "", "bind-group '{s}': dropped the entry at @group({d}) @binding({d}) — no entry point of pipeline '{s}' reaches it, so its auto-derived layout has no slot for it (:prune-unused)", .{ name, group_index, b, self.tables.pipelines.nameOf(pid) orelse "?" });
             }
         }
 
@@ -5916,7 +7385,7 @@ pub const Emitter = struct {
         // `:bind-groups` list instead, which is the author's edit, not this
         // key's). Both are outside what pruning entries can express, and
         // emitting a zero-entry group aborts — probed, §392.
-        if (kept.items.len == 0 and entry_nodes.items.len > 0) {
+        if (kept.items.len == 0 and entries.items.len > 0) {
             // "Remove the group from the pass's :bind-groups" is an edit the
             // author can only make on a group they wrote. A hook-emitted one —
             // a `(draw-graph …)` stage's entry list, instantiated once per
@@ -5938,8 +7407,8 @@ pub const Emitter = struct {
         }
         if (dropped == 0) return true;
 
-        entry_nodes.clearRetainingCapacity();
-        entry_nodes.appendSlice(self.gpa, kept.items) catch return error.OutOfMemory;
+        entries.clearRetainingCapacity();
+        entries.appendSlice(self.gpa, kept.items) catch return error.OutOfMemory;
         return true;
     }
 
@@ -5962,30 +7431,6 @@ pub const Emitter = struct {
         return false;
     }
 
-    /// Record each leaf path's FIRST owning buffer and warn on a cross-buffer
-    /// duplicate: gpu.js's setUniform keys by bare field name doc-wide, so the
-    /// same name in two buffers is runtime-ambiguous (the last-parsed record
-    /// wins). Two LOWERED modules colliding are exempt — the `(pass …)` prelude
-    /// gives every pass module identical field names (time, width, …) by
-    /// construction. A same-module fan-out already warned as collision (a).
-    fn noteFieldOwners(self: *Emitter, owners: *FieldOwners, flattened: []const FlattenedField, buffer_id: u16, ref: ShaderRef) Error!void {
-        std.debug.assert(self.validate_shaders);
-        std.debug.assert(flattened.len > 0);
-        for (flattened) |f| {
-            if (owners.get(f.path)) |prev| {
-                if (prev.buffer != buffer_id and !std.mem.eql(u8, prev.module, ref.name) and !(prev.lowered and ref.lowered)) {
-                    self.diagnoseWarn(.wgsl, null, ref.name, "setUniform(\"{s}\") is ambiguous — the field exists in buffer '{s}' (module '{s}') and buffer '{s}' (module '{s}'); the last-parsed binding wins", .{ f.path, self.bufferNameOf(prev.buffer), prev.module, self.bufferNameOf(buffer_id), ref.name });
-                }
-                continue; // first owner kept — one warning per later collision
-            }
-            // OOM propagates (a `catch continue` here silently dropped the
-            // owner and with it the ambiguity warning); the map owns the key.
-            const key = try self.gpa.dupe(u8, f.path);
-            errdefer self.gpa.free(key);
-            try owners.put(self.gpa, key, .{ .buffer = buffer_id, .module = ref.name, .lowered = ref.lowered });
-        }
-    }
-
     /// Reverse-map a BASE buffer id to its SJON name (bounded scan over the
     /// registry; warning messages only — off every hot path).
     fn bufferNameOf(self: *const Emitter, id: u16) []const u8 {
@@ -6000,22 +7445,24 @@ pub const Emitter = struct {
     /// its buffer is authoritative only when the slot isn't ambiguous). Pure
     /// bounded scans; both-miss returns len 0 (≡ the old global-miss, since
     /// every scoped row also writes the global map).
-    fn candidateBuffersFor(self: *const Emitter, module_name: []const u8, key: UniformBindingKey) Candidates {
+    fn candidateBuffersFor(self: *const Emitter, module_name: []const u8, key: UniformBindingKey) Error!Candidates {
         std.debug.assert(module_name.len > 0);
         std.debug.assert(key.group <= 3);
         var c = Candidates{};
+        var seen: std.ArrayListUnmanaged(CandidateBuffer) = .empty;
+        defer seen.deinit(self.gpa);
         for (self.binds.module_pipelines.items) |mp| {
             if (!std.mem.eql(u8, mp.module, module_name)) continue;
             for (self.binds.scoped_bindings.items) |sb| {
                 if (sb.pipeline != mp.pipeline or sb.group != key.group or sb.binding != key.binding) continue;
-                c.add(sb.buffer);
+                try c.add(self.gpa, &seen, sb.buffer, sb.slice_offset, sb.slice_size);
             }
         }
         if (c.len > 0) {
             c.scoped = true;
             return c;
         }
-        if (self.binds.uniform_bindings.get(key)) |global| c.add(global);
+        if (self.binds.uniform_bindings.get(key)) |global| try c.add(self.gpa, &seen, global.buffer, global.slice_offset, global.slice_size);
         return c;
     }
 
@@ -6467,60 +7914,236 @@ pub const Emitter = struct {
     /// with no arithmetic, and costs one parse per fragment rather than one per
     /// (root × fragment).
     fn collectFragments(self: *Emitter) Error!void {
+        // Pass 1: every document-authored fragment. Package forms wait until
+        // every local `:name` is known, so the synthetic names the resolver
+        // allocates can be checked against the whole local namespace.
         for (self.forms.items) |ref| {
             const r = ref.reader;
             if (!std.mem.eql(u8, r.head(ref.idx), "wgsl")) continue;
-            const name = try self.requiredSymbol(r, ref.idx, "name");
-
-            // Exactly one of `:code`/`:file` — the schema's exclusive-group
-            // already refused both and neither, so this is a total read.
-            var owns = false;
-            var origin: fragments.Origin = undefined;
-            const text: []const u8 = if (r.string(ref.idx, "code")) |code| blk: {
-                origin = .{ .inline_code = name };
-                break :blk code;
-            } else blk: {
-                const path = try self.requiredString(r, ref.idx, "file");
-                const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES) catch |e| {
-                    const node = r.authorNode(ref.idx, "file") orelse ref.idx;
-                    return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, e);
-                };
-                owns = true;
-                origin = .{ .file = path };
-                break :blk bytes;
-            };
-            // Armed only until `add` below: `Table.add` COPIES `owns_text`, so
-            // from that call on the table is the owner and frees these bytes in
-            // `Table.deinit`. Leaving it armed past that point made every
-            // post-`add` refusal a double free — `checkFragmentAlone`'s R4 is
-            // one, and in the browser there is no DebugAllocator to catch it,
-            // just a corrupted heap in a compiler that reruns per keystroke
-            // (§437).
-            var mine = owns;
-            errdefer if (mine) self.gpa.free(@constCast(text));
-
-            const imports = try self.symbolList(r, ref.idx, "imports");
-            const requires = try self.symbolList(r, ref.idx, "requires");
-
-            self.frags.add(self.gpa, .{
-                .name = name,
-                .text = text,
-                .owns_text = owns,
-                .origin = origin,
-                .imports = imports,
-                .requires = requires,
-            }) catch |e| switch (e) {
-                error.OutOfMemory => return error.OutOfMemory,
-                error.TooDeep => {
-                    self.diagnose(.sjon, self.locate(r, ref.idx), "", "fragment '{s}' is fragment #{d}, but a document holds at most {d}", .{ name, self.frags.len() + 1, fragments.MAX_FRAGMENTS });
-                    return error.ValidationError;
-                },
-                else => return error.EmitError,
-            };
-            mine = false; // the table owns the bytes from here
-
-            try self.checkFragmentAlone(r, ref.idx, name, text);
+            if (r.string(ref.idx, "package") != null) {
+                self.package_forms.append(self.gpa, ref) catch return error.OutOfMemory;
+                continue;
+            }
+            try self.collectFragmentForm(ref);
         }
+        // Pass 2: each `(wgsl … :package …)` becomes the named alias of one
+        // manifest export, and the instance's full local graph enters the
+        // table under internal names.
+        for (self.package_forms.items) |ref| try self.expandPackageFragment(ref);
+    }
+
+    fn collectFragmentForm(self: *Emitter, ref: FormRef) Error!void {
+        const r = ref.reader;
+        const name = try self.requiredSymbol(r, ref.idx, "name");
+
+        // Exactly one of `:code`/`:file` — the schema's exclusive-group
+        // already refused both and neither, so this is a total read.
+        var owns = false;
+        var origin: fragments.Origin = undefined;
+        const text: []const u8 = if (r.string(ref.idx, "code")) |code| blk: {
+            origin = self.inlineOrigin(r, ref.idx, name);
+            break :blk code;
+        } else blk: {
+            const path = try self.requiredString(r, ref.idx, "file");
+            const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES, .wgsl) catch |e| {
+                const node = r.authorNode(ref.idx, "file") orelse ref.idx;
+                return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, e);
+            };
+            owns = true;
+            origin = .{ .file = path };
+            break :blk bytes;
+        };
+        // Armed only until `add` below: `Table.add` COPIES `owns_text`, so
+        // from that call on the table is the owner and frees these bytes in
+        // `Table.deinit`. Leaving it armed past that point made every
+        // post-`add` refusal a double free — `checkFragmentAlone`'s R4 is
+        // one, and in the browser there is no DebugAllocator to catch it,
+        // just a corrupted heap in a compiler that reruns per keystroke
+        // (§437).
+        var mine = owns;
+        errdefer if (mine) self.gpa.free(@constCast(text));
+
+        const imports = try self.symbolList(r, ref.idx, "imports");
+        const requires = try self.symbolList(r, ref.idx, "requires");
+
+        self.frags.add(self.gpa, .{
+            .name = name,
+            .text = text,
+            .owns_text = owns,
+            .origin = origin,
+            .imports = imports,
+            .requires = requires,
+        }) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.TooDeep => {
+                self.diagnose(.sjon, self.locate(r, ref.idx), "", "fragment '{s}' is fragment #{d}, but a document holds at most {d}", .{ name, self.frags.len() + 1, fragments.MAX_FRAGMENTS });
+                return error.ValidationError;
+            },
+            else => return error.EmitError,
+        };
+        mine = false; // the table owns the bytes from here
+        self.frag_forms.append(self.gpa, ref) catch return error.OutOfMemory;
+
+        try self.checkFragmentAlone(r, ref.idx, name, text);
+    }
+
+    /// Resolve one `(wgsl :name … :package "…")` form. The selected manifest
+    /// entry becomes this form's fragment; the instance's local fragments and
+    /// transitive package entries are prepared under internal names.
+    fn expandPackageFragment(self: *Emitter, ref: FormRef) Error!void {
+        const r = ref.reader;
+        const form = ref.idx;
+        const name = try self.requiredSymbol(r, form, "name");
+        if (r.authorNode(form, "imports") != null or r.authorNode(form, "requires") != null) {
+            self.diagnose(.sjon, self.locate(r, form), "", "a (wgsl … :package …) selects a manifest entry, which owns its transitive imports and hole declarations; :imports and :requires cannot be combined with :package", .{});
+            return error.ValidationError;
+        }
+        const spec_text = try self.requiredString(r, form, "package");
+
+        var issue: packages.Issue = .{};
+        const spec = packages.parseSpecifier(spec_text, &issue) orelse {
+            self.reportPackageIssue(r, form, &issue);
+            return error.ValidationError;
+        };
+
+        var fs: file_resolver.FilesystemResolver = undefined;
+        const resolver = self.resolver orelse blk: {
+            const base = self.base_dir orelse {
+                self.diagnose(.sjon, self.locate(r, form), "", "a (wgsl … :package …) needs a file source: this host supplied neither a file table nor a filesystem", .{});
+                return error.ValidationError;
+            };
+            const io = self.io orelse {
+                self.diagnose(.sjon, self.locate(r, form), "", "a (wgsl … :package …) needs a file source: this host supplied neither a file table nor a filesystem", .{});
+                return error.ValidationError;
+            };
+            fs = .{ .base_dir = base, .io = io };
+            break :blk fs.resolver();
+        };
+
+        const context = self.packageContext(r, form);
+        const id = self.package_registry.resolvePackage(
+            self.gpa,
+            resolver,
+            spec.name,
+            null,
+            null,
+            context,
+            @intFromEnum(form),
+            &issue,
+        ) catch |e| switch (e) {
+            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
+            error.PackageError => {
+                self.reportPackageIssue(r, form, &issue);
+                return error.ValidationError;
+            },
+        };
+        try self.ensurePackageEntries(ref, &issue);
+
+        var key_buf: [packages.MAX_SPECIFIER + 2]u8 = undefined;
+        const export_key = spec.exportKey(&key_buf);
+        const inst = self.package_registry.instance(id);
+        const exported = inst.manifest.exported(export_key) orelse {
+            issue.fail("missing_export", "$.exports.{s}", .{export_key}, "package '{s}' {s} ({s}) has no export '{s}'", .{ inst.name, inst.version, inst.integrity, export_key });
+            self.reportPackageIssue(r, form, &issue);
+            return error.ValidationError;
+        };
+        const internal_name = self.package_registry.entryName(id, exported) orelse {
+            issue.fail("missing_export", "$.exports.{s}", .{export_key}, "package '{s}' {s} exports '{s}', which declares fragment '{s}' with no prepared entry", .{ inst.name, inst.version, export_key, exported });
+            self.reportPackageIssue(r, form, &issue);
+            return error.ValidationError;
+        };
+        const canonical = self.frags.find(internal_name) orelse unreachable;
+
+        // The consumer's `:name` is the alias; it shares the canonical entry's
+        // dedupe id, so two aliases of one instance+entry contribute the text
+        // once, while two instances never deduplicate.
+        self.frags.add(self.gpa, .{
+            .name = name,
+            .text = canonical.text,
+            .owns_text = false,
+            .origin = canonical.origin,
+            .imports = canonical.imports,
+            .requires = canonical.requires,
+            .dedupe_id = canonical.dedupe_id,
+            .pkg_instance = id,
+        }) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.TooDeep => {
+                self.diagnose(.sjon, self.locate(r, form), "", "fragment '{s}' is fragment #{d}, but a document holds at most {d}", .{ name, self.frags.len() + 1, fragments.MAX_FRAGMENTS });
+                return error.ValidationError;
+            },
+            else => return error.EmitError,
+        };
+        self.frag_forms.append(self.gpa, ref) catch return error.OutOfMemory;
+        try self.checkFragmentAlone(r, form, name, canonical.text);
+    }
+
+    /// The compile-root-relative directory a `:package` form's search begins
+    /// at: the importing document's own directory, or the compile root for the
+    /// root document. A package's dependency edges use the package root instead,
+    /// inside the registry.
+    fn packageContext(self: *Emitter, r: *const Reader, form: NodeIndex) []const u8 {
+        const c = self.composed orelse return "";
+        const span = r.tree.spanOf(form);
+        const loc = c.localise(span.start);
+        if (loc.path.len == 0) return "";
+        const slash = std.mem.lastIndexOfScalar(u8, loc.path, '/') orelse return "";
+        return loc.path[0..slash];
+    }
+
+    /// Prepare every loaded instance's entries and keep `frag_forms` aligned
+    /// with the fragment table. Package entries are checked for R4/R12 exactly
+    /// as document-authored ones are; their location is the introducing form.
+    fn ensurePackageEntries(self: *Emitter, ref: FormRef, issue: *packages.Issue) Error!void {
+        const before = self.frags.len();
+        std.debug.assert(self.frag_forms.items.len == before);
+        _ = self.package_registry.prepareEntries(self.gpa, &self.frags, issue) catch |e| switch (e) {
+            error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
+            error.PackageError => {
+                self.diagnoseCodePath(issue.code, .sjon, self.locate(ref.reader, ref.idx), issue.field(), "", "{s}", .{issue.message()});
+                return error.ValidationError;
+            },
+        };
+        // Record the instance's manifest and every declared source file once.
+        // The report keys carry the package identity and package-relative path,
+        // not only the root-relative read path.
+        if (self.dependencies) |deps| {
+            for (self.package_registry.load_order.items) |id| {
+                const inst = self.package_registry.instanceMut(id);
+                if (inst.reported) continue;
+                deps.addPackageHashed(self.gpa, .import, inst.manifest_path, inst.manifest_sha256, inst.manifest_size, inst.name, inst.version, inst.integrity, packages.MANIFEST_NAME) catch return error.OutOfMemory;
+                for (inst.files) |f| {
+                    deps.addPackage(self.gpa, .wgsl, f.origin, f.text, inst.name, inst.version, inst.integrity, f.file) catch return error.OutOfMemory;
+                }
+                if (inst.npm_json_sha256) |digest| {
+                    const npm_path = std.fmt.allocPrint(self.gpa, "{s}/package.json", .{inst.base}) catch return error.OutOfMemory;
+                    defer self.gpa.free(npm_path);
+                    deps.addPackageHashed(self.gpa, .data, npm_path, digest, inst.npm_json_size, inst.name, inst.version, inst.integrity, "package.json") catch return error.OutOfMemory;
+                }
+                inst.reported = true;
+            }
+        }
+
+        // Each prepared entry remembers the consumer form that first reached
+        // its instance; that is where a package refusal that escapes SJON's own
+        // spans belongs.
+        for (self.frags.items.items[before..]) |*f| {
+            std.debug.assert(f.pkg_instance != packages.no_instance);
+            const intro_node = self.package_registry.instance(f.pkg_instance).intro_node;
+            const intro = FormRef{ .reader = &self.src, .idx = @enumFromInt(intro_node) };
+            self.frag_forms.append(self.gpa, intro) catch return error.OutOfMemory;
+            try self.checkFragmentAlone(intro.reader, intro.idx, f.name, f.text);
+        }
+    }
+
+    /// Copy the resolved instance set for a successful compile report.
+    pub fn copyPackageReport(self: *Emitter, out: *PackageList) error{OutOfMemory}!void {
+        self.package_registry.copyReport(self.gpa, out) catch return error.OutOfMemory;
+    }
+
+    fn reportPackageIssue(self: *Emitter, r: *const Reader, form: NodeIndex, issue: *const packages.Issue) void {
+        const node = r.authorNode(form, "package") orelse form;
+        self.diagnoseCodePath(issue.code, .sjon, self.locate(r, node), issue.field(), "", "{s}", .{issue.message()});
     }
 
     /// Read a vector-of-symbols key into a `gpa`-owned slice of borrowed names.
@@ -6543,6 +8166,102 @@ pub const Emitter = struct {
         }
         self.frag_lists.append(self.gpa, out) catch return error.OutOfMemory;
         return out;
+    }
+
+    /// Format a cycle path as `a → b → a`. Bounded: a path that does not fit
+    /// `buf` is cut at the buffer; the caller sizes `buf` so an ordinary chain
+    /// plus its message stays under `Diag`'s 512-byte format buffer.
+    fn formatCycle(names: []const []const u8, buf: []u8) []const u8 {
+        var w: std.Io.Writer = .fixed(buf);
+        for (names, 0..) |name, i| {
+            if (i > 0) w.writeAll(" → ") catch break;
+            w.writeAll(name) catch break;
+        }
+        return w.buffered();
+    }
+
+    /// The whole-declaration fragment cycle check, before any root assembles.
+    ///
+    /// The semantic unit is the DECLARED graph (VGPU-11 ruling §3): an unreached
+    /// cycle is invalid too, because validity must not depend on which other
+    /// root happens to import the document. A cycle a root DOES reach stays
+    /// assembly's refusal — same message, same root `:imports` location — so
+    /// this pass seeds reachability from every root and ignores a rooted cycle.
+    ///
+    /// A newly found unreached cycle is located at the closing fragment's own
+    /// `:imports` entry, through the Reader that owns that node (it may be an
+    /// imported document), and says explicitly that no root reaches it.
+    fn checkFragmentCycles(self: *Emitter) Error!void {
+        if (self.frags.len() == 0) return;
+
+        var root_imports: std.ArrayList([]const u8) = .empty;
+        defer root_imports.deinit(self.gpa);
+        try self.collectRootImports(&root_imports);
+
+        var cycle: fragments.GraphCycle = .{};
+        fragments.refuseUnreachedCycles(self.gpa, &self.frags, root_imports.items, &cycle) catch |e| switch (e) {
+            error.OutOfMemory => return error.OutOfMemory,
+            error.ImportCycle => {
+                std.debug.assert(cycle.len >= 2);
+                std.debug.assert(cycle.closer < self.frag_forms.items.len);
+                const closer = self.frag_forms.items[cycle.closer];
+                var chain_buf: [256]u8 = undefined;
+                const chain = formatCycle(cycle.slice(), &chain_buf);
+                if (closer.reader.vectorNodes(closer.idx, "imports")) |elems| {
+                    if (cycle.edge < elems.len) {
+                        self.diagnose(
+                            .sjon,
+                            self.locate(closer.reader, elems[cycle.edge]),
+                            "",
+                            "the import graph has a cycle: {s} — this cycle is unreachable: no shader root imports it, so it contributes nothing to any module, but a declared fragment graph must still be acyclic",
+                            .{chain},
+                        );
+                        return error.ValidationError;
+                    }
+                }
+                // A package fragment has no SJON `:imports` node: its edges are
+                // manifest data. The introducing form is the best location, and
+                // the chain still names the cycle.
+                self.diagnoseCode(
+                    "fragment_cycle",
+                    .sjon,
+                    self.locate(closer.reader, closer.idx),
+                    "",
+                    "the import graph has a cycle: {s} — this cycle is unreachable: no shader root imports it, and a declared package fragment graph must still be acyclic",
+                    .{chain},
+                );
+                return error.ValidationError;
+            },
+            else => unreachable, // refuseUnreachedCycles has no other refusal
+        };
+    }
+
+    /// Every root's `:imports` names, source and lowered, concatenated. Roots
+    /// are `(shader-module …)` forms (a `(pass …)` lowering emits one); a name
+    /// that resolves to no fragment is ignored by the cycle check, which leaves
+    /// that finding to SJON/assembly.
+    fn collectRootImports(self: *Emitter, out: *std.ArrayList([]const u8)) Error!void {
+        std.debug.assert(out.items.len == 0);
+        for (self.forms.items) |ref| {
+            if (!std.mem.eql(u8, ref.reader.head(ref.idx), "shader-module")) continue;
+            try self.appendRootImports(ref.reader, ref.idx, out);
+        }
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            for (lt.root) |idx| {
+                if (lt.tagOf(idx) != .form) continue;
+                if (!std.mem.eql(u8, self.low.head(idx), "shader-module")) continue;
+                try self.appendRootImports(&self.low, idx, out);
+            }
+        }
+    }
+
+    fn appendRootImports(self: *Emitter, r: *const Reader, form: NodeIndex, out: *std.ArrayList([]const u8)) Error!void {
+        const elems = r.vectorNodes(form, "imports") orelse return;
+        for (elems) |e| {
+            const name = r.elemSymbol(e) orelse continue; // schema-bound, total
+            out.append(self.gpa, name) catch return error.OutOfMemory;
+        }
     }
 
     /// R4, and the half of R12 that does not need to know who imports it.
@@ -6599,12 +8318,8 @@ pub const Emitter = struct {
             error.OutOfMemory => return error.OutOfMemory,
             error.ImportCycle => {
                 var buf: [512]u8 = undefined;
-                var w: std.Io.Writer = .fixed(&buf);
-                for (cycle.slice(), 0..) |n, i| {
-                    if (i > 0) w.writeAll(" → ") catch break;
-                    w.writeAll(n) catch break;
-                }
-                self.diagnose(.sjon, self.locate(r, r.authorNode(form, "imports") orelse form), "", "the import graph has a cycle: {s}", .{w.buffered()});
+                const chain = formatCycle(cycle.slice(), &buf);
+                self.diagnose(.sjon, self.locate(r, r.authorNode(form, "imports") orelse form), "", "the import graph has a cycle: {s}", .{chain});
                 return error.ValidationError;
             },
             error.UnknownFragment => {
@@ -6624,6 +8339,12 @@ pub const Emitter = struct {
         // assembly has to be freed on the way out — the caller only owns it
         // once this function returns it.
         errdefer a.deinit(self.gpa);
+
+        // VGPU-11 v1 conflict rule 3: one package NAME may reach one assembled
+        // shader root at one version only. The same triple/alias is one
+        // instance and is fine; a second version is refused with both
+        // identities. Separate roots may legitimately use different versions.
+        try self.refuseDuplicatePackageVersions(r, form, name, a);
 
         // A LOWERED shader module is one a hook emitted, and `pngine/pass-v1`
         // is the only hook that emits shader modules — which is what makes R12
@@ -6645,7 +8366,137 @@ pub const Emitter = struct {
                 return error.ValidationError;
             }
         }
+
+        // VGPU-13: composition hygiene, AFTER the graph/hole/binding checks and
+        // BEFORE feature collection, math-constant substitution and validation.
+        // A proven-private collision is renamed here; every other collision is
+        // refused with both origins before wgslender can blame whichever
+        // declaration happened to assemble second.
+        try self.applyHygiene(&a, imports);
         return a;
+    }
+
+    /// VGPU-13 composition hygiene: give each assembled part to the policy in
+    /// `hygiene.zig` and either replace the assembled text with the renamed
+    /// text or report the first unproven collision with both origins.
+    ///
+    /// Parts are recovered from the assembler's line rows, so the byte ranges
+    /// are exactly the slices wgslender would have seen. Hoist rows are the
+    /// copied directive block, not author text, and are skipped. Identifier
+    /// edits do not contain newlines, so the line table stays valid for every
+    /// later diagnostic; only columns after an edit on the same line move, and
+    /// those errors are validated on the transformed text.
+    fn applyHygiene(
+        self: *Emitter,
+        a: *fragments.Assembled,
+        root_imports: []const []const u8,
+    ) Error!void {
+        if (a.rows.len == 0) return; // the no-imports fast path
+
+        // line_start[n] is the byte offset where 1-based line n+1 starts.
+        var line_start = std.ArrayList(usize).empty;
+        defer line_start.deinit(self.gpa);
+        line_start.append(self.gpa, 0) catch return error.OutOfMemory;
+        for (a.text, 0..) |c, i| {
+            if (c == '\n' and i + 1 < a.text.len) line_start.append(self.gpa, i + 1) catch return error.OutOfMemory;
+        }
+
+        var parts = std.ArrayList(hygiene.Part).empty;
+        defer parts.deinit(self.gpa);
+        for (a.rows) |row| {
+            if (row.hoisted) continue; // the copied directive block
+            const first: usize = row.first_line - 1;
+            const after: usize = first + row.line_count;
+            if (first >= line_start.items.len) return;
+            const start = line_start.items[first];
+            const end = if (after < line_start.items.len) line_start.items[after] else a.text.len;
+            if (end < start or end > a.text.len) return;
+
+            var part = hygiene.Part{
+                .name = row.name,
+                .origin = row.origin,
+                .text = a.text[start..end],
+                .start = start,
+                .is_root = row.is_root,
+            };
+            if (row.is_root) {
+                part.imports = root_imports;
+            } else if (self.frags.find(row.name)) |f| {
+                part.imports = f.imports;
+                part.requires = f.requires;
+                if (f.pkg_instance != packages.no_instance) {
+                    const inst = self.package_registry.instance(f.pkg_instance);
+                    part.package = .{ .name = inst.name, .version = inst.version, .integrity = inst.integrity };
+                }
+            }
+            parts.append(self.gpa, part) catch return error.OutOfMemory;
+        }
+        if (parts.items.len < 2) return;
+
+        const outcome = hygiene.apply(self.gpa, a.text, parts.items) catch return error.OutOfMemory;
+        switch (outcome) {
+            .unchanged => {},
+            .hygienic => |text| {
+                if (a.owned) self.gpa.free(@constCast(a.text));
+                a.text = text;
+                a.owned = true;
+            },
+            .refused => |refusal| {
+                defer self.gpa.free(refusal.message);
+                const part = parts.items[refusal.part];
+                const loc: ?Diag.Located = if (part.origin.isFile())
+                    null
+                else
+                    .{ .line = refusal.line, .col = refusal.col };
+                self.diagnose(.wgsl, loc, part.name, "{s}", .{refusal.message});
+                return error.ValidationError;
+            },
+        }
+    }
+
+    /// VGPU-11 v1 duplicate-version refusal, per assembled root. Rows are the
+    /// fragments actually assembled (post-order), so a package instance only
+    /// counts when this root really reaches it.
+    fn refuseDuplicatePackageVersions(
+        self: *Emitter,
+        r: *const Reader,
+        form: NodeIndex,
+        name: []const u8,
+        a: fragments.Assembled,
+    ) Error!void {
+        const Seen = struct { instance: u32, row_name: []const u8 };
+        var seen: [packages.MAX_INSTANCES]Seen = undefined;
+        var seen_len: u32 = 0;
+        for (a.rows) |row| {
+            const f = self.frags.find(row.name) orelse continue;
+            if (f.pkg_instance == packages.no_instance) continue;
+            const inst = self.package_registry.instance(f.pkg_instance);
+            var already = false;
+            for (seen[0..seen_len]) |s| {
+                if (s.instance == f.pkg_instance) {
+                    already = true;
+                    break;
+                }
+                const other = self.package_registry.instance(s.instance);
+                if (!std.mem.eql(u8, other.name, inst.name)) continue;
+                self.diagnoseCode(
+                    "duplicate_version",
+                    .sjon,
+                    self.locate(r, r.authorNode(form, "imports") orelse form),
+                    "",
+                    "package '{s}' reaches shader module '{s}' at both {s} ({s}, via fragment '{s}') and {s} ({s}, via fragment '{s}') — v1 refuses two versions of one package in one assembled shader root; separate roots may use different versions",
+                    .{ inst.name, name, other.version, other.integrity, s.row_name, inst.version, inst.integrity, row.name },
+                );
+                return error.ValidationError;
+            }
+            if (already) continue;
+            if (seen_len == seen.len) {
+                self.diagnose(.sjon, self.locate(r, form), "", "shader module '{s}' reaches more than {d} package instances", .{ name, seen.len });
+                return error.ValidationError;
+            }
+            seen[seen_len] = .{ .instance = f.pkg_instance, .row_name = row.name };
+            seen_len += 1;
+        }
     }
 
     /// R12: a fragment imported by a `(pass …)` declares no resource binding.
@@ -6678,7 +8529,7 @@ pub const Emitter = struct {
     fn warnUnimportedFragments(self: *Emitter) void {
         if (!self.lint_shaders) return;
         for (self.frags.items.items) |f| {
-            if (f.imported) continue;
+            if (f.imported or f.internal) continue;
             self.diagnoseWarn(.wgsl, null, f.name, "fragment '{s}' is never imported — it contributes nothing to any shader module", .{f.name});
         }
     }
@@ -6731,8 +8582,10 @@ pub const Emitter = struct {
 
         var a = fragments.assemble(self.gpa, &self.frags, f.name, f.origin, f.text, f.imports, null) catch |e| switch (e) {
             error.OutOfMemory => return error.OutOfMemory,
-            // A cycle or a dangling import is refused where a ROOT assembles
-            // this fragment; one no root reaches is R6's finding, not this one.
+            // A cycle is already refused before this: `checkFragmentCycles`
+            // owns one no root reaches, and a root's assembly owns one it does
+            // reach. A dangling import is SJON's/assembly's finding. This is a
+            // lint-only signature check, so it must not report either again.
             error.ImportCycle, error.UnknownFragment, error.TooDeep => return,
         };
         defer a.deinit(self.gpa);
@@ -6968,8 +8821,12 @@ pub const Emitter = struct {
         }
         self.wanted_files.append(self.gpa, path) catch return error.OutOfMemory;
 
-        const bytes = self.readFile(path, MAX_DATA_FILE_BYTES) catch |e| {
+        const bytes = self.readFile(path, MAX_DATA_FILE_BYTES, null) catch |e| {
             if (e == error.OutOfMemory) return error.OutOfMemory;
+            // Remembered for VGPU-09's one-time upload check: a queue in
+            // `:init` must name an asset whose bytes the compiler already has,
+            // and this is the one pass that tried to read them.
+            self.unreadable_files.append(self.gpa, path) catch return error.OutOfMemory;
             if (self.needs) |n| n.add(path, e);
             return;
         };
@@ -9518,6 +11375,17 @@ pub const Emitter = struct {
         }
         const frame_id = self.next_frame_id;
         self.next_frame_id += 1;
+        // More than one `(frame …)` is the fact the static writers cannot
+        // represent: both run the whole payload once through `execute_all`, so
+        // the capture holds every frame back to back but replays one recorded
+        // stream and cannot select a frame at run time. The general executor
+        // runs and selects every frame. A one-frame document stays on the
+        // single-frame row.
+        if (self.next_frame_id > 1) self.noteSelectionFact(.frame_structure_multi);
+        // Synthetic once-passes for `:init` queues are DEFINED before the first
+        // define_frame: their bodies are queue actions replayed by
+        // exec_pass_once, so they belong to the init region by construction.
+        try self.prepareOnceInitPasses();
         const name_id = self.builder.internString(self.gpa, name) catch return error.OutOfMemory;
         const em = self.builder.getEmitter();
         em.defineFrame(self.gpa, frame_id, name_id.toInt()) catch return error.OutOfMemory;
@@ -9534,62 +11402,913 @@ pub const Emitter = struct {
     // Shared helpers
     // ----------------------------------------------------------------------
 
-    /// Emit the frame's one-shot `:init` steps, refusing a repeat and warning
-    /// about a pass that is also performed every frame.
-    ///
-    /// The asymmetry with `:perform` is the reason this list gets its own walk.
-    /// A repeated `:perform` step RUNS again — webgpu_bitonic_sort names
-    /// `passDisp2` twelve times because the sort needs each one — so repetition
-    /// there is meaning, not a mistake. A repeated `:init` entry cannot run
-    /// again: `exec_pass_once` is once per loaded payload, keyed per pass id
-    /// (abi.md §7 clause 9, §347). Emitting the dead second op is the LEAK-11-A
-    /// defect in another slot — a document asking for two runs quietly getting
-    /// one — so it is refused with the count, not deduped in silence.
-    fn emitFrameInit(self: *Emitter, r: *const Reader, form: NodeIndex, frame: []const u8) Error!void {
-        const steps = r.vectorNodes(form, "init") orelse return;
-        const em = self.builder.getEmitter();
-
-        // Bounded by the schema's `:max-len` on compute-pass-ref-list, and
-        // re-checked here rather than asserted: this runs in the editor's
-        // ReleaseSmall build, where an assert is compiled out and the overrun is
-        // silent (the LEAK-11-B lesson — input is not an invariant).
-        var seen: [MAX_FRAME_STEPS]u16 = undefined;
-        var seen_len: usize = 0;
-
-        for (steps) |s| {
-            const sname = r.elemSymbol(s) orelse continue;
-            const pid = self.tables.passes.get(sname) orelse continue;
-            if (seen_len == seen.len) {
-                self.diagnose(.sjon, self.locate(r, form), "", "frame '{s}': ':init' lists more than {d} steps", .{ frame, MAX_FRAME_STEPS });
-                return error.ValidationError;
-            }
-            for (seen[0..seen_len]) |prev| {
-                if (prev != pid) continue;
-                self.diagnose(.sjon, self.locate(r, form), "", "frame '{s}': ':init' names '{s}' more than once, but a one-shot pass runs once per loaded payload — the repeat can never run", .{ frame, sname });
-                return error.ValidationError;
-            }
-            seen[seen_len] = pid;
-            seen_len += 1;
-            em.execPassOnce(self.gpa, pid) catch return error.OutOfMemory;
-            self.warnIfAlsoPerformed(r, form, frame, sname, pid);
+    /// Collect the form-side facts VGPU-09's one-time validation joins. Runs
+    /// before any phase so a refusal is reported before an opcode is written;
+    /// ids are irrelevant here (names are one namespace and already resolved
+    /// by SJON's cross-refs).
+    fn collectOnceInitCtx(self: *Emitter, ctx: *OnceInitCtx) Error!void {
+        try self.collectOnceInitCtxTree(&self.src, self.result.data_forest, ctx);
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            try self.collectOnceInitCtxTree(&self.low, lt.root, ctx);
         }
-        std.debug.assert(seen_len <= steps.len);
     }
 
-    /// Warn when a `:init` pass is also a `:perform` step. Both lists are then
-    /// honoured exactly as written — the pass runs once as an init AND once per
-    /// frame, so it runs twice on the first frame — which is defined behaviour,
-    /// just almost certainly not what "one-shot" meant. That is the line: refuse
-    /// what pngine cannot do, warn about what it can do but you likely did not
-    /// mean.
-    fn warnIfAlsoPerformed(self: *Emitter, r: *const Reader, form: NodeIndex, frame: []const u8, sname: []const u8, pid: u16) void {
-        const performs = r.vectorNodes(form, "perform") orelse return;
-        for (performs) |p| {
-            const pname = r.elemSymbol(p) orelse continue;
-            const other = self.tables.passes.get(pname) orelse continue;
-            if (other != pid) continue;
-            self.diagnoseWarn(.sjon, self.locate(r, form), "", "frame '{s}': '{s}' runs as a one-shot :init AND every frame via :perform, so it runs twice on the first frame", .{ frame, sname });
-            return;
+    fn collectOnceInitCtxTree(self: *Emitter, r: *const Reader, nodes: []const NodeIndex, ctx: *OnceInitCtx) Error!void {
+        for (nodes) |idx| {
+            if (r.tree.tagOf(idx) != .form) continue;
+            const head = r.head(idx);
+            const name = r.symbol(idx, "name") orelse continue;
+            if (std.mem.eql(u8, head, "render-pass")) {
+                try ctx.render_passes.put(self.gpa, name, .{ .reader = r, .idx = idx });
+                try ctx.passes.put(self.gpa, name, {});
+            } else if (std.mem.eql(u8, head, "compute-pass")) {
+                try ctx.passes.put(self.gpa, name, {});
+                try ctx.compute_passes.put(self.gpa, name, .{ .reader = r, .idx = idx });
+            } else if (std.mem.eql(u8, head, "bind-group")) {
+                try ctx.bind_groups.put(self.gpa, name, .{ .reader = r, .idx = idx });
+            } else if (std.mem.eql(u8, head, "bind-group-layout")) {
+                try ctx.bind_group_layouts.put(self.gpa, name, .{ .reader = r, .idx = idx });
+            } else if (std.mem.eql(u8, head, "render-bundle")) {
+                try ctx.render_bundles.put(self.gpa, name, .{ .reader = r, .idx = idx });
+            } else if (std.mem.eql(u8, head, "data")) {
+                // The form's own file slot wins (the schema's exclusive group
+                // forbids a second source). Otherwise a positional child form
+                // with a schema file slot (`bytes`, `wasm-data`) supplies it.
+                if (self.onceInitSchemaFileKey("data")) |key| {
+                    if (r.string(idx, key)) |file| {
+                        try ctx.source_files.put(self.gpa, name, .{
+                            .reader = r,
+                            .node = r.authorNode(idx, key) orelse idx,
+                            .path = file,
+                            .owner = "data",
+                        });
+                    } else {
+                        for (r.children(idx)) |c| {
+                            if (r.tree.tagOf(c) != .form) continue;
+                            const child_head = r.head(c);
+                            const child_key = self.onceInitSchemaFileKey(child_head) orelse continue;
+                            const file = r.string(c, child_key) orelse continue;
+                            try ctx.source_files.put(self.gpa, name, .{
+                                .reader = r,
+                                .node = r.authorNode(c, child_key) orelse c,
+                                .path = file,
+                                .owner = child_head,
+                            });
+                            break;
+                        }
+                    }
+                }
+            } else if (std.mem.eql(u8, head, "wasm-call")) {
+                if (self.onceInitSchemaFileKey("wasm-call")) |key| {
+                    if (r.string(idx, key)) |file| {
+                        try ctx.source_files.put(self.gpa, name, .{
+                            .reader = r,
+                            .node = r.authorNode(idx, key) orelse idx,
+                            .path = file,
+                            .owner = "wasm-call",
+                        });
+                    }
+                }
+            } else if (std.mem.eql(u8, head, "image-bitmap")) {
+                if (r.symbol(idx, "data")) |data| {
+                    try ctx.bitmap_data.put(self.gpa, name, data);
+                }
+            } else if (std.mem.eql(u8, head, "texture")) {
+                if (r.symbol(idx, "size")) |size| {
+                    if (std.mem.eql(u8, size, "canvas")) try ctx.canvas_textures.put(self.gpa, name, {});
+                }
+                if (r.vectorNodes(idx, "usage")) |usage| {
+                    for (usage) |u| {
+                        const member = r.elemSymbol(u) orelse continue;
+                        if (!std.mem.eql(u8, member, "storage-binding")) continue;
+                        try ctx.storage_textures.put(self.gpa, name, {});
+                        break;
+                    }
+                }
+                if (r.authorNode(idx, "pool") != null) {
+                    try ctx.pooled_textures.put(self.gpa, name, {});
+                }
+            } else if (std.mem.eql(u8, head, "texture-view")) {
+                if (r.symbol(idx, "texture")) |tex| {
+                    try ctx.texture_views.put(self.gpa, name, tex);
+                }
+            }
+        }
+    }
+
+    /// The schema-declared non-list file key on `head`, if any. Upload-source
+    /// families are not enumerated from memory: every family comes from the
+    /// manifest's `file-path` slots, so a source form added to the schema with
+    /// a `:file` key joins the one-time probe with no emitter edit.
+    fn onceInitSchemaFileKey(self: *const Emitter, head: []const u8) ?[]const u8 {
+        var keys: [MAX_FILE_KEYS]FileKey = undefined;
+        const n = collectFileKeys(self.result.schema.plugins, &keys);
+        for (keys[0..n]) |k| {
+            if (k.list) continue;
+            if (std.mem.eql(u8, k.form, head)) return k.key;
+        }
+        return null;
+    }
+
+    /// VGPU-09: validate every frame's one-time `:init` list before any
+    /// opcode is emitted, then check every recurring list for a step that is
+    /// also one-time. Both halves are the same promise — a step named in
+    /// `:init` runs once per loaded payload — so a second lifecycle use is a
+    /// located refusal, never a warning.
+    ///
+    /// Every refusal carries its own code, the authored step's name and the
+    /// offending key; the JSON/squiggle channel gets all three.
+    fn validateOnceInit(self: *Emitter) Error!void {
+        var ctx: OnceInitCtx = .{};
+        defer ctx.deinit(self.gpa);
+        try self.collectOnceInitCtx(&ctx);
+
+        // Every init leaf in the document, by name. Names are one namespace,
+        // so a name is the step's identity for the cross-frame recurring scan.
+        var init_names: std.StringHashMapUnmanaged(void) = .empty;
+        defer init_names.deinit(self.gpa);
+
+        for (self.forms.items) |ref| {
+            if (!std.mem.eql(u8, ref.reader.head(ref.idx), "frame")) continue;
+            try self.validateOnceInitFrame(ref.reader, ref.idx, &ctx, &init_names);
+        }
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            for (lt.root) |idx| {
+                if (lt.tagOf(idx) != .form) continue;
+                if (!std.mem.eql(u8, self.low.head(idx), "frame")) continue;
+                try self.validateOnceInitFrame(&self.low, idx, &ctx, &init_names);
+            }
+        }
+
+        // A one-time step may not also run from :before/:perform — directly,
+        // through a group, or (worse) under a guard. The scan covers the whole
+        // document, so a pass shared by two frames' :init stays legal while a
+        // pass that frame B performs is refused.
+        for (self.forms.items) |ref| {
+            if (!std.mem.eql(u8, ref.reader.head(ref.idx), "frame")) continue;
+            try self.checkOnceInitRecurring(ref.reader, ref.idx, &init_names);
+        }
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            for (lt.root) |idx| {
+                if (lt.tagOf(idx) != .form) continue;
+                if (!std.mem.eql(u8, self.low.head(idx), "frame")) continue;
+                try self.checkOnceInitRecurring(&self.low, idx, &init_names);
+            }
+        }
+    }
+
+    /// Expand one frame's `:init` through named groups, validate every leaf,
+    /// and remember the flattened order for emission.
+    fn validateOnceInitFrame(
+        self: *Emitter,
+        r: *const Reader,
+        form: NodeIndex,
+        ctx: *const OnceInitCtx,
+        init_names: *std.StringHashMapUnmanaged(void),
+    ) Error!void {
+        std.debug.assert(r.tree.tagOf(form) == .form); // pre: a frame form
+        const frame = r.symbol(form, "name") orelse return;
+        const root = r.vectorNodes(form, "init") orelse return;
+        if (root.len == 0 or self.once_init_leaves.contains(frame)) return;
+
+        var stack: std.ArrayList(OnceInitExpFrame) = .empty;
+        defer stack.deinit(self.gpa);
+        try stack.append(self.gpa, .{ .r = r, .steps = root });
+
+        var leaves: std.ArrayList(OnceInitLeaf) = .empty;
+        defer leaves.deinit(self.gpa);
+        var seen: std.StringHashMapUnmanaged([]const u8) = .empty;
+        defer seen.deinit(self.gpa);
+
+        // The walk budget below is AUTHOR-REACHABLE: the authored caps alone
+        // (2,048 root entries, 2,048 flattened leaves, eight group levels) do
+        // not bound the number of worklist iterations, because a group may be
+        // named many times and costs a visit plus a pop each time. Keep the
+        // last step walked so the exhaustion refusal names a real step and key.
+        var last_node: NodeIndex = form;
+        // The node and the reader that owns it travel together: a group frame
+        // may read a DIFFERENT tree than the frame that named the group (a
+        // lowered graph group is `self.low`), and `locate` resolves the node
+        // against the reader's tree.
+        var last_reader: *const Reader = r;
+        var last_name: []const u8 = frame;
+        var last_key: []const u8 = ":init";
+
+        for (0..MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2) |_| {
+            const top = &stack.items[stack.items.len - 1];
+            if (top.at == top.steps.len) {
+                _ = stack.pop();
+                if (stack.items.len == 0) break;
+                continue;
+            }
+            const node = top.steps[top.at];
+            const sr = top.r;
+            top.at += 1;
+            const sname = sr.elemSymbol(node) orelse continue;
+            const via: []const u8 = if (top.group == null) sname else top.via;
+            last_node = node;
+            last_reader = sr;
+            last_name = sname;
+            last_key = if (top.group == null) ":init" else ":perform";
+
+            if (try self.onceInitStepKind(ctx, sname)) |kind| {
+                try self.addOnceInitLeaf(&leaves, &seen, frame, sname, kind, via, sr, node, init_names);
+                if (leaves.items.len > MAX_FRAME_STEPS) {
+                    self.diagnoseCode("once_init_too_many", .sjon, self.locate(sr, node), "", "frame '{s}': one-time step '{s}' takes ':init' past {d} steps (reached through {s}) — the 64 KB command buffer cannot describe them all", .{ frame, sname, MAX_FRAME_STEPS, last_key });
+                    return error.ValidationError;
+                }
+                continue;
+            }
+            try self.pushOnceInitGroup(&stack, sname, sr, node, via);
+        } else {
+            self.diagnoseCode("once_init_exhausted", .sjon, self.locate(last_reader, last_node), "", "frame '{s}': one-time step '{s}' at {s}: the ':init' expansion did not finish within the emitter's {d}-iteration walk budget — a legal fan-out of named groups can exceed it, so the budget is a refusal, not an invariant; name fewer group references, or flatten the repeated ones", .{ frame, last_name, last_key, MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2 });
+            return error.ValidationError;
+        }
+
+        if (leaves.items.len == 0) return;
+        {
+            // `toOwnedSlice` transfers the buffer; if the map insert fails the
+            // slice would otherwise be the one allocation the errdefer chain
+            // does not know about (the OOM sweep found exactly this).
+            const owned = try leaves.toOwnedSlice(self.gpa);
+            errdefer self.gpa.free(owned);
+            try self.once_init_leaves.put(self.gpa, frame, owned);
+        }
+    }
+
+    /// Resolve one `:init` symbol to a pass or queue leaf, running the leaf's
+    /// checks. Null means it is not a leaf (a group, or a name the validator
+    /// already refused); the caller then tries the group branch.
+    fn onceInitStepKind(self: *Emitter, ctx: *const OnceInitCtx, name: []const u8) Error!?OnceInitKind {
+        std.debug.assert(name.len > 0); // pre: a resolved step name
+        if (ctx.passes.contains(name)) {
+            if (ctx.render_passes.get(name)) |pref| {
+                try self.checkOnceInitRenderPass(ctx, pref.reader, pref.idx, name);
+            } else if (ctx.compute_passes.get(name)) |pref| {
+                try self.checkOnceInitPassBindings(ctx, pref.reader, pref.idx, name, "compute-pass");
+            }
+            return .pass;
+        }
+        if (self.tables.queue_actions.get(name)) |queue| {
+            try self.checkOnceInitQueue(ctx, queue.reader, queue.idx, name);
+            return .queue;
+        }
+        return null;
+    }
+
+    /// Push a named group's `:perform` list, refusing a guard, a cycle, and
+    /// the authored/physical depth bounds before the walk can loop or overrun.
+    fn pushOnceInitGroup(
+        self: *Emitter,
+        stack: *std.ArrayList(OnceInitExpFrame),
+        name: []const u8,
+        r: *const Reader,
+        node: NodeIndex,
+        via: []const u8,
+    ) Error!void {
+        std.debug.assert(name.len > 0); // pre: a resolved group name
+        const group = self.tables.step_groups.get(name) orelse return;
+        const key: []const u8 = if (stack.items.len == 1) ":init" else ":perform";
+        if (self.onceGroupGuardKey(group.ref)) |guard_key| {
+            var nbuf: [96]u8 = undefined;
+            const shown = self.authorGroupName(name, &nbuf);
+            self.diagnoseCode("once_guarded_step", .sjon, self.locate(r, node), "", "one-time group '{s}' carries {s} — a guard can run its steps zero times or many times, which contradicts one-time; remove the guard, or move the group to :before/:perform", .{ shown, guard_key });
+            return error.ValidationError;
+        }
+        // A group already on the expansion stack is the loop closing.
+        for (stack.items) |f| {
+            const gn = f.group orelse continue;
+            if (!std.mem.eql(u8, gn, name)) continue;
+            var chain: std.ArrayList(u8) = .empty;
+            defer chain.deinit(self.gpa);
+            for (stack.items) |g| {
+                const gname = g.group orelse continue;
+                if (chain.items.len != 0) chain.appendSlice(self.gpa, " → ") catch return error.OutOfMemory;
+                var cbuf: [96]u8 = undefined;
+                chain.appendSlice(self.gpa, self.authorGroupName(gname, &cbuf)) catch return error.OutOfMemory;
+            }
+            if (chain.items.len != 0) chain.appendSlice(self.gpa, " → ") catch return error.OutOfMemory;
+            var sbuf: [96]u8 = undefined;
+            chain.appendSlice(self.gpa, self.authorGroupName(name, &sbuf)) catch return error.OutOfMemory;
+            self.diagnoseCode("once_cycle", .sjon, self.locate(r, node), "", "one-time step '{s}' names its way back to itself at :perform — {s}; a group named in :init is inlined, so this chain has no expansion", .{ name, chain.items });
+            return error.ValidationError;
+        }
+        if (group.authored) {
+            var authored_levels: usize = 0;
+            for (stack.items) |f| {
+                if (f.group != null and f.authored) authored_levels += 1;
+            }
+            if (authored_levels == MAX_STEP_GROUP_DEPTH) {
+                var nbuf: [96]u8 = undefined;
+                self.diagnoseCode("once_init_too_deep", .sjon, self.locate(r, node), "", "one-time group '{s}' at {s} would nest more than {d} authored groups deep — split the chain, or lift the shared steps into the frame", .{ self.authorGroupName(name, &nbuf), key, MAX_STEP_GROUP_DEPTH });
+                return error.ValidationError;
+            }
+        }
+        if (stack.items.len == MAX_EXPANSION_DEPTH) {
+            self.diagnose(.sjon, self.locate(r, node), "", "one-time step '{s}' at {s}: the expansion stack reached the emitter's physical depth bound — an internal invariant, not a document-refusable limit", .{ name, key });
+            return error.ValidationError;
+        }
+        const inner = group.ref.reader.vectorNodes(group.ref.idx, "perform") orelse &.{};
+        try stack.append(self.gpa, .{
+            .r = group.ref.reader,
+            .steps = inner,
+            .group = name,
+            .via = via,
+            .authored = group.authored,
+        });
+    }
+
+    /// Record one resolved one-time leaf: a duplicate is refused here, before
+    /// any opcode can be emitted for either naming.
+    fn addOnceInitLeaf(
+        self: *Emitter,
+        leaves: *std.ArrayList(OnceInitLeaf),
+        seen: *std.StringHashMapUnmanaged([]const u8),
+        frame: []const u8,
+        name: []const u8,
+        kind: OnceInitKind,
+        via: []const u8,
+        r: *const Reader,
+        node: NodeIndex,
+        init_names: *std.StringHashMapUnmanaged(void),
+    ) Error!void {
+        std.debug.assert(name.len > 0); // pre: a resolved step name
+        if (seen.get(name)) |prior| {
+            self.diagnoseCode("once_duplicate_step", .sjon, self.locate(r, node), "", "one-time step '{s}' is reached twice in frame '{s}' at :init — through '{s}' and again through '{s}'; a one-time step runs once per loaded payload, so the second naming can never run", .{ name, frame, prior, via });
+            return error.ValidationError;
+        }
+        try seen.put(self.gpa, name, via);
+        try leaves.append(self.gpa, .{ .name = name, .kind = kind });
+        if (!init_names.contains(name)) try init_names.put(self.gpa, name, {});
+    }
+
+    /// A render pass named in `:init` must not write or resolve into the
+    /// canvas: `context-current-texture` is the current frame's swapchain view,
+    /// and Slice 1 has no resize contract that could re-run a one-time pass.
+    fn checkOnceInitRenderPass(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        // Attachments are not the only canvas route: a render pass can also
+        // bind a storage texture through its bind groups. The same destination
+        // rule applies (with the pooled `:ping-pong` feedback-seed exception).
+        try self.checkOnceInitPassBindings(ctx, r, form, name, "render-pass");
+        const keys = [_][]const u8{ "view", "resolve-target" };
+        var it = r.childrenWithHead(form, "color-attachment");
+        while (it.next()) |att| {
+            for (keys) |key| {
+                const view = r.symbol(att, key) orelse continue;
+                const node = r.authorNode(att, key) orelse att;
+                if (std.mem.eql(u8, view, "context-current-texture")) {
+                    self.diagnoseCode("once_canvas_target", .sjon, self.locate(r, node), "", "one-time render-pass '{s}': :{s} names context-current-texture — the canvas is redrawn every frame and cannot be filled once; target an offscreen (texture …) instead", .{ name, key });
+                    return error.ValidationError;
+                }
+                try self.checkOnceInitBoundTarget(ctx, r, node, name, key, view);
+            }
+        }
+        if (r.child(form, "depth-stencil-attachment")) |da| {
+            if (r.symbol(da, "view")) |view| {
+                const node = r.authorNode(da, "view") orelse da;
+                if (std.mem.eql(u8, view, "context-current-texture")) {
+                    self.diagnoseCode("once_canvas_target", .sjon, self.locate(r, node), "", "one-time render-pass '{s}': :view names context-current-texture — a depth/stencil attachment is never the canvas", .{name});
+                    return error.ValidationError;
+                }
+                try self.checkOnceInitBoundTarget(ctx, r, node, name, "view", view);
+            }
+        }
+    }
+
+    /// A pass has no attachment-only story for storage textures: a texture it
+    /// writes can arrive through a bind group (render and compute passes both).
+    /// A canvas-sized storage texture there is recreated on resize, so a
+    /// one-time write would be stale after the first resize. Only a binding
+    /// that can write is refused: `storage-binding` usage, or an explicit
+    /// bind-group-layout entry that declares `(storage-texture …)`. A pooled
+    /// target bound with `:ping-pong` is the documented feedback seed.
+    fn checkOnceInitPassBindings(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8, kind: []const u8) Error!void {
+        try self.checkOnceInitBindGroupRefs(ctx, r, form, name, kind, null);
+        // A render pass's `:execute-bundles` is a SECOND binding route: the
+        // bundle records its own `:bind-groups`, and a pass that only replays
+        // bundles carries none of its own. Traverse each replayed bundle and
+        // apply the identical rule, or a canvas-sized storage destination
+        // escapes `once_canvas_bound` through the accepted bundle path.
+        if (!std.mem.eql(u8, kind, "render-pass")) return;
+        const bundles = r.vectorNodes(form, "execute-bundles") orelse return;
+        for (bundles) |b| {
+            const bname = r.elemSymbol(b) orelse continue;
+            const bundle = ctx.render_bundles.get(bname) orelse continue;
+            try self.checkOnceInitBindGroupRefs(ctx, bundle.reader, bundle.idx, name, "render-bundle", bname);
+        }
+    }
+
+    /// The shared bind-group walk: `form` owns the `:bind-groups` list; `name`
+    /// is the authored `:init` step the message must name; `kind` says which
+    /// form carries the list; `bundle` names the render bundle when the list
+    /// belongs to one (so the author sees the second hop).
+    fn checkOnceInitBindGroupRefs(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8, kind: []const u8, bundle: ?[]const u8) Error!void {
+        const groups = r.vectorNodes(form, "bind-groups") orelse return;
+        for (groups) |g| {
+            const gname = r.elemSymbol(g) orelse continue;
+            const group = ctx.bind_groups.get(gname) orelse continue;
+            var it = group.reader.childrenWithHead(group.idx, "entry");
+            while (it.next()) |entry| {
+                const binding: u32 = @intFromFloat(group.reader.number(entry, "binding") orelse 0);
+                const keys = [_][]const u8{ "texture", "texture-view" };
+                for (keys) |key| {
+                    const target = group.reader.symbol(entry, key) orelse continue;
+                    if (!self.onceInitIsCanvasBound(ctx, target)) continue;
+                    if (!self.onceInitIsStorageBound(ctx, target) and
+                        !self.onceInitStorageLayoutEntry(ctx, group, binding)) continue;
+                    // A pooled target bound with `:ping-pong` is a feedback
+                    // seed: the plan's long-tail supports pools touched by
+                    // init, and `pass :init` lowers to exactly this shape.
+                    if (group.reader.authorNode(entry, "ping-pong") != null and
+                        self.onceInitIsPooled(ctx, target)) continue;
+                    const node = group.reader.authorNode(entry, key) orelse entry;
+                    if (bundle) |bname| {
+                        if (ctx.texture_views.get(target)) |texture| {
+                            self.diagnoseCode("once_canvas_bound", .sjon, self.locate(group.reader, node), "", "one-time render-pass '{s}': render-bundle '{s}' binding {d} :{s} '{s}' (texture '{s}') is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write through the bundle would be stale after the first resize; use a fixed size, or keep the step recurring", .{ name, bname, binding, key, target, texture });
+                        } else {
+                            self.diagnoseCode("once_canvas_bound", .sjon, self.locate(group.reader, node), "", "one-time render-pass '{s}': render-bundle '{s}' binding {d} :{s} '{s}' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write through the bundle would be stale after the first resize; use a fixed size, or keep the step recurring", .{ name, bname, binding, key, target });
+                        }
+                    } else if (ctx.texture_views.get(target)) |texture| {
+                        self.diagnoseCode("once_canvas_bound", .sjon, self.locate(group.reader, node), "", "one-time {s} '{s}': binding {d} :{s} '{s}' (texture '{s}') is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring", .{ kind, name, binding, key, target, texture });
+                    } else {
+                        self.diagnoseCode("once_canvas_bound", .sjon, self.locate(group.reader, node), "", "one-time {s} '{s}': binding {d} :{s} '{s}' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring", .{ kind, name, binding, key, target });
+                    }
+                    return error.ValidationError;
+                }
+            }
+        }
+    }
+
+    /// Does the group's explicit `(bind-group-layout …)` declare a
+    /// `(storage-texture …)` at `binding`? A pipeline `:layout`'s auto layout
+    /// is not introspected here; the texture's `storage-binding` usage is the
+    /// fallback signal for that arm.
+    fn onceInitStorageLayoutEntry(self: *const Emitter, ctx: *const OnceInitCtx, group: FormRef, binding: u32) bool {
+        _ = self;
+        const layout_name = group.reader.symbol(group.idx, "layout") orelse return false;
+        const layout = ctx.bind_group_layouts.get(layout_name) orelse return false;
+        var it = layout.reader.childrenWithHead(layout.idx, "entry");
+        while (it.next()) |entry| {
+            const b: u32 = @intFromFloat(layout.reader.number(entry, "binding") orelse 0);
+            if (b != binding) continue;
+            return layout.reader.child(entry, "storage-texture") != null;
+        }
+        return false;
+    }
+
+    /// A target whose texture tracks the canvas (`:size canvas`) is rebuilt on
+    /// resize, so a pass that fills it once would be stale after the first
+    /// resize. Slice 1 refuses it like the canvas itself. A `(texture-view …)`
+    /// is followed to its source texture.
+    fn checkOnceInitBoundTarget(
+        self: *Emitter,
+        ctx: *const OnceInitCtx,
+        r: *const Reader,
+        node: NodeIndex,
+        step: []const u8,
+        key: []const u8,
+        target: []const u8,
+    ) Error!void {
+        if (!self.onceInitIsCanvasBound(ctx, target)) return;
+        self.diagnoseCode("once_canvas_bound", .sjon, self.locate(r, node), "", "one-time step '{s}': :{s} '{s}' is canvas-sized (:size canvas) — the runtime recreates it on resize, so a one-time write into it would be stale after the first resize; use a fixed size, or keep the step recurring", .{ step, key, target });
+        return error.ValidationError;
+    }
+
+    fn onceInitIsCanvasBound(self: *const Emitter, ctx: *const OnceInitCtx, name: []const u8) bool {
+        _ = self;
+        if (ctx.canvas_textures.contains(name)) return true;
+        if (ctx.texture_views.get(name)) |tex| return ctx.canvas_textures.contains(tex);
+        return false;
+    }
+
+    /// The writable counterpart of `onceInitIsCanvasBound`: a storage-binding
+    /// texture, or a view whose source texture is one.
+    fn onceInitIsStorageBound(self: *const Emitter, ctx: *const OnceInitCtx, name: []const u8) bool {
+        _ = self;
+        if (ctx.storage_textures.contains(name)) return true;
+        if (ctx.texture_views.get(name)) |tex| return ctx.storage_textures.contains(tex);
+        return false;
+    }
+
+    /// Is the bound texture (or the view's source texture) pooled?
+    fn onceInitIsPooled(self: *const Emitter, ctx: *const OnceInitCtx, name: []const u8) bool {
+        _ = self;
+        if (ctx.pooled_textures.contains(name)) return true;
+        if (ctx.texture_views.get(name)) |tex| return ctx.pooled_textures.contains(tex);
+        return false;
+    }
+
+    /// Every refusal a queue named in `:init` can earn, before its actions are
+    /// lowered into the synthetic once-pass: canvas endpoints, an asset the
+    /// compiler could not read, and the generated pass name.
+    fn checkOnceInitQueue(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        try self.checkOnceInitQueueCanvas(ctx, r, form, name);
+        try self.checkOnceInitQueueRuntimeInputs(ctx, r, form, name);
+        try self.checkOnceInitQueueAssets(ctx, r, form, name);
+        try self.checkOnceInitQueueName(r, form, name);
+    }
+
+    /// A one-time queue may not write a runtime-provided input source.
+    ///
+    /// `pngine-inputs`, `scene-time-inputs`, `pngine-frame-inputs` and
+    /// `pointer-inputs` are per-frame by nature: the player rewrites the window
+    /// every frame with time, canvas size, a frame counter or pointer state.
+    /// The queue lowering would put `write_time_uniform` / `write_pointer_uniform`
+    /// inside the synthetic once-pass, where the shipping executor's
+    /// `executePassBody` only SKIPS the operands (executeOpcode returns them
+    /// unexecuted) while the reference dispatcher executes the write — the two
+    /// runtimes would diverge, and only the reference-only tests would see the
+    /// write. Refusing the source keeps that lowering unreachable: a one-time
+    /// write of a value the runtime is about to overwrite would freeze the first
+    /// frame's window forever, so the honest answer is a located refusal.
+    ///
+    /// `control-inputs` is deliberately NOT here: it lowers to `write_controls`,
+    /// which `executePassBody` routes to the core handler and executes, so a
+    /// one-time controls write is supported by both runtimes.
+    fn checkOnceInitQueueRuntimeInputs(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        _ = ctx;
+        for (r.children(form)) |c| {
+            if (r.tree.tagOf(c) != .form) continue;
+            if (!std.mem.eql(u8, r.head(c), "write-buffer")) continue;
+            const data = r.symbol(c, "data") orelse continue;
+            const source = values.mapDataSource(data) orelse continue;
+            const window = switch (source) {
+                .time_uniform => "time/canvas",
+                .pointer_uniform => "pointer",
+            };
+            const node = r.authorNode(c, "data") orelse c;
+            self.diagnoseCode("once_runtime_inputs", .sjon, self.locate(r, node), "", "one-time queue '{s}': :data '{s}' is a runtime-provided {s} window the player rewrites every frame — a one-time write would freeze a value the runtime is about to overwrite; name the step in :before/:perform instead", .{ name, data, window });
+            return error.ValidationError;
+        }
+    }
+
+    /// A one-time queue action may not target, or copy from, the canvas. The
+    /// recurring checks already refuse a canvas write-texture/copy destination;
+    /// this one runs earlier so the diagnostic names the one-time reason and
+    /// covers a canvas SOURCE copy too (Slice 1 has no canvas-resize contract).
+    fn checkOnceInitQueueCanvas(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        for (r.children(form)) |c| {
+            if (r.tree.tagOf(c) != .form) continue;
+            const head = r.head(c);
+            if (std.mem.eql(u8, head, "write-texture")) {
+                if (r.symbol(c, "texture")) |tex| {
+                    const node = r.authorNode(c, "texture") orelse c;
+                    if (std.mem.eql(u8, tex, "context-current-texture")) {
+                        self.diagnoseCode("once_canvas_target", .sjon, self.locate(r, node), "", "one-time queue '{s}': :texture names context-current-texture — the canvas is per-frame; write into a declared (texture …) instead", .{name});
+                        return error.ValidationError;
+                    }
+                    try self.checkOnceInitBoundTarget(ctx, r, node, name, "texture", tex);
+                }
+                continue;
+            }
+            if (std.mem.eql(u8, head, "copy-external-image-to-texture")) {
+                try self.checkOnceInitCanvasEndpoint(ctx, r, c, name, "destination", "texture");
+                continue;
+            }
+            if (std.mem.eql(u8, head, "copy-texture-to-buffer")) {
+                try self.checkOnceInitCanvasEndpoint(ctx, r, c, name, "source", "texture");
+            } else if (std.mem.eql(u8, head, "copy-buffer-to-texture")) {
+                try self.checkOnceInitCanvasEndpoint(ctx, r, c, name, "destination", "texture");
+            } else if (std.mem.eql(u8, head, "copy-texture-to-texture")) {
+                try self.checkOnceInitCanvasEndpoint(ctx, r, c, name, "source", "texture");
+                try self.checkOnceInitCanvasEndpoint(ctx, r, c, name, "destination", "texture");
+            }
+        }
+    }
+
+    /// The shared copy-endpoint half of `checkOnceInitQueueCanvas`: a nested
+    /// `(source :texture …)` / `(destination :texture …)` naming the canvas is
+    /// refused at its `:key`.
+    fn checkOnceInitCanvasEndpoint(
+        self: *Emitter,
+        ctx: *const OnceInitCtx,
+        r: *const Reader,
+        action: NodeIndex,
+        step: []const u8,
+        endpoint: []const u8,
+        key: []const u8,
+    ) Error!void {
+        const end = r.child(action, endpoint) orelse return;
+        const value = r.symbol(end, key) orelse return;
+        const node = r.authorNode(end, key) orelse end;
+        if (std.mem.eql(u8, value, "context-current-texture")) {
+            self.diagnoseCode("once_canvas_target", .sjon, self.locate(r, node), "", "one-time queue '{s}': :{s} :{s} names context-current-texture — a canvas copy cannot run once per load; Slice 1 refuses it until resize semantics exist", .{ step, endpoint, key });
+            return error.ValidationError;
+        }
+        try self.checkOnceInitBoundTarget(ctx, r, node, step, key, value);
+    }
+
+    /// A one-time upload's source must be readable at compile time. The file
+    /// pass already tried every schema file slot; this names the QUEUE that
+    /// consumes the unreadable bytes, which is the step the author edits. Every
+    /// accepted source family is in `ctx.source_files` — a direct
+    /// `(data :file …)`, a positional `(bytes :file …)`, a positional
+    /// `(wasm-data :file …)`, or a `(wasm-call :file …)` — so none can fall
+    /// through to the generic file error.
+    fn checkOnceInitQueueAssets(self: *Emitter, ctx: *const OnceInitCtx, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        for (r.children(form)) |c| {
+            if (r.tree.tagOf(c) != .form) continue;
+            const head = r.head(c);
+            if (std.mem.eql(u8, head, "write-buffer") or std.mem.eql(u8, head, "write-texture")) {
+                const data = r.symbol(c, "data") orelse continue;
+                try self.checkOnceInitUploadSource(ctx, name, "data", data, null);
+                continue;
+            }
+            if (std.mem.eql(u8, head, "copy-external-image-to-texture")) {
+                const src = r.child(c, "source") orelse continue;
+                const image = r.symbol(src, "image") orelse continue;
+                const data = ctx.bitmap_data.get(image) orelse continue;
+                try self.checkOnceInitUploadSource(ctx, name, "image", data, image);
+            }
+        }
+    }
+
+    /// Refuse one upload source whose file the compiler cannot read, naming
+    /// the queue, the key that consumed it and the family that held the path.
+    fn checkOnceInitUploadSource(
+        self: *Emitter,
+        ctx: *const OnceInitCtx,
+        queue: []const u8,
+        key: []const u8,
+        source: []const u8,
+        image: ?[]const u8,
+    ) Error!void {
+        const src = ctx.source_files.get(source) orelse return;
+        if (!try self.onceInitFileUnreadable(src.path)) return;
+        const loc = self.locate(src.reader, src.node);
+        if (image) |image_name| {
+            self.diagnoseCode("once_unresolved_asset", .sjon, loc, "", "one-time upload '{s}': :image '{s}' (data '{s}') is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, image_name, source, src.owner, src.path });
+        } else {
+            self.diagnoseCode("once_unresolved_asset", .sjon, loc, "", "one-time upload '{s}': :{s} '{s}' is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, key, source, src.owner, src.path });
+        }
+        return error.ValidationError;
+    }
+
+    /// A queue lowers to a generated once-pass named `<queue>__once`. A
+    /// synthetic step must never silently replace an authored one, so the
+    /// generated name is reserved against every declared name (source and
+    /// lowered) and refused at the queue's `:name`.
+    fn checkOnceInitQueueName(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8) Error!void {
+        if (self.once_init_generated.contains(name)) return;
+        const generated = std.fmt.allocPrint(self.gpa, "{s}__once", .{name}) catch return error.OutOfMemory;
+        self.once_init_names.append(self.gpa, generated) catch {
+            self.gpa.free(generated);
+            return error.OutOfMemory;
+        };
+        if (self.onceInitNameTaken(generated)) |head| {
+            self.diagnoseCode("once_generated_name", .sjon, self.locate(r, form), "", "one-time queue '{s}': :name generates the one-shot pass '{s}', which this document already declares as a ({s} …) — rename one of the two; a synthetic step must never replace an authored one", .{ name, generated, head });
+            return error.ValidationError;
+        }
+        try self.once_init_generated.put(self.gpa, name, generated);
+    }
+
+    /// Is `name` declared by any source or lowered form? Returns its head, or
+    /// null. Includes the lowering containers (`data_forest` keeps them), so
+    /// `(select :name q__once …)` is a collision too.
+    fn onceInitNameTaken(self: *Emitter, name: []const u8) ?[]const u8 {
+        for (self.result.data_forest) |idx| {
+            if (self.result.tree.tagOf(idx) != .form) continue;
+            const other = self.src.symbol(idx, "name") orelse continue;
+            if (std.mem.eql(u8, other, name)) return self.src.head(idx);
+        }
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            for (lt.root) |idx| {
+                if (lt.tagOf(idx) != .form) continue;
+                const other = self.low.symbol(idx, "name") orelse continue;
+                if (std.mem.eql(u8, other, name)) return self.low.head(idx);
+            }
+        }
+        return null;
+    }
+
+    /// A one-time upload's file must be readable now, not when the data phase
+    /// reaches it: reading here lets the refusal name the queue. The probe
+    /// records no dependency and fills no `needs` list (the data phase's own
+    /// read is the one that owns those); it only answers yes/no.
+    fn onceInitFileUnreadable(self: *const Emitter, path: []const u8) Error!bool {
+        for (self.unreadable_files.items) |failed| {
+            if (std.mem.eql(u8, failed, path)) return true;
+        }
+        const read = if (self.resolver) |res|
+            res.read(self.gpa, path, MAX_DATA_FILE_BYTES)
+        else blk: {
+            const base = self.base_dir orelse return true;
+            const io = self.io orelse return true;
+            var fs = file_resolver.FilesystemResolver{ .base_dir = base, .io = io };
+            break :blk fs.resolver().read(self.gpa, path, MAX_DATA_FILE_BYTES);
+        };
+        const bytes = read catch |e| {
+            if (e == error.OutOfMemory) return error.OutOfMemory;
+            return true;
+        };
+        self.gpa.free(bytes);
+        return false;
+    }
+
+    /// The authored guard key a group carries: `:on` for a select's lowered
+    /// chain (the author wrote `:on`, not the group's internal `:when`), and
+    /// `:when` for a hand-written guarded group. Null for an unguarded group.
+    fn onceGroupGuardKey(self: *Emitter, ref: FormRef) ?[]const u8 {
+        if (ref.reader.symbol(ref.idx, "when") == null) return null;
+        if (self.has_low) {
+            if (self.result.lowering_provenance.lookup(ref.idx)) |prov| {
+                if (std.mem.eql(u8, self.src.head(prov.source_form_idx), "select")) return ":on";
+            }
+        }
+        return ":when";
+    }
+
+    /// Scan a frame's recurring lists, expanding groups, for a step that is
+    /// also in the document's one-time set. A guarded use is the more specific
+    /// refusal (zero-or-many contradicts once) and is reported first.
+    fn checkOnceInitRecurring(
+        self: *Emitter,
+        r: *const Reader,
+        form: NodeIndex,
+        init_names: *const std.StringHashMapUnmanaged(void),
+    ) Error!void {
+        const lists = [_][2][]const u8{
+            .{ "before", ":before" },
+            .{ "perform", ":perform" },
+        };
+        for (lists) |pair| {
+            const steps = r.vectorNodes(form, pair[0]) orelse continue;
+            try self.checkOnceInitRecurringList(r, steps, pair[1], false, "", init_names);
+        }
+    }
+
+    fn checkOnceInitRecurringList(
+        self: *Emitter,
+        r: *const Reader,
+        root: []const NodeIndex,
+        list_key: []const u8,
+        guarded: bool,
+        guard_key: []const u8,
+        init_names: *const std.StringHashMapUnmanaged(void),
+    ) Error!void {
+        const WFrame = struct {
+            r: *const Reader,
+            steps: []const NodeIndex,
+            at: usize = 0,
+            guarded: bool,
+            guard_key: []const u8,
+            group: ?[]const u8 = null,
+            /// The authored list this frame walks: `:before` / `:perform` at
+            /// the frame, `:perform` / `:else` inside a group. Naming it keeps
+            /// a defensive bound failure located at the author's key.
+            key: []const u8,
+        };
+        var stack: std.ArrayList(WFrame) = .empty;
+        defer stack.deinit(self.gpa);
+        try stack.append(self.gpa, .{ .r = r, .steps = root, .guarded = guarded, .guard_key = guard_key, .key = list_key });
+
+        // The same author-reachable walk budget as the expansion: a list may
+        // repeat a group up to the schema's entry cap, and every repeat costs a
+        // visit plus a pop. Keep the last step actually walked so the exhaustion
+        // refusal names a real step and key.
+        var last_node: ?NodeIndex = if (root.len > 0) root[0] else null;
+        // Same pairing as the expansion walk: `top.r` may be a lowered group's
+        // reader while `r` is the source frame, so the node's own reader is
+        // what `locate` must map. The seed node above is `r`'s.
+        var last_reader: *const Reader = r;
+        var last_name: []const u8 = list_key;
+        var last_key: []const u8 = list_key;
+
+        for (0..MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2) |_| {
+            const top = &stack.items[stack.items.len - 1];
+            if (top.at == top.steps.len) {
+                _ = stack.pop();
+                if (stack.items.len == 0) return;
+                continue;
+            }
+            const node = top.steps[top.at];
+            const sr = top.r;
+            top.at += 1;
+            const sname = sr.elemSymbol(node) orelse continue;
+            last_node = node;
+            last_reader = sr;
+            last_name = sname;
+            last_key = top.key;
+
+            if (init_names.contains(sname)) {
+                if (top.guarded) {
+                    self.diagnoseCode("once_guarded_step", .sjon, self.locate(sr, node), "", "one-time step '{s}' also runs inside a guarded group ({s}) at {s} — a guard can run it zero times or many times, which contradicts one-time; remove it from the guarded arm, or from :init", .{ sname, top.guard_key, list_key });
+                } else {
+                    self.diagnoseCode("once_duplicate_step", .sjon, self.locate(sr, node), "", "one-time step '{s}' is also listed by the frame's {s} — one step cannot be once-per-load and recurring; remove one of the two namings", .{ sname, list_key });
+                }
+                return error.ValidationError;
+            }
+
+            const group = self.tables.step_groups.get(sname) orelse continue;
+            // A repeated group would loop forever; the frame walk owns that
+            // cycle refusal, so stop this scan at the repeat.
+            var repeated = false;
+            for (stack.items) |f| {
+                const gn = f.group orelse continue;
+                if (std.mem.eql(u8, gn, sname)) repeated = true;
+            }
+            if (repeated) continue;
+            if (stack.items.len == MAX_EXPANSION_DEPTH) {
+                self.diagnose(.sjon, self.locate(sr, node), "", "one-time step '{s}' at {s}: the ':init' recurrence scan reached the emitter's physical depth bound — an internal invariant, not a document-refusable limit", .{ sname, top.key });
+                return error.ValidationError;
+            }
+            const key = self.onceGroupGuardKey(group.ref) orelse "";
+            const now_guarded = top.guarded or key.len != 0;
+            const now_key = if (top.guarded) top.guard_key else key;
+            const perform = group.ref.reader.vectorNodes(group.ref.idx, "perform") orelse &.{};
+            try stack.append(self.gpa, .{ .r = group.ref.reader, .steps = perform, .guarded = now_guarded, .guard_key = now_key, .group = sname, .key = ":perform" });
+            if (group.ref.reader.vectorNodes(group.ref.idx, "else")) |else_steps| {
+                try stack.append(self.gpa, .{ .r = group.ref.reader, .steps = else_steps, .guarded = true, .guard_key = now_key, .group = sname, .key = ":else" });
+            }
+        } else {
+            self.diagnoseCode("once_init_exhausted", .sjon, if (last_node) |n| self.locate(last_reader, n) else null, "", "one-time step '{s}' at {s}: the ':init' recurrence scan did not finish within the emitter's {d}-iteration walk budget — a legal list can repeat a group past it, so the budget is a refusal, not an invariant; name fewer group references, or flatten the repeated ones", .{ last_name, last_key, MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2 });
+            return error.ValidationError;
+        }
+    }
+
+    /// Emit the frame's one-time `:init` steps in authored order. The wire is
+    /// unchanged: a pass is its own id, a queue is the id of the synthetic
+    /// compute pass `prepareOnceInitPasses` defined in the init region, and
+    /// both go through the existing `exec_pass_once`.
+    fn emitFrameInit(self: *Emitter, r: *const Reader, form: NodeIndex, frame: []const u8) Error!void {
+        std.debug.assert(r.tree.tagOf(form) == .form); // pre: a frame form
+        const leaves = self.once_init_leaves.get(frame) orelse return;
+        const em = self.builder.getEmitter();
+        var emitted: usize = 0;
+        for (leaves) |leaf| {
+            // Defensive only: `validateOnceInitFrame` refuses an expansion past
+            // this bound, so a validated leaf list can never reach it here.
+            if (emitted == MAX_FRAME_STEPS) {
+                self.diagnose(.sjon, self.locate(r, form), "", "frame '{s}': one-time step '{s}' would take ':init' past {d} steps at emission — validation already caps the expanded list, so this is an internal invariant", .{ frame, leaf.name, MAX_FRAME_STEPS });
+                return error.ValidationError;
+            }
+            const pid: u16 = switch (leaf.kind) {
+                // Defensive only: both names were resolved during validation.
+                .pass => self.tables.passes.get(leaf.name) orelse {
+                    self.diagnose(.sjon, self.locate(r, form), "", "frame '{s}': one-time step '{s}' is not a pass at ':init' emission — the one-time slot validated a name the emitter cannot resolve; internal invariant", .{ frame, leaf.name });
+                    return error.ValidationError;
+                },
+                .queue => self.once_init_queue_passes.get(leaf.name) orelse {
+                    self.diagnose(.sjon, self.locate(r, form), "", "frame '{s}': one-time queue '{s}' has no generated once-pass at ':init' emission — the lowering did not run; internal invariant", .{ frame, leaf.name });
+                    return error.ValidationError;
+                },
+            };
+            em.execPassOnce(self.gpa, pid) catch return error.OutOfMemory;
+            emitted += 1;
+        }
+        std.debug.assert(emitted == leaves.len);
+    }
+
+    /// Define one synthetic compute pass per distinct queue before the first
+    /// `define_frame`. The pass body is the queue's actions; the existing
+    /// executor's pass-body replay is what gives them once-per-load semantics
+    /// (pinned by `wasm_entry_once_test.zig`'s write_buffer body). Pass ids are
+    /// assigned by walking frames in document order, never map order, so the
+    /// payload is deterministic.
+    fn prepareOnceInitPasses(self: *Emitter) Error!void {
+        if (self.once_init_prepared) return;
+        self.once_init_prepared = true;
+        for (self.forms.items) |ref| {
+            if (!std.mem.eql(u8, ref.reader.head(ref.idx), "frame")) continue;
+            const frame = ref.reader.symbol(ref.idx, "name") orelse continue;
+            try self.prepareOnceInitFrame(frame);
+        }
+        if (self.has_low) {
+            const lt = &self.result.lowered_tree.?;
+            for (lt.root) |idx| {
+                if (lt.tagOf(idx) != .form) continue;
+                if (!std.mem.eql(u8, self.low.head(idx), "frame")) continue;
+                const frame = self.low.symbol(idx, "name") orelse continue;
+                try self.prepareOnceInitFrame(frame);
+            }
+        }
+    }
+
+    fn prepareOnceInitFrame(self: *Emitter, frame: []const u8) Error!void {
+        std.debug.assert(frame.len > 0); // pre: a named frame
+        const leaves = self.once_init_leaves.get(frame) orelse return;
+        for (leaves) |leaf| {
+            if (leaf.kind != .queue) continue;
+            if (self.once_init_queue_passes.contains(leaf.name)) continue;
+            const queue = self.tables.queue_actions.get(leaf.name) orelse continue;
+            const generated = self.once_init_generated.get(leaf.name) orelse continue;
+            const pass_id = try self.allocPassId(queue.reader, queue.idx, generated, .compute);
+            const em = self.builder.getEmitter();
+            const desc_id = self.builder.addData(self.gpa, "{}") catch return error.OutOfMemory;
+            em.definePass(self.gpa, pass_id, .compute, desc_id.toInt()) catch return error.OutOfMemory;
+            const saved_arm = self.frame_arm;
+            self.frame_arm = null;
+            self.once_init_emitting = true;
+            const emitted = self.emitQueueActions(queue);
+            self.once_init_emitting = false;
+            self.frame_arm = saved_arm;
+            try emitted;
+            em.endPassDef(self.gpa) catch return error.OutOfMemory;
+            try self.once_init_queue_passes.put(self.gpa, leaf.name, pass_id);
         }
     }
 
@@ -10215,7 +12934,7 @@ pub const Emitter = struct {
         const count = try self.requiredU32(r, rqs, "query-count");
         const dst_name = try self.requiredSymbol(r, rqs, "destination");
         const dst_id = self.tables.buffers.get(dst_name) orelse return self.unresolvedRef(r, rqs, "buffer", dst_name);
-        try self.frame_written.put(self.gpa, dst_id, {});
+        if (!self.once_init_emitting) try self.frame_written.put(self.gpa, dst_id, {});
         // §5 advisory: a pooled resolve destination inside a guarded arm.
         try self.notePooledQueueWrite(.buffer, dst_name, r, rqs);
         const dst_off = try self.requiredU32(r, rqs, "destination-offset");
@@ -10283,7 +13002,7 @@ pub const Emitter = struct {
         const src_off = try self.requiredU32(r, cbb, "source-offset");
         const dst_name = try self.requiredSymbol(r, cbb, "destination");
         const dst_id = self.tables.buffers.get(dst_name) orelse return self.unresolvedRef(r, cbb, "buffer", dst_name);
-        try self.frame_written.put(self.gpa, dst_id, {});
+        if (!self.once_init_emitting) try self.frame_written.put(self.gpa, dst_id, {});
         // §5 advisory: a pooled copy destination inside a guarded arm, and a
         // pooled copy SOURCE outside every arm (an unconditional read).
         try self.notePooledQueueWrite(.buffer, dst_name, r, cbb);
@@ -10454,8 +13173,9 @@ pub const Emitter = struct {
         try self.subresource_copies.append(self.gpa, .{ .copy = copy, .layout = layout });
         self.builder.getEmitter().copyTextureSubresource(self.gpa, src_id, dst_id, copy) catch return error.OutOfMemory;
         // Only the NEW path's destination is frame-written; the legacy arm is
-        // deliberately not retroactively accounted.
-        try self.frame_written_textures.put(self.gpa, dst_id, {});
+        // deliberately not retroactively accounted. An init-only copy does not
+        // mark either.
+        if (!self.once_init_emitting) try self.frame_written_textures.put(self.gpa, dst_id, {});
     }
 
     /// Resolve a subresource-copy endpoint to its texture id. The canvas is the
@@ -10795,6 +13515,11 @@ pub const Emitter = struct {
             // Dynamic extent: every extent-independent descriptor/protocol
             // check runs, and no extent is invented. Plan 03 resolves the
             // canvas/image size and defers the origin/stride/span rules there.
+            // An omitted `:size` on such a texture is the fact that selects the
+            // `queue.write-texture-dynamic-extent` sub-class: the `--html`
+            // writer cannot name the copy extent statically. An authored
+            // `:size` is its own extent, so it does not select the row.
+            if (write.size == null) self.noteSelectionFact(.write_texture_dynamic_extent);
             try self.checkDynamicWriteTexture(r, wt, tex_name, meta, write);
         }
 
@@ -10804,10 +13529,10 @@ pub const Emitter = struct {
             .write = write,
             .layout = layout,
         });
-        // A per-frame step (this is only reached from a frame's step walk), so
-        // the destination is clobbered every frame; a `:init` seed cannot reach
-        // here because frame `:init` lists one-shot passes, not queues.
-        try self.frame_written_textures.put(self.gpa, texture_id, {});
+        // A recurring write clobbers its destination every frame; the same
+        // write inside a one-time queue lowers into a synthetic once-pass and
+        // must NOT claim the destination (VGPU-09's init/host-write boundary).
+        if (!self.once_init_emitting) try self.frame_written_textures.put(self.gpa, texture_id, {});
         // PNGB 0x2D, in source order with the other queue actions. The low-level
         // writer asserts only the byte-count lower bound; presence is carried
         // by the instruction's own flags, not by this record.
@@ -10949,9 +13674,11 @@ pub const Emitter = struct {
         }
         // The destination is clobbered every frame (this path is only reached
         // from a frame step walk), so a host write to it would be overwritten.
-        switch (dir) {
-            .buffer_to_texture => try self.frame_written_textures.put(self.gpa, texture_id, {}),
-            .texture_to_buffer => try self.frame_written.put(self.gpa, buffer_id, {}),
+        if (!self.once_init_emitting) {
+            switch (dir) {
+                .buffer_to_texture => try self.frame_written_textures.put(self.gpa, texture_id, {}),
+                .texture_to_buffer => try self.frame_written.put(self.gpa, buffer_id, {}),
+            }
         }
         switch (dir) {
             .buffer_to_texture => try self.notePooledQueueWrite(.texture, tex_name, r, copy),
@@ -11239,15 +13966,24 @@ pub const Emitter = struct {
         return self.tables.textures.get(name) orelse values.NO_TEXTURE_ID;
     }
 
+    /// Record one selection fact for a caller that asked (VGPU-02 R63). A fact
+    /// is a property of the payload, not of a form: the same opcode carries
+    /// both its base row and the refused sub-class, so the walk's form-level
+    /// knowledge is the only place the distinction exists.
+    fn noteSelectionFact(self: *Emitter, fact: types.SelectionFact) void {
+        if (self.selection_facts) |facts| facts.insert(fact);
+    }
+
     /// Inline a queue's write-buffer op into the current frame body, reading the
     /// write-buffer node from `r` (the source tree, or the lowered tree for a
     /// pass-v1 per-pass uniform-write queue).
     fn emitQueueWrite(self: *Emitter, r: *const Reader, wb: NodeIndex) Error!void {
         const buffer_name = try self.requiredSymbol(r, wb, "buffer");
         const buffer_id = self.tables.buffers.get(buffer_name) orelse return self.unresolvedRef(r, wb, "buffer", buffer_name);
-        // Every path below is a per-frame write (this is only reached from a
-        // frame's step walk), so the flag is set before the source is known.
-        try self.frame_written.put(self.gpa, buffer_id, {});
+        // A recurring write is frame-written; an init-only write is not (the
+        // plan's lifecycle: init content must not read as clobbering a host
+        // write after load).
+        if (!self.once_init_emitting) try self.frame_written.put(self.gpa, buffer_id, {});
         // §5 advisory: a pooled write destination inside a guarded arm.
         try self.notePooledQueueWrite(.buffer, buffer_name, r, wb);
         const offset = (try self.optU32(r, wb, "offset")) orelse 0;
@@ -11266,7 +14002,16 @@ pub const Emitter = struct {
             };
             try self.checkWriteFits(r, wb, buffer_name, buffer_id, offset, src_size, data);
             switch (src_kind) {
-                .time_uniform => |size| em.writeTimeUniform(self.gpa, buffer_id, offset, size) catch return error.OutOfMemory,
+                .time_uniform => |size| {
+                    // The 12/16-byte windows stay on the `.time` row; only a
+                    // size past the fixed 16-byte block (the 20-byte
+                    // `pngine-frame-inputs`) selects the frame-index sub-class
+                    // mini refuses. One shared boundary predicate, also read by
+                    // the payload reader and flat.zig.
+                    if (types.selection_facts.timeUniformSelectsFrameIndexes(size))
+                        self.noteSelectionFact(.runtime_input_frame_indexes);
+                    em.writeTimeUniform(self.gpa, buffer_id, offset, size) catch return error.OutOfMemory;
+                },
                 .pointer_uniform => |size| em.writePointerUniform(self.gpa, buffer_id, offset, size) catch return error.OutOfMemory,
             }
             return;
@@ -11786,6 +14531,49 @@ fn poolResolve(base: u16, pp: u32, pool_idx: u8, size: u8) u16 {
     return base + @as(u16, @intCast((pp + pool_idx) % size));
 }
 
+/// ASCII identifier byte for the WGSL feature scan. WGSL identifiers are
+/// Unicode; the features a surface can require (`f16`, `clip_distances`,
+/// `dual_source_blending`, `subgroups`, `timestamp_query`) are ASCII, and a
+/// non-ASCII name simply does not match this scanner rather than panicking.
+fn isWgslIdent(c: u8) bool {
+    return (c >= 'a' and c <= 'z') or (c >= 'A' and c <= 'Z') or
+        (c >= '0' and c <= '9') or c == '_';
+}
+
+fn isWgslSpace(c: u8) bool {
+    return c == ' ' or c == '\t' or c == '\r';
+}
+
+/// Overwrite every WGSL comment in `text` with spaces, so the comma-splitting
+/// that reads an `enable` list cannot see a comma or name inside one. Block
+/// comments are not nested here, matching the outer feature scan.
+fn blankWgslComments(text: []u8) void {
+    var i: usize = 0;
+    while (i < text.len) {
+        if (text[i] == '/' and i + 1 < text.len and text[i + 1] == '/') {
+            while (i < text.len and text[i] != '\n') : (i += 1) text[i] = ' ';
+            continue;
+        }
+        if (text[i] == '/' and i + 1 < text.len and text[i + 1] == '*') {
+            text[i] = ' ';
+            text[i + 1] = ' ';
+            i += 2;
+            while (i < text.len) {
+                if (i + 1 < text.len and text[i] == '*' and text[i + 1] == '/') {
+                    text[i] = ' ';
+                    text[i + 1] = ' ';
+                    i += 2;
+                    break;
+                }
+                text[i] = ' ';
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+}
+
 /// Authored device-limit keys: the SJON kebab-case key ↔ the EXACT WebGPU
 /// camelCase limit name interned into the string table (so gpu.js/native need no
 /// hardcoded name map). kebab→camel is NOT mechanical (`…-2d` → `…2D`, capital
@@ -11834,6 +14622,31 @@ const device_limit_pairs = [_]struct { kebab: []const u8, camel: []const u8 }{
 /// present-resource resolution (buffer / sampler / texture). Returns null when no
 /// resource sub-key is present (the schema's exclusive-group makes that
 /// unreachable in practice, but a null keeps the caller total). Pure.
+/// Does one stage's resolved entry point statically reach `name`? The stage
+/// counterpart of `pipelineReachesBinding`: an empty entry (unresolvable) reads
+/// as "every entry", the conservative direction. `:auto-uniforms` uses this at
+/// plan time, before pipeline ids exist, against the source pipeline's stages.
+fn autoStageReaches(rd: *const reflect.ReflectionData, entry: []const u8, name: []const u8) bool {
+    if (entry.len == 0) return uniforms.bindingUsedByAnyEntry(rd, name);
+    for (rd.entry_points) |ep| {
+        if (!std.mem.eql(u8, ep.name, entry)) continue;
+        for (ep.resources) |resource| {
+            if (std.mem.eql(u8, resource, name)) return true;
+        }
+    }
+    return false;
+}
+
+/// The word an `:auto-uniforms` refusal uses for a reflected handle binding.
+/// Empty for buffer resources (the caller prints the address space instead).
+fn reflectedHandleKind(resource: reflect.Resource) []const u8 {
+    return switch (resource) {
+        .texture => "texture",
+        .sampler => "sampler",
+        .buffer => "",
+    };
+}
+
 fn bindEntryKind(r: *const Reader, entry: NodeIndex) ?BindKind {
     if (r.symbol(entry, "buffer") != null) return .buffer;
     if (r.symbol(entry, "sampler") != null) return .sampler;

@@ -1,0 +1,56 @@
+[
+  {
+    "field": "sourceBytes",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (2.955919ms)"
+  },
+  {
+    "field": "payloadBytes",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (3.405691ms)"
+  },
+  {
+    "field": "payloadSha256",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (3.27495ms)"
+  },
+  {
+    "field": "capabilities",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (5.23299ms)"
+  },
+  {
+    "field": "entryPoints",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (4.544925ms)"
+  },
+  {
+    "field": "pipelineCount",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (3.933962ms)"
+  },
+  {
+    "field": "shaderCount",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (3.802942ms)"
+  },
+  {
+    "field": "controls",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (4.437091ms)"
+  },
+  {
+    "field": "uniforms",
+    "red": true,
+    "exit": 1,
+    "evidence": "  ✖ copies every measured field from the report instead of re-deriving it (4.56895ms)"
+  }
+]

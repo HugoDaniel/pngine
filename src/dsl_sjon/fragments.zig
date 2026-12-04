@@ -38,8 +38,9 @@
 //!
 //! ## Invariants
 //!
-//! - The import graph is acyclic; `assemble` reports the cycle path rather than
-//!   looping.
+//! - Every declared fragment graph is acyclic. `assemble` reports a cycle a
+//!   root reaches; `refuseUnreachedCycles` reports one no root reaches, because
+//!   the declaration is invalid whether or not it affects output.
 //! - Each fragment contributes its text exactly once per assembled module,
 //!   however many paths reach it.
 //! - Every fragment's text is newline-terminated in the output, so a line of
@@ -89,7 +90,26 @@ pub const Origin = union(enum) {
     /// Inline text: the root's own `:code`, or a `(wgsl … :code …)`.
     /// `name` is the form's `:name`, which is what the diagnostic's `shader`
     /// tag carries so the editor can find the region.
+    ///
+    /// Used when the text's document position is not known (a synthetic
+    /// lowered form, or a string whose escapes make its source offset
+    /// unrecoverable). Diagnostics then name the form and its text-local line
+    /// only, exactly as before the position was available.
     inline_code: []const u8,
+    /// Inline text with the exact document position of its first line.
+    ///
+    /// `file` is empty when the document is the one the caller named (the
+    /// root document, whose name is already on the CLI's headline); it is
+    /// non-empty when the text was authored by an `(import …)`ed document, so
+    /// a diagnostic inside it can name the file the author actually edited.
+    /// `line`/`col` are 1-based in that file; a shader-local line/column maps
+    /// through `docLine`/`docColumn`.
+    inline_code_at: struct {
+        name: []const u8,
+        file: []const u8,
+        line: u32,
+        col: u32,
+    },
     /// A `:file`. There is no document position for the text, so the path goes
     /// in the message and the diagnostic's location points at the `:file` value
     /// of the form that named it.
@@ -98,12 +118,51 @@ pub const Origin = union(enum) {
     pub fn name(self: Origin) []const u8 {
         return switch (self) {
             .inline_code => |n| n,
+            .inline_code_at => |i| i.name,
             .file => |p| p,
         };
     }
 
     pub fn isFile(self: Origin) bool {
         return self == .file;
+    }
+
+    /// True when this inline origin knows where its text was authored.
+    pub fn hasDocumentPos(self: Origin) bool {
+        return self == .inline_code_at;
+    }
+
+    /// The file an inline origin's text was authored in, or empty when that is
+    /// the document the caller named. A `:file` origin is not inline; its path
+    /// is `name()` and its text's position is already file-local.
+    pub fn docFile(self: Origin) []const u8 {
+        return switch (self) {
+            .inline_code_at => |i| i.file,
+            else => "",
+        };
+    }
+
+    /// The 1-based line, in the authored document, of inline text's
+    /// `local_line`. Null when this origin does not know its document position.
+    pub fn docLine(self: Origin, local_line: u32) ?u32 {
+        std.debug.assert(local_line >= 1);
+        return switch (self) {
+            .inline_code_at => |i| i.line + local_line - 1,
+            else => null,
+        };
+    }
+
+    /// The 1-based column, in the authored document, of inline text's
+    /// (`local_line`, `local_col`). Only the text's first line is shifted by
+    /// the column the `:code` body starts at; later lines start at column 1.
+    /// Returns `local_col` unchanged when this origin has no document position.
+    pub fn docColumn(self: Origin, local_line: u32, local_col: u32) u32 {
+        std.debug.assert(local_line >= 1);
+        std.debug.assert(local_col >= 1);
+        return switch (self) {
+            .inline_code_at => |i| if (local_line == 1) i.col + local_col - 1 else local_col,
+            else => local_col,
+        };
     }
 };
 
@@ -127,6 +186,18 @@ pub const Fragment = struct {
     reported: bool = false,
     /// Set when any root imports it. Drives the "never imported" advisory.
     imported: bool = false,
+    /// Content-node identity for package aliases. 0 means "this entry only";
+    /// entries sharing a non-zero id are one node for include-once and cycle
+    /// detection, so two names for one `(package instance, fragment key)`
+    /// contribute their text once.
+    dedupe_id: u32 = 0,
+    /// The package instance that owns this entry, or `maxInt(u32)` for a
+    /// document-authored fragment. `packages.no_instance` names the sentinel;
+    /// the assembler only compares it, it never resolves packages.
+    pkg_instance: u32 = std.math.maxInt(u32),
+    /// True for a package's canonical internal entry (not the consumer's
+    /// alias). R6 does not warn that a private graph node is unimported.
+    internal: bool = false,
     /// How many `@group`/`@binding` variables this fragment declares, from
     /// reflecting it ALONE at collect time. Zero for almost every fragment;
     /// non-zero is legal under a `(shader-module …)` root, whose bind groups
@@ -160,6 +231,11 @@ pub const LineRow = struct {
     /// `Emitter.zig` used to answer NO for one — which suppressed the root's own
     /// `W0001`/`W0002` findings as if they were a library's (§438).
     is_root: bool = false,
+    /// True when this row is the copied hoist block at the top of the assembled
+    /// text, not a part's own line range. The hoist rows are directives only;
+    /// VGPU-13's hygiene walks the part rows and must not mistake a hoisted
+    /// directive for a fragment's text.
+    hoisted: bool = false,
 };
 
 /// An assembled module: the text wgslender sees, and how to get back from it.
@@ -342,6 +418,7 @@ pub fn assemble(
             .line_count = d.lines,
             .src_line = d.line,
             .is_root = is_root,
+            .hoisted = true,
         }) catch return error.OutOfMemory;
         line += d.lines;
     }
@@ -852,9 +929,19 @@ fn postOrder(
 
 fn contains(haystack: []const *Fragment, needle: *Fragment) bool {
     for (haystack) |h| {
-        if (h == needle) return true;
+        if (sameNode(h, needle)) return true;
     }
     return false;
+}
+
+/// Two table entries are one graph node when they share a non-zero dedupe id.
+/// A zero id keeps the old pointer identity, so every pre-package document is
+/// byte- and behaviour-identical.
+fn sameNode(a: *const Fragment, b: *const Fragment) bool {
+    if (a.dedupe_id != 0 or b.dedupe_id != 0) {
+        return a.dedupe_id != 0 and a.dedupe_id == b.dedupe_id;
+    }
+    return a == b;
 }
 
 /// Record the cycle as the path from where `closing` first appears to the end,
@@ -862,7 +949,7 @@ fn contains(haystack: []const *Fragment, needle: *Fragment) bool {
 fn fillCycle(c: *CyclePath, path: []const *Fragment, closing: *Fragment) void {
     var start: usize = 0;
     for (path, 0..) |f, i| {
-        if (f == closing) {
+        if (sameNode(f, closing)) {
             start = i;
             break;
         }
@@ -877,6 +964,211 @@ fn fillCycle(c: *CyclePath, path: []const *Fragment, closing: *Fragment) void {
         c.names[c.len] = closing.name;
         c.len += 1;
     }
+}
+
+// ============================================================================
+// The DECLARED fragment graph: a cycle no root reaches
+// ============================================================================
+//
+// `assemble` walks only what a root imports, so a cycle among fragments no root
+// reaches used to compile cleanly (VGPU-11's reproduced defect). The ruling
+// makes acyclicity a property of the DECLARATION, not of what a particular root
+// happens to use: "every declared fragment graph must be acyclic, whether or not
+// a shader root reaches every fragment". The pass below walks every fragment's
+// `:imports` exactly once.
+//
+// It deliberately does not call `postOrder`: that routine also sets `imported`
+// (R6's input) and enforces assembly's 64-depth limit. This pass has its own
+// visit/on-path state, an explicit stack bounded by `MAX_FRAGMENTS`, and no
+// depth refusal — an unreached acyclic chain longer than 64 remains legal until
+// a root actually reaches it.
+//
+// A cycle a root reaches is left to `assemble`, which reports it at the root's
+// `:imports` with the existing message. Only the case assembly cannot see is
+// reported here, at the fragment edge that closes it.
+
+/// One frame of the whole-graph walk: a fragment and the next `:imports` entry
+/// to descend into.
+const GraphFrame = struct {
+    frag: u32,
+    /// Index into that fragment's `imports` of the next child to descend into.
+    next: u32,
+};
+
+/// A cycle found in the declared fragment graph, with the edge that closes it.
+/// A caller formats `slice()` as `a → b → a`. Unlike `CyclePath`, the path can
+/// hold every declared fragment plus the repeated closing ancestor, because
+/// this pass has no 64-depth limit.
+pub const GraphCycle = struct {
+    pub const MAX = MAX_FRAGMENTS + 1;
+    names: [MAX][]const u8 = undefined,
+    len: u32 = 0,
+    /// Index into `Table.items` of the fragment whose `:imports` closes it.
+    closer: u32 = 0,
+    /// Index into that fragment's `:imports` of the closing entry.
+    edge: u32 = 0,
+
+    pub fn slice(self: *const GraphCycle) []const []const u8 {
+        return self.names[0..self.len];
+    }
+};
+
+/// Refuse a cycle in the WHOLE declared fragment graph when no root reaches it.
+///
+/// `root_imports` is every root's `:imports` names, concatenated (duplicates
+/// are harmless): they are the reachability seeds. A cycle is left alone when
+/// any fragment on its path is reachable from one of them, because `assemble`
+/// will then report it from the root that reaches it. An `:imports` name that
+/// resolves to no fragment is ignored here — SJON's `not_cross_ref` or the
+/// assembler's `UnknownFragment` owns that finding.
+///
+/// Complexity: O(declared fragments + declared import edges). One name→index
+/// pass, one reachability walk, one DFS. No quadratic `Table.find` per edge and
+/// no recursion.
+pub fn refuseUnreachedCycles(
+    gpa: Allocator,
+    table: *const Table,
+    root_imports: []const []const u8,
+    cycle: ?*GraphCycle,
+) Error!void {
+    const n: usize = table.items.items.len;
+    std.debug.assert(n <= MAX_FRAGMENTS);
+    if (n == 0) return;
+
+    // No declared edge means no possible cycle: the common document pays no
+    // allocation, and nothing below can find anything to report.
+    var has_edge = false;
+    for (table.items.items) |f| {
+        if (f.imports.len > 0) {
+            has_edge = true;
+            break;
+        }
+    }
+    if (!has_edge) return;
+
+    // A name→index map, built once. `Table.find` is a linear scan, so calling
+    // it per edge would make this check quadratic in the fragment count.
+    var index: std.StringHashMapUnmanaged(u32) = .empty;
+    defer index.deinit(gpa);
+    index.ensureTotalCapacity(gpa, @intCast(n)) catch return error.OutOfMemory;
+    for (table.items.items, 0..) |f, i| {
+        const gop = index.getOrPutAssumeCapacity(f.name);
+        // `Table.add` does not reject duplicates (SJON does, before this); keep
+        // the FIRST, matching `Table.find`.
+        if (!gop.found_existing) gop.value_ptr.* = @intCast(i);
+    }
+
+    // Reachability from every declared root, unioned. A fragment a root imports
+    // is reachable, and so is everything its `:imports` transitively names.
+    var reachable = [_]bool{false} ** MAX_FRAGMENTS;
+    var pending: [MAX_FRAGMENTS]u32 = undefined;
+    var pending_len: u32 = 0;
+    for (root_imports) |name| {
+        const i = index.get(name) orelse continue;
+        if (reachable[i]) continue;
+        reachable[i] = true;
+        pending[pending_len] = i;
+        pending_len += 1;
+    }
+    var head: u32 = 0;
+    while (head < pending_len) : (head += 1) {
+        const f = table.items.items[pending[head]];
+        for (f.imports) |name| {
+            const i = index.get(name) orelse continue;
+            if (reachable[i]) continue;
+            std.debug.assert(pending_len < MAX_FRAGMENTS); // each fragment once
+            reachable[i] = true;
+            pending[pending_len] = i;
+            pending_len += 1;
+        }
+    }
+
+    const Visit = enum(u2) { unseen, on_path, done };
+    var state: [MAX_FRAGMENTS]Visit = [_]Visit{.unseen} ** MAX_FRAGMENTS;
+    var stack: [MAX_FRAGMENTS]GraphFrame = undefined;
+
+    var start: u32 = 0;
+    while (start < n) : (start += 1) {
+        if (state[start] != .unseen) continue;
+        var depth: u32 = 1;
+        stack[0] = .{ .frag = start, .next = 0 };
+        state[start] = .on_path;
+
+        // Bound: each iteration advances one frame's `:imports` index (at most
+        // MAX_IMPORTS per fragment) or pops one frame (at most once per
+        // fragment); pushes happen in the same iteration as the advance.
+        for (0..MAX_FRAGMENTS * (MAX_IMPORTS + 1) + 1) |_| {
+            if (depth == 0) break;
+            const top = &stack[depth - 1];
+            const current = table.items.items[top.frag];
+            if (top.next < current.imports.len) {
+                const edge = top.next;
+                top.next += 1;
+                const child = index.get(current.imports[edge]) orelse continue;
+                switch (state[child]) {
+                    // Already emitted from an earlier start: no new path.
+                    .done => continue,
+                    .on_path => {
+                        // Reachability is closed under `:imports`, so one
+                        // reachable frame on the path makes the whole cycle
+                        // reachable. Leave that refusal to `assemble`.
+                        var rooted = false;
+                        for (stack[0..depth]) |frame| {
+                            if (reachable[frame.frag]) {
+                                rooted = true;
+                                break;
+                            }
+                        }
+                        if (rooted) continue;
+                        if (cycle) |c| fillGraphCycle(c, table, stack[0..depth], child, top.frag, edge);
+                        return error.ImportCycle;
+                    },
+                    .unseen => {
+                        state[child] = .on_path;
+                        stack[depth] = .{ .frag = child, .next = 0 };
+                        depth += 1;
+                    },
+                }
+                continue;
+            }
+            // Children exhausted: this fragment is done, pop it.
+            state[top.frag] = .done;
+            depth -= 1;
+        } else return error.TooDeep;
+    }
+}
+
+/// Record the cycle as the path from where `closing` (the repeated ancestor)
+/// first appears on the walk to the end, plus `closing` again, and remember the
+/// edge that closed it: `owner`'s `:imports` entry number `edge`.
+fn fillGraphCycle(
+    c: *GraphCycle,
+    table: *const Table,
+    path: []const GraphFrame,
+    closing: u32,
+    owner: u32,
+    edge: u32,
+) void {
+    var start: usize = 0;
+    for (path, 0..) |frame, i| {
+        if (frame.frag == closing) {
+            start = i;
+            break;
+        }
+    }
+    c.len = 0;
+    for (path[start..]) |frame| {
+        if (c.len == GraphCycle.MAX) break;
+        c.names[c.len] = table.items.items[frame.frag].name;
+        c.len += 1;
+    }
+    if (c.len < GraphCycle.MAX) {
+        c.names[c.len] = table.items.items[closing].name;
+        c.len += 1;
+    }
+    c.closer = owner;
+    c.edge = edge;
+    std.debug.assert(c.len >= 2); // a cycle contains its closing fragment twice
 }
 
 // ============================================================================

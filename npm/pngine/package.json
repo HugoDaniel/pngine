@@ -1,14 +1,14 @@
 {
   "name": "pngine",
-  "version": "4.4.0",
+  "version": "4.5.0",
   "description": "WebGPU spec mapped 1:1 to s-expressions that can be packed in a png",
   "type": "module",
   "scripts": {
     "build": "node scripts/bundle.cjs",
     "build:debug": "node scripts/bundle.cjs --debug",
     "sync-versions": "node scripts/sync-versions.mjs",
-    "version": "node scripts/sync-versions.mjs && git add package.json ../pngine-*/package.json",
-    "prepublishOnly": "test -f wasm/pngine-compiler.wasm || { echo 'wasm/pngine-compiler.wasm missing — run: zig build wasm-compiler' >&2; exit 1; }; node scripts/bundle.cjs && node scripts/sync-versions.mjs --check"
+    "version": "node scripts/sync-versions.mjs && node scripts/package-content.mjs && git add package.json ../pngine-*/package.json content-manifest.json docs examples llms.txt",
+    "prepublishOnly": "test -f wasm/pngine-compiler.wasm || { echo 'wasm/pngine-compiler.wasm missing — run: zig build wasm-compiler' >&2; exit 1; }; node scripts/bundle.cjs && node scripts/sync-versions.mjs --check && node scripts/package-content.mjs --check --host-binary"
   },
   "author": "Hugo Daniel",
   "license": "CC0-1.0",
@@ -86,15 +86,16 @@
     "./compiler": "./src/compiler.js",
     "./compiler-wasm": "./wasm/pngine-compiler.wasm",
     "./worker": "./src/worker.js",
-    "./schema/pngine.sjon": "./schema/pngine.sjon"
+    "./schema/pngine.sjon": "./schema/pngine.sjon",
+    "./schema/surface-capabilities.json": "./schema/surface-capabilities.json"
   },
   "optionalDependencies": {
-    "@pngine/darwin-arm64": "4.4.0",
-    "@pngine/darwin-x64": "4.4.0",
-    "@pngine/linux-x64": "4.4.0",
-    "@pngine/linux-arm64": "4.4.0",
-    "@pngine/win32-x64": "4.4.0",
-    "@pngine/win32-arm64": "4.4.0"
+    "@pngine/darwin-arm64": "4.5.0",
+    "@pngine/darwin-x64": "4.5.0",
+    "@pngine/linux-x64": "4.5.0",
+    "@pngine/linux-arm64": "4.5.0",
+    "@pngine/win32-x64": "4.5.0",
+    "@pngine/win32-arm64": "4.5.0"
   },
   "files": [
     "dist/",
@@ -102,7 +103,11 @@
     "src/",
     "wasm/",
     "schema/",
-    "README.md"
+    "README.md",
+    "docs/",
+    "examples/",
+    "llms.txt",
+    "content-manifest.json"
   ],
   "keywords": [
     "webgpu",

@@ -13,10 +13,10 @@ files. The key architectural insight is the separation of concerns:
 
 - **Heavy Compiler (Zig)**: Runs once at build time, unlimited complexity
 - **Minimal Payload (PNGB)**: Declarative bytecode + data, size-constrained
-- **Tiny Executor (WASM)**: Interprets bytecode, emits GPU commands. 15,801 B
-  for the full plugin set, under a build-enforced 15,823 cap; eight variants,
-  smallest 8,867 B. The full build is past the informal ~15 KB goal (see
-  File Size Reference); the caps are measured, not aspirational.
+- **Tiny Executor (WASM)**: Interprets bytecode, emits GPU commands. Every
+  variant, its raw and gzip bytes, and its build-enforced cap are in the
+  executor table under [File Size Reference](#file-size-reference); the caps
+  are measured, not aspirational.
 - **Platform Viewer**: Executes GPU commands on a real WebGPU implementation —
   the browser, or wgpu-native/Metal for the CLI's `--frame`
 
@@ -27,7 +27,7 @@ files. The key architectural insight is the separation of concerns:
        (SJON)          (Zig)     (PNGB)    (WASM)    (WebGPU)
                         │           │          │          │
                     Heavy work   Stored    Tiny work   Platform
-                    (once)       (~15KB)   (per-frame)  native
+                    (once)       (small)   (per-frame)  native
 ```
 
 **Scope note**: this document describes the *engine* — the four boxes above.
@@ -756,6 +756,21 @@ mapping when one exists; a destroyed dispatcher (a stale generation) releases
 a late mapping and delivers nothing. With no `onTextureReadback` installed the
 records are dropped at submit, so no map is made and no bytes are retained.
 
+**Direct host readback (contract landing).** The host-owned
+`readTexture`/`readBuffer` contract being landed in VGPU-14 follows the same
+boundary. A request is validated against retained source facts before any GPU
+call — ranges, the per-format copy and typed-view alignment, depth, compressed
+and multisampled refusals, pool members, `copy-src`, the 16 MiB per-request
+cap, the eight-request and 64 MiB pending caps, and the contradiction between
+`redraw:false` and a selector that needs a coming frame. A valid request
+creates its own staging buffer and one-off copy; it is not an authored step in
+the document's frame program and never feeds a scheduling decision. The rule a
+caller can rely on: **a read observes the queue's content at the moment the
+read's own copy is submitted — the last commit with `redraw:false`, or the one
+ordered draw plus its copy with `redraw:true`; a later draw never changes the
+result.** The `p`-handle adapters, real-device bytes and Node/browser parity
+remain open (plan steps 3 and 5).
+
 ### Subresource texture→texture copies
 
 `(copy-texture-to-texture …)` has two wire forms that never share bytes. No
@@ -845,9 +860,23 @@ WebGPU then applies its own queue-call copy semantics.
 `:before`/`:perform` marks its destination in the texture-name block. Host
 writes to that name are refused through `onError` as a `PngineGPUError` with
 source `write-texture` and no queue call, because the frame's own write would
-overwrite them on every draw. There is no init-only static write: frame `:init`
-accepts compute passes only, and `(init …)` lowers to one. A dedicated texture
-the frame never writes is the supported route.
+overwrite them on every draw. A **one-time** write named in frame `:init` is
+the exception: it runs once per loaded payload and does not mark the
+destination, so a host write after load is neither clobbered nor refused. Since
+VGPU-09 `:init` accepts compute/render passes, queues, and named groups of
+them, not compute passes only. A dedicated texture the frame never writes is
+still the route for per-frame static content.
+
+**The one-time slot adds no wire record.** A queue named in `:init` costs one
+synthetic compute `define_pass` (`<queue>__once`) in the init region plus the
+existing `exec_pass_once` in the frame; render passes, compute passes and
+groups reuse their existing definitions, so the feature costs a pass definition
+and nothing else. `tests/zig/once_wire.zig` is the test that keeps it true: it
+freezes the pre-widen opcode inventory, pins the synthetic record's shape, and
+re-checks every compute-init payload against the base compiler's SHA-256
+manifest (`tests/fixtures/vgpu-once-wire/byte-identity.manifest`), while
+`tests/zig/once_wire_reference.zig` and `once_wire_shipping.zig` hold the
+scanner and both executors to the same bytes.
 
 **Refusals and reflection.** Argument-shape faults are `TypeError`s before any
 message posts. Document/runtime faults — unknown name, `frame-written`, missing
@@ -1066,18 +1095,38 @@ Key modules: `test-types`, `test-bytecode`, `test-executor`, `test-sjon`
 
 ## File Size Reference
 
-| Component | Size | Notes |
-|-----------|------|-------|
-| WASM executor (full) | 15,801 B | All plugins; build-enforced 15,823 cap |
-| WASM executor (core) | 8,867 B | Smallest of the eight variants |
-| `viewer.mjs` (default JS bundle) | 102.8 KB | 31.9 KB gzipped |
-| `mini.mjs` | 7.1 KB | 3.3 KB gzipped; pNGf, main thread, no WASM |
-| Simple triangle PNGB | ~500 B | Minimal example |
-| Boids simulation PNGB | ~5 KB | Compute + render |
+The tables below are rendered from the newest dated metrics baseline under
+`tests/e2e/fixtures/evidence/` by
+`node scripts/report-pngine-metrics.mjs --docs --write`; `zig build drift`
+checks every block byte-for-byte. Gzip is a transport estimate kept beside
+raw bytes — see [measuring.md](measuring.md) for what each number measures.
 
-Bundle figures come from the table in `docs/publishing.md`, which
-`zig build drift` checks against the bundler's own budgets. Executor figures
-come from `build.zig`'s budget guard, which prints them on every build.
+<!-- METRICS:executors -->
+| Variant | Raw | Gzip | Cap | Notes |
+| --- | --- | --- | --- | --- |
+| `core` | 8,867 B | 3,648 B | 8,868 B | Smallest variant |
+| `render` | 12,127 B | 4,498 B | 12,133 B | Render plugins |
+| `compute` | 9,156 B | 3,706 B | 9,168 B | Compute plugins |
+| `render-compute` | 12,416 B | 4,546 B | 12,425 B | Render + compute |
+| `render-anim` | 12,127 B | 4,498 B | 12,133 B | Render + animation |
+| `render-compute-anim` | 12,416 B | 4,546 B | 12,425 B | Render + compute + animation |
+| `render-wasm` | 13,000 B | 4,789 B | 13,035 B | Render + WASM calls |
+| `full` | 15,801 B | 5,541 B | 15,823 B | All plugins |
+<!-- /METRICS:executors -->
+
+<!-- METRICS:runtimes -->
+| Profile | Raw | Gzip | Notes |
+| --- | --- | --- | --- |
+| `viewer.mjs` | 136,282 B | 41.4 KB | Worker + WASM inlined; default profile |
+| `dev.mjs` | 142,187 B | 43.2 KB | Full feature browser runtime |
+| `core.mjs` | 96,615 B | 28.4 KB | Low-level dispatcher |
+| `executor.mjs` | 2,861 B | 1.3 KB | Payload/executor helpers |
+| `mini.mjs` | 7,264 B | 3.3 KB | pNGf, main thread, no WASM |
+| `mini-no-audio.mjs` | 6,576 B | 3.0 KB | Mini with the audio path DCE'd |
+<!-- /METRICS:runtimes -->
+
+Per-payload artifact sizes are measured in the same report; a compiled
+payload is not a fixed component of the runtime.
 
 ---
 
@@ -1200,12 +1249,12 @@ making architectural decisions (like where to put mesh generators).
 │                          LOAD TIME (once per instance)                       │
 │                                                                              │
 │  ┌──────────────────────────────────────────────────────────────────────┐   │
-│  │  Executor (WASM, ~15KB)                                              │   │
+│  │  Executor (WASM)                                                     │   │
 │  │  - Parses bytecode header and opcodes                                │   │
 │  │  - Dispatches commands to gpu.js via extern functions                │   │
 │  │  - Manages frame loop and pass execution                             │   │
 │  │  - CANNOT generate data (no mesh generators, no math)                │   │
-│  │  - MUST stay tiny: goal is ~15KB (full is 15,801 B today)            │   │
+│  │  - MUST stay tiny: size and cap in File Size Reference               │   │
 │  │  - Static allocation only (no malloc after init)                     │   │
 │  └────────────────────────────┬─────────────────────────────────────────┘   │
 │                               │                                              │
@@ -1257,9 +1306,20 @@ making architectural decisions (like where to put mesh generators).
 | ------------ | ------ | ------------------ | --------------- | -------------- |
 | **Compiler** | Build  | Yes (Zig code)     | No limit        | Yes            |
 | **Payload**  | Stored | No (just data)     | <50KB           | N/A            |
-| **Executor** | Load   | No                 | ~15KB goal (15,801 B today) | No             |
-| **gpu.js**   | Load   | Yes (JS helpers)   | ~50KB OK (62.9KB today)     | Yes            |
+| **Executor** | Load   | No                 | See size tables             | No             |
+| **gpu.js**   | Load   | Yes (JS helpers)   | Bundled with the viewer     | Yes            |
 | **GPU**      | Frame  | Yes (compute)      | N/A             | Yes (parallel) |
+
+The compiler's answer to "can this named surface execute this document?" is
+the surface capability registry in `src/capabilities.zig`: one row per
+execution requirement, a verdict for each of the ten surfaces, and a reason
+wherever the verdict is not `supported`. `schema/surface-capabilities.json` and
+`docs/capabilities.md` are generated projections of that table, and the
+refusal sites read the same rows, so a published cell and a refusal cannot
+disagree. The **executor never reads the registry**. It receives the payload's
+opcodes and executes them on whatever device the host supplies; the registry is
+compile-time and host-side knowledge, and adapter capabilities are queried
+separately at runtime rather than inferred from a surface verdict.
 
 ### Data Flow for Resource Creation
 

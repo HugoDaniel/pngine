@@ -1,0 +1,10 @@
+sourceBytes: RED exit=1   ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (4.357186ms)
+payloadBytes: RED exit=1   ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (5.859866ms)
+payloadSha256: RED exit=1   ✖ compiles the sampled documents to the index's sourceBytes, payloadBytes and payloadSha256 (5.151968ms)
+capabilities: RED exit=1   ✖ matches validate --target supported/refused verdicts and refusal messages (2.324001ms)
+entryPoints: RED exit=1   ✖ matches inspect --json entry points, pipeline count and shader count (2.513967ms)
+pipelineCount: RED exit=1   ✖ matches inspect --json entry points, pipeline count and shader count (1.342049ms)
+shaderCount: RED exit=1   ✖ matches inspect --json entry points, pipeline count and shader count (1.350989ms)
+controls: RED exit=1   ✖ matches types --json controls, inspect defaults and the generated .types.ts uniforms (2.245223ms)
+uniforms: RED exit=1   ✖ matches types --json controls, inspect defaults and the generated .types.ts uniforms (2.35194ms)
+restored: 617730 bytes byte-identical

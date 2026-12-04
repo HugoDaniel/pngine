@@ -1,0 +1,18 @@
+; INVALID: a one-time step that the frame also runs inside a guarded group.
+;
+; :init names `seed` once per load; :perform names a group that runs it only
+; when `scene` holds. The guard can run the step zero times or many times in
+; addition to its one init run, so the two lifecycle stories disagree.
+(control :name scene)
+(shader-module :name cs :code """
+@group(0) @binding(0) var<storage, read_write> buf: array<f32>;
+@compute @workgroup_size(1) fn main() { buf[0] = 1.0; }
+""")
+(buffer :name buf :size 4 :usage [storage])
+(compute-pipeline :name cp :layout auto (compute :module cs :entry main))
+(bind-group :name bg :layout cp :group 0
+  (entry :binding 0 :buffer buf))
+(compute-pass :name seed :pipeline cp :bind-groups [bg]
+  (dispatch :workgroups [1]))
+(step-group :name maybe :when scene :perform [seed])
+(frame :name main :init [seed] :perform [maybe])
