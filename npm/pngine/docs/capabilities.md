@@ -122,9 +122,9 @@ PNGB animation table (scenes and timeline); host-side state with no opcode of it
 
 ### <a id="frame.controls"></a>frame.controls
 
-Frame-program controls and guards: declared slots, the controls write, and the skip guards.
+Frame-program controls and guards: declared slots, the controls write, and the skip guards. An (activate …) request wraps each site of the passes it names in the same guards.
 
-- Forms: control, step-group
+- Forms: control, step-group, activate
 - Opcodes: define_control, write_controls, exec_if, exec_skip
 - Plugins: core
 - ABI exports: getControlPtr

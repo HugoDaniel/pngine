@@ -223,8 +223,8 @@ pub const Validator = struct {
             .dispatch_count = 0,
             .wasm_memory_size = null,
             .wasm_memory = null,
-            .bound_vertex_buffers = .{null} ** 8,
-            .bound_bind_groups = .{null} ** 4,
+            .bound_vertex_buffers = @splat(null),
+            .bound_bind_groups = @splat(null),
             .observed = .{},
             .buffers = .{},
             .textures = .{},
@@ -730,7 +730,7 @@ pub const Validator = struct {
         if (data.len < 2) return null;
 
         // Verify type tag
-        if (data[0] != @intFromEnum(DescriptorType.texture)) return null;
+        if (data[0] != @backingInt(DescriptorType.texture)) return null;
 
         var info = TextureInfo{ .created_at = 0 };
         // Presence of the two explicit extent fields is what distinguishes a
@@ -2130,7 +2130,7 @@ pub const Validator = struct {
     /// attachment descriptor).
     pub fn parseTextureViewDescriptor(data: []const u8) ?TextureViewInfo {
         if (data.len < 2) return null;
-        if (data[0] != @intFromEnum(DescriptorType.texture_view)) return null;
+        if (data[0] != @backingInt(DescriptorType.texture_view)) return null;
         var info = TextureViewInfo{ .created_at = 0, .descriptor_parsed = true };
         var reader = desc.TlvReader.init(data) orelse return null;
         for (0..MAX_DESCRIPTOR_FIELDS) |_| {
@@ -2688,7 +2688,7 @@ pub const Validator = struct {
     /// infer a footprint from it. The extent source is explicit here because a
     /// dynamic entry returns before this is called.
     fn textureDescriptorFrom(info: TextureInfo) texture_layout.TextureDescriptor {
-        const format_code: desc.TextureFormat = @enumFromInt(info.format);
+        const format_code: desc.TextureFormat = @fromBackingInt(@intCast(info.format));
         return .{
             .size = .{
                 .width = info.width,
@@ -3021,8 +3021,8 @@ pub const Validator = struct {
     // ========================================================================
 
     fn resetPassState(self: *Self) void {
-        self.bound_vertex_buffers = .{null} ** 8;
-        self.bound_bind_groups = .{null} ** 4;
+        self.bound_vertex_buffers = @splat(null);
+        self.bound_bind_groups = @splat(null);
     }
 
     fn resetFrameState(self: *Self) void {

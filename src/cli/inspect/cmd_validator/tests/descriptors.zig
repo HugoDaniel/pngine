@@ -109,7 +109,7 @@ fn concreteTexture() TextureInfo {
     return .{
         .width = 2,
         .height = 2,
-        .format = @intFromEnum(Format.rgba8unorm),
+        .format = @backingInt(Format.rgba8unorm),
         .usage = TextureUsage.COPY_DST,
         .sample_count = 1,
         .mip_level_count = 1,

@@ -360,7 +360,7 @@ pub const UniformTable = struct {
     /// which is what the compile-time warning said.
     pub fn controlSlotByName(self: *const UniformTable, strings: *const StringTable, name: []const u8) ?u16 {
         for (self.control_names.items, 0..) |id, i| {
-            const s = strings.get(@enumFromInt(@as(u32, id)));
+            const s = strings.get(@fromBackingInt(@intCast(@as(u32, id))));
             if (s.len == 0) continue; // a reserved slot is unnamed, not settable
             if (std.mem.eql(u8, s, name))
                 return @intCast(i + 1);
@@ -375,7 +375,7 @@ pub const UniformTable = struct {
     /// it with the empty string rather than compacting later slots onto it).
     pub fn controlNameBySlot(self: *const UniformTable, strings: *const StringTable, slot: u16) ?[]const u8 {
         if (slot == 0 or slot > self.control_names.items.len) return null;
-        const name = strings.get(@enumFromInt(@as(u32, self.control_names.items[slot - 1])));
+        const name = strings.get(@fromBackingInt(@intCast(@as(u32, self.control_names.items[slot - 1]))));
         return if (name.len == 0) null else name;
     }
 
@@ -489,12 +489,12 @@ pub const UniformTable = struct {
             // Fields (FIELD_BYTES each). Write into a fixed record addressed by
             // the same offset constants the reader uses — read/write can't drift.
             for (binding.fields) |field| {
-                var rec = [_]u8{0} ** FIELD_BYTES;
+                var rec: [FIELD_BYTES]u8 = @splat(0);
                 std.mem.writeInt(u16, rec[FIELD_OFF_SLOT..][0..2], field.slot, .little);
                 std.mem.writeInt(u16, rec[FIELD_OFF_NAME..][0..2], field.name_string_id, .little);
                 std.mem.writeInt(u16, rec[FIELD_OFF_OFFSET..][0..2], field.offset, .little);
                 std.mem.writeInt(u16, rec[FIELD_OFF_SIZE..][0..2], field.size, .little);
-                rec[FIELD_OFF_TYPE] = @intFromEnum(field.uniform_type);
+                rec[FIELD_OFF_TYPE] = @backingInt(field.uniform_type);
                 rec[FIELD_OFF_ELEM_COUNT] = field.elem_count;
                 try result.appendSlice(gpa, &rec);
             }
@@ -508,7 +508,7 @@ pub const UniformTable = struct {
             const name_count: u16 = @intCast(self.buffer_names.items.len);
             try result.appendSlice(gpa, &std.mem.toBytes(name_count));
             for (self.buffer_names.items) |bn| {
-                var rec = [_]u8{0} ** BUFFER_NAME_BYTES;
+                var rec: [BUFFER_NAME_BYTES]u8 = @splat(0);
                 std.mem.writeInt(u16, rec[0..2], bn.buffer_id, .little);
                 std.mem.writeInt(u16, rec[2..4], bn.name_string_id, .little);
                 rec[4] = bn.pool;
@@ -539,7 +539,7 @@ pub const UniformTable = struct {
             const texture_count: u16 = @intCast(self.texture_names.items.len);
             try result.appendSlice(gpa, &std.mem.toBytes(texture_count));
             for (self.texture_names.items) |tn| {
-                var rec = [_]u8{0} ** TEXTURE_NAME_BYTES;
+                var rec: [TEXTURE_NAME_BYTES]u8 = @splat(0);
                 std.mem.writeInt(u16, rec[0..2], tn.texture_id, .little);
                 std.mem.writeInt(u16, rec[2..4], tn.name_string_id, .little);
                 rec[4] = tn.pool;
@@ -620,7 +620,7 @@ pub fn deserialize(gpa: Allocator, data: []const u8, has_buffer_names: bool, has
                 .size = std.mem.readInt(u16, data[pos + FIELD_OFF_SIZE ..][0..2], .little),
                 // A byte that names no `UniformType` (a newer tag, or a hostile
                 // file) is the enum's own `.unknown`, which every consumer
-                // already skips — never `@enumFromInt` into an exhaustive enum,
+                // already skips — never `@fromBackingInt` into an exhaustive enum,
                 // which is a Debug panic and release UB in every later switch.
                 .uniform_type = std.enums.fromInt(UniformType, data[pos + FIELD_OFF_TYPE]) orelse .unknown,
                 .elem_count = data[pos + FIELD_OFF_ELEM_COUNT],

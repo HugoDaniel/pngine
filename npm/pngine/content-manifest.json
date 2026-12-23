@@ -1,7 +1,7 @@
 {
   "schema": "pngine-package-content-v1",
   "name": "pngine",
-  "version": "4.5.0",
+  "version": "4.7.0",
   "docs": [
     {
       "source": "docs/sjon-reference.md",
@@ -12,8 +12,8 @@
         "schema",
         "sjon"
       ],
-      "bytes": 200311,
-      "sha256": "be57ef1092d55d450db68095d9ab731aee064d537be142d109214788c4b591c0"
+      "bytes": 216030,
+      "sha256": "6c344cd4688612b8b345bc7d57db6199db4f79c2e7e354ed08ba1dd7a1ba303c"
     },
     {
       "source": "docs/architecture.md",
@@ -46,8 +46,8 @@
         "capabilities",
         "surfaces"
       ],
-      "bytes": 46233,
-      "sha256": "c35d35b1a97155aa6f03f8215a4104a0a803df82000ed6509c13b969112a4ff7"
+      "bytes": 46328,
+      "sha256": "5788cea52ead2967cda628298083973b5382e0800c485462a926d66f2d57a466"
     },
     {
       "source": "docs/typescript.md",
@@ -70,8 +70,8 @@
         "resolver",
         "wgsl"
       ],
-      "bytes": 16100,
-      "sha256": "df219de4170943a9299130614ef4619f4aa25cd33ae7b54775a684ccb7034d9a"
+      "bytes": 17743,
+      "sha256": "1da1f791645afd34d9172992b81885c2ab4858a0e6457bca9ed27b49d62f4079"
     },
     {
       "source": "docs/debugging.md",
@@ -107,7 +107,7 @@
         "workflow"
       ],
       "bytes": 10839,
-      "sha256": "1aa34a723449f900c5b6937e0e82f246b8c96c22a3d31687f21efdc8633bb094"
+      "sha256": "3d343aa5e87deddec6a0d583cfd4ae1a7643b24f6ba34da6c4f0d13fe6e18600"
     },
     {
       "source": "docs/verify.md",
@@ -153,8 +153,8 @@
         "guide",
         "llms"
       ],
-      "bytes": 29967,
-      "sha256": "fb3f7d592b8c50ce6ccc4c5c1b7d27cf311e3eb00494ffb491d7718fcd5288b0"
+      "bytes": 31257,
+      "sha256": "e9945c2da434be55551432c9a4a47134c901938dcf860a917b073fab70d7448a"
     }
   ],
   "examples": [

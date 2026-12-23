@@ -14,11 +14,11 @@ pub const StringId = enum(u16) {
     _,
 
     pub fn toInt(self: StringId) u16 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn fromInt(value: u16) StringId {
-        return @enumFromInt(value);
+        return @fromBackingInt(@intCast(value));
     }
 };
 
@@ -27,11 +27,11 @@ pub const DataId = enum(u16) {
     _,
 
     pub fn toInt(self: DataId) u16 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 
     pub fn fromInt(value: u16) DataId {
-        return @enumFromInt(value);
+        return @fromBackingInt(@intCast(value));
     }
 };
 

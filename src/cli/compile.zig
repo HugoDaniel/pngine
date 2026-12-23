@@ -16,6 +16,7 @@ const arg_reader = @import("arg_reader.zig");
 const target_verdicts = @import("target_verdicts.zig");
 const types_gen = @import("types_gen.zig");
 const manifest_mod = @import("manifest.zig");
+const attempt = @import("attempt.zig");
 const build_options = @import("build_options");
 const embedded_wasm: []const u8 = if (build_options.has_embedded_wasm) @embedFile("embedded_wasm") else &.{};
 
@@ -76,6 +77,24 @@ const Options = struct {
     target_count: usize = 0,
 };
 
+/// The root's path as a manifest spells it: null for a stream, which has no
+/// path a watcher could watch.
+fn manifestRootPath(input: []const u8) ?[]const u8 {
+    return if (stdio.isStd(input)) null else input;
+}
+
+/// This invocation's options in the manifest envelope's vocabulary. The same
+/// mapping serves the success manifest and the failed-attempt record, so the
+/// two describe one invocation the same way.
+fn manifestOptions(opts: Options) manifest_mod.Options {
+    return .{
+        .embed_executor = opts.embed_executor,
+        .minify_shaders = opts.minify_shaders,
+        .validate_shaders = opts.validate_shaders,
+        .executors_dir = opts.executors_dir,
+    };
+}
+
 /// Execute the compile command.
 ///
 /// Pre-condition: args is the slice after "compile" command.
@@ -118,8 +137,19 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
         }
     }
 
+    // The compile info is observational and only requested when a target was
+    // named or a manifest was asked for: `target_verdicts` reads its opcode
+    // set plus selection facts, the manifest its read seam. It is declared
+    // before the root is read, so even an unreadable root can be recorded.
+    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
+    defer info.deinit(gpa);
+
     // Read input (a real path by extension, stdin by content).
-    const in = stdio.readInput(gpa, io, input) catch |err| return stdio.reportReadError(err, input);
+    const in = stdio.readInput(gpa, io, input) catch |err| {
+        if (opts.manifest_path != null)
+            attempt.reportRootUnreadable(gpa, io, build_options.version, manifestRootPath(input), stdio.baseDir(input), manifestOptions(opts), err);
+        return stdio.reportReadError(err, input);
+    };
     defer in.deinit(gpa);
 
     if (in.kind != .sjon) {
@@ -127,12 +157,8 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
         return 4;
     }
 
-    // Compile using appropriate compiler based on file extension. The compile
-    // info is observational and only requested when a target was named:
-    // `target_verdicts` reads its opcode set plus selection facts.
+    // Compile using appropriate compiler based on file extension.
     const fallback_wasm: ?[]const u8 = if (embedded_wasm.len > 0) embedded_wasm else null;
-    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
-    defer info.deinit(gpa);
     const result = compileSourceWithPlugins(gpa, io, input, in.bytes, .{
         .embed_executor = opts.embed_executor,
         .executors_dir = opts.executors_dir,
@@ -142,6 +168,18 @@ pub fn run(gpa: Allocator, io: std.Io, args: []const []const u8) !u8 {
         .compile_info = if (opts.target_count > 0 or opts.manifest_path != null) &info else null,
     }) catch |err| {
         std.debug.print("Error: compilation failed: {}\n", .{err});
+        // A host that asked for a manifest asked for dependency evidence; a
+        // failure still owes it the files to watch.
+        if (opts.manifest_path != null) attempt.report(gpa, io, .{
+            .compiler_version = build_options.version,
+            .root_path = manifestRootPath(input),
+            .base_dir = stdio.baseDir(input),
+            .root_bytes = in.bytes,
+            .dependencies = &info.dependencies,
+            .unresolved = &info.unresolved,
+            .options = manifestOptions(opts),
+            .error_name = @errorName(err),
+        });
         return 3;
     };
     defer gpa.free(result.bytecode);

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import os from "node:os"
 
@@ -8,8 +8,9 @@ import { makeFakeCompiler, type FakeDependency } from "./helpers/fake-compiler.t
 
 const tempDirs: string[] = []
 
+// The real path, so a path this file builds equals the one the compile reports.
 function tempDir(prefix = "pngine-watch-"): string {
-	const dir = mkdtempSync(join(os.tmpdir(), prefix))
+	const dir = realpathSync(mkdtempSync(join(os.tmpdir(), prefix)))
 	tempDirs.push(dir)
 	return dir
 }
@@ -197,14 +198,29 @@ describe("watch graph over the compile manifest", () => {
 		expect(marker(await rawLoad(build, t.input, ctx))).toBe("PNGDATA-1")
 		const fragment = join(t.root, "node_modules/@example/base/wgsl/base.wgsl")
 
-		// Vite's own watcher ignores node_modules; this listener is the normal
-		// `change` handler the fallback re-enters through `watcher.emit`.
+		// Vite's own watcher ignores node_modules; the fallback re-enters through
+		// `watcher.emit`, so these stand in for Vite's own listeners: a `change`
+		// is an edit, an `add` or `unlink` reaches the plugin's `watchChange`.
+		const server = fakeServer.server
 		fakeServer.server.watcher.on("change", (file) => {
-			void build.handleHotUpdate({ file, server: fakeServer.server })
+			void build.handleHotUpdate({ file, server })
+		})
+		fakeServer.server.watcher.on("add", (file) => {
+			void build.watchChange(file, { event: "create" })
+		})
+		fakeServer.server.watcher.on("unlink", (file) => {
+			void build.watchChange(file, { event: "delete" })
 		})
 
-		writeFileSync(fragment, readFileSync(fragment, "utf8") + "\n; package edit\n")
-		expect(await waitFor(() => fakeServer.invalidated.includes(fakeServer.id))).toBe(true)
+		// The platform arms a directory's native watcher in its own time (on
+		// macOS, on another thread), so an edit made in the same instant the
+		// watcher is created can fall before it. The edit is repeated until the
+		// watcher has heard one.
+		for (let attempt = 0; attempt < 12 && !fakeServer.invalidated.includes(fakeServer.id); attempt += 1) {
+			appendFileSync(fragment, "\n; package edit\n")
+			await waitFor(() => fakeServer.invalidated.includes(fakeServer.id), 250)
+		}
+		expect(fakeServer.invalidated.includes(fakeServer.id)).toBe(true)
 
 		expect(marker(await rawLoad(build, t.input, ctx))).toBe("PNGDATA-2")
 		expect(counter(fake.counter)).toBe(2)

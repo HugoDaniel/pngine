@@ -40,6 +40,12 @@ const Emitter = @import("Emitter.zig").Emitter;
 /// The compile-time uniform identity table (VGPU-05 Task 1). Public so CLI
 /// code can name `identity.Table` without reaching into a private import.
 pub const identity = @import("identity.zig");
+/// The compile-time frame-program table (the Clock production-fixture plan, §1
+/// item 4): declared controls, guards and frames. Public for the same reason.
+pub const frame_program = @import("frame_program.zig");
+/// What each step reads and writes, built beside the frame-program table (the
+/// Tide plan's step 1). Public for the same reason.
+pub const work = @import("work.zig");
 /// Reader-side WGSL `enable` scanning: the SAME scanner the compiler uses to
 /// record features, exposed so `inspect --json` can report a payload's
 /// features without a second parsing rule that could drift. Callers own the
@@ -194,6 +200,15 @@ pub const Compiler = struct {
         /// allocates nothing and writes no extra byte, so a non-asking caller
         /// is byte-identical to before.
         compile_info: ?*CompileInfo = null,
+        /// Optional caller-owned frame-program reflection: every declared
+        /// control with slot and default, every guard with the work its arms
+        /// select, and each frame's ordered steps (`frame_program.Table`).
+        /// Built once after the walk succeeded, by reading the validated forest
+        /// and the emitter's finished name tables — nothing is re-parsed and no
+        /// payload byte changes. Null on every caller that does not ask, so a
+        /// non-asking caller is byte-identical to before; `pngine validate`
+        /// supplies one.
+        frame_program: ?*frame_program.Table = null,
     };
 
     /// The resolved-package report type, re-exported for the CLI.
@@ -230,10 +245,23 @@ pub const Compiler = struct {
         /// so the opcode set alone cannot reach their rows. Recorded from the
         /// walk beside the opcode set and the identity table; a caller that
         /// never asks pays nothing and no payload byte changes.
-        selection_facts: types.SelectionFactSet = .initEmpty(),
+        selection_facts: types.SelectionFactSet = .empty,
+        /// Every file the compile tried to read and could not, with the reason
+        /// and the form that named it. Unlike `dependencies` this list is
+        /// complete exactly when the compile FAILS on a read — it is what a
+        /// host watches to recover — so it is filled on the failure path too.
+        unresolved: file_resolver.UnresolvedList = .empty,
+        /// The digest of the text the emitter walked: the document, or the
+        /// composition when the document imported others. With `dependencies`
+        /// it is what `DependencyList.revision` names one input revision by —
+        /// the value a host records with a description before baking and
+        /// compares against on a later run (the Tide plan's step 1). All zero
+        /// until a compile succeeds, like every other field here.
+        document_sha256: [32]u8 = @splat(0),
 
         pub fn deinit(self: *CompileInfo, gpa: Allocator) void {
             self.dependencies.deinit(gpa);
+            self.unresolved.deinit(gpa);
             self.packages.deinit(gpa);
             self.features.deinit(gpa);
             self.identity.deinit();
@@ -323,9 +351,14 @@ pub const Compiler = struct {
             .resolver = options.resolver,
             .needs = options.needs,
             .dependencies = if (options.compile_info) |info| &info.dependencies else null,
+            .unresolved = if (options.compile_info) |info| &info.unresolved else null,
             .features = if (options.compile_info) |info| &info.features else null,
             .selection_facts = if (options.compile_info) |info| &info.selection_facts else null,
             .validate_shaders = options.validate_shaders or options.lint_shaders,
+            // The work description is part of the frame-program reflection: it
+            // reads what the walk bound, so the walk records it only for the
+            // caller that asks for the table.
+            .record_work = options.frame_program != null,
         });
         em.lint_shaders = options.lint_shaders;
         em.minify_shaders = options.minify_shaders;
@@ -348,6 +381,12 @@ pub const Compiler = struct {
             info.opcodes = em.builder.getEmitter().opcodes_used;
             info.identity = em.takeIdentityTable();
             em.copyPackageReport(&info.packages) catch return error.OutOfMemory;
+            info.document_sha256 = file_resolver.sha256(v.source);
+        }
+        if (options.frame_program) |sink| {
+            sink.* = try frame_program.build(gpa, &em);
+            errdefer sink.deinit();
+            sink.work = try work.build(gpa, &em, sink);
         }
         const pngb = em.builder.finalize(gpa) catch return error.OutOfMemory;
         // A successful compile always yields a well-formed header. finalize()
@@ -371,6 +410,7 @@ pub const Compiler = struct {
             info.opcodes = em.builder.getEmitter().opcodes_used;
             info.identity = em.takeIdentityTable();
             em.copyPackageReport(&info.packages) catch return error.OutOfMemory;
+            info.document_sha256 = file_resolver.sha256(v.source);
         }
 
         // Definitive plugin set: the union of every EMITTED opcode's requirement
@@ -584,6 +624,7 @@ pub const Compiler = struct {
             .diag = options.diag,
             .needs = options.needs,
             .dependencies = if (options.compile_info) |info| &info.dependencies else null,
+            .unresolved = if (options.compile_info) |info| &info.unresolved else null,
             .root_path = rootRelativePath(options),
         };
         if (options.resolver) |r| {
@@ -1103,7 +1144,7 @@ fn namedBuffers(gpa: Allocator, module: *const bytecode.format.Module) ![]NamedB
     errdefer out.deinit(gpa);
     for (module.uniforms.buffer_names.items) |e| {
         try out.append(gpa, .{
-            .name = module.strings.get(@enumFromInt(e.name_string_id)),
+            .name = module.strings.get(@fromBackingInt(@intCast(e.name_string_id))),
             .buffer_id = e.buffer_id,
             .pool = e.pool,
             .frame_written = e.flags.frame_written,

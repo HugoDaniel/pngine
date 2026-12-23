@@ -624,6 +624,37 @@ export function draw<P extends PngineInstance<any, any, any>>(
   instance: P,
   options?: DrawOptions<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>>,
 ): P;
+
+/** The pixels and canvas backing shape returned by \`captureFrame\`. */
+export interface PngineCapture {
+  /** Backing pixel width, echoed from the canvas that rendered the frame. */
+  readonly width: number;
+  /** Backing pixel height, echoed from the canvas that rendered the frame. */
+  readonly height: number;
+  /** The canvas context's GPUTextureFormat (e.g. "bgra8unorm" or "rgba8unorm"). */
+  readonly format: string;
+  /** The canvas context's alpha mode ("opaque" or "premultiplied"). */
+  readonly alphaMode: string;
+  /** Unpadded top-row-first pixels (\`width * height * 4\` bytes). Owned copy. */
+  readonly data: Uint8Array;
+}
+
+/**
+ * Draw one frame at a fixed time and read the canvas back: the pixels that
+ * frame produced, with the canvas's backing size, format and alpha mode.
+ *
+ * Accepts the same overrides as \`draw\` (\`time\`, \`frame\`, \`uniforms\`,
+ * \`buffers\`, \`textures\`), applied at the head of the frame inside the render
+ * lock. The worker copies the canvas texture into a staging buffer in the same
+ * task as the frame submit and resolves when that copy has been mapped and
+ * copied out. Failure rejects with a \`PngineReadbackError\` (\`source:
+ * "readback"\`) whose \`code\` is \`"capture-failed"\`, \`"capture-timeout"\`,
+ * \`"destroyed"\` or \`"worker-error"\`.
+ */
+export function captureFrame<P extends PngineInstance<any, any, any>>(
+  instance: P,
+  options?: DrawOptions<UniformsOf<P>, BuffersOf<P>, TexturesOf<P>>,
+): Promise<PngineCapture>;
 /**
  * Start (or resume) the clock. \`loop\` is the clock length in seconds, or null
  * for the unbounded clock; absent, a length already set stays. A length that
@@ -967,6 +998,205 @@ export function preflightPayload(
 export function createExecutor(wasmBytes: Uint8Array, imports?: WebAssembly.Imports): Promise<ExecutorInstance>;
 export function getExecutorImports(callbacks?: ExecutorCallbacks): WebAssembly.Imports;
 export function getExecutorVariantName(plugins: PayloadInfo['plugins']): string;
+
+/**
+ * How much pass profiling collects. "summary": one report per submission with
+ * its CPU totals and no rows — the collection-disabled baseline. "cpu": rows
+ * without GPU timestamps. "gpu": rows, and a begin/end timestamp pair per pass
+ * where the device can write one.
+ */
+export type PassProfileMode = "summary" | "cpu" | "gpu";
+
+/** What a pass recorded, read off the command stream and the pass descriptor. */
+export interface PassProfileWork {
+  /** draw, drawIndexed, executeBundles and both indirect draws. */
+  draws: number;
+  /** Draws or dispatches whose count the GPU supplies. */
+  indirect: number;
+  dispatches: number;
+  /** Colour attachments (render passes). */
+  colors: number;
+  depth: boolean;
+  /** At least one colour attachment resolves. */
+  resolve: boolean;
+  /** Attachments whose loadOp is clear. */
+  clears: number;
+  /** Attachments whose storeOp is discard. */
+  discards: number;
+}
+
+/**
+ * One pass's GPU time. Zero is never the placeholder for an unmeasured pass:
+ * "measured" carries numbers (a real zero reads \`begin === end !== 0\`), and
+ * every other status carries nulls and a \`reason\`.
+ */
+export interface PassProfileGpu {
+  /**
+   * "unsupported": the device lacks \`timestamp-query\`, or the implementation
+   * wrote no timestamp for this pass. "expired": the result could not be kept.
+   * "device-lost": the device was lost. "not-requested": a skipped pass, an
+   * authored \`timestampWrites\` the collector must not overwrite, or the
+   * in-flight cap.
+   */
+  status: "measured" | "unsupported" | "expired" | "device-lost" | "not-requested";
+  /** GPU timestamp in nanoseconds, or null. */
+  begin: number | null;
+  end: number | null;
+  /** (end - begin) / 1e6, or null. */
+  durationMs: number | null;
+  reason: string | null;
+}
+
+/**
+ * One pass of one submission. Identity is POSITIONAL — the 4.5 payload names
+ * no pass — so \`passIndex\` is the pass's 0-based ordinal among the frame's
+ * declared passes (Clock: \`prepare\` 0, \`drawHats\` 1, \`picture\` 2), stable
+ * across submissions; it falls back to the pass's position among the
+ * submission's passes when the stream did not match the frame program.
+ */
+export interface PassProfileRow {
+  /** The dispatcher's 1-based count of command buffers executed; a load's init stream is 1 and its first frame 2. */
+  sequence: number;
+  /** The dispatcher's creation ordinal in its thread, from 1; a reload or device-loss recovery builds a new one. */
+  generation: number;
+  passIndex: number;
+  /** Position among the submission's begin-pass commands; null for a skipped step. */
+  streamIndex: number | null;
+  kind: "render" | "compute";
+  /** "skipped": a declared step that emitted no commands in this submission. */
+  state: "selected" | "skipped";
+  /** A \`:\`init\` step, reported on the frame that runs it and left out afterwards. */
+  once: boolean;
+  /** The pass's own encode span, begin-pass to end-pass; null for a skipped step. */
+  cpuEncodeMs: number | null;
+  /** The submission's \`queue.submit\` call (finish included); null when nothing was submitted or the step was skipped. */
+  cpuSubmitMs: number | null;
+  work: PassProfileWork | null;
+  gpu: PassProfileGpu;
+}
+
+/** How the submission's passes were matched to the frame's declared steps. */
+export interface PassProfileSteps {
+  /**
+   * "matched": every begin-pass command equals the frame program's prediction
+   * for it in kind, colour attachments, draws and dispatches. "mismatch": the
+   * stream opened something else, so rows are positional and nothing is called
+   * skipped. "unavailable": the frame program could not be read.
+   */
+  status: "matched" | "mismatch" | "unavailable" | "not-a-frame";
+  reason: string | null;
+  /** How many passes the frame declares. */
+  declared: number;
+}
+
+/**
+ * How long the GPU waited before this submission, beyond the fastest
+ * submission in a window — an ESTIMATE, and null when this submission did not
+ * time its first pass. \`method\` states the arithmetic; the CPU and GPU clock
+ * offset is not observable without a calibration the runtime does not perform.
+ */
+export interface PassProfileQueueDelay {
+  status: "estimated" | "unavailable";
+  ms: number | null;
+  samples: number;
+  method: string;
+}
+
+/**
+ * One submission. Posted once, when every row in it is final: at once when no
+ * row waits on the GPU, otherwise when its timestamp batch completes — so
+ * reports of different sequences may arrive out of order, each naming its own.
+ * Times are the worker's \`performance.now()\`; \`clockOrigin\` in the summary
+ * is that clock's origin. \`frame.time\` is piece time — the join key for a
+ * host's own timeline (score ticks); \`cpu.encodeStart\` and
+ * \`cpu.submitEnd\` are when the work happened.
+ */
+export interface PassProfileReport {
+  schema: 1;
+  type: "submission";
+  sequence: number;
+  generation: number;
+  /**
+   * The \`(frame …)\` by define order, the executor's frame counter and the
+   * frame's time argument (the piece time a host seeks to); null for a stream
+   * that is not a frame (a load's init stream).
+   */
+  frame: { index: number; counter: number; time: number | null } | null;
+  /** Null in "summary" mode. */
+  steps: PassProfileSteps | null;
+  /** Submission totals; time awaiting an async command is not encode time. */
+  cpu: {
+    encodeMs: number;
+    submitMs: number | null;
+    encodeStart: number;
+    submitEnd: number | null;
+    submits: number;
+    commands: number;
+  };
+  /** Null in "summary" mode. */
+  rows: PassProfileRow[] | null;
+  queueDelay: PassProfileQueueDelay | null;
+  /** How long after the submit this report was posted; 0 for an immediate one. */
+  delayMs: number | null;
+}
+
+/** The collector's state, as \`getPassProfile\` resolves it. */
+export interface PassProfileSummary {
+  mode: PassProfileMode;
+  /** Whether begin/end timestamps are being collected. */
+  timestamps: boolean;
+  timestampReason: string | null;
+  generation: number;
+  /** Query sets and buffer pairs held right now. */
+  retained: number;
+  /** Batches submitted and not yet complete. */
+  inFlight: number;
+  maxInFlight: number;
+  passesPerBatch: number;
+  expiryMs: number;
+  /** Submissions and rows reported so far; \`measured\`, \`expired\` and \`deviceLost\` count rows by their \`gpu.status\`; \`sinkErrors\` counts \`onReport\` calls that threw. */
+  counts: {
+    submissions: number;
+    rows: number;
+    measured: number;
+    expired: number;
+    deviceLost: number;
+    sinkErrors: number;
+  };
+  deviceLost: boolean;
+  disposed: boolean;
+  /** \`performance.timeOrigin\` of the clock the rows use. */
+  clockOrigin: number;
+}
+
+/** \`setPassProfile\`'s settings. \`onReport\` stays on the main thread; only the numbers cross to the worker. */
+export interface PassProfileOptions {
+  mode?: PassProfileMode;
+  /** The cap on retained query sets and in-flight batches. Default 4. */
+  maxInFlight?: number;
+  /** Begin/end pairs one query set holds. Default 16. */
+  passesPerBatch?: number;
+  /** A submitted timestamp batch not complete after this many ms is "expired". Default 1000. */
+  expiryMs?: number;
+  /** Samples the queue-delay minimum is taken over. Default 64. */
+  queueDelayWindow?: number;
+  /** Receives one report per submission, from the worker. */
+  onReport?: (report: PassProfileReport) => void;
+}
+
+/**
+ * Opt in to pass profiling, or out again with \`null\`. Nothing is collected
+ * until a host calls this. Diagnostic only: the runtime never routes a result
+ * into a control or a quality decision. Returns the instance; on a destroyed
+ * instance it returns the instance and posts nothing. A non-object, non-null
+ * argument is a TypeError before anything posts.
+ */
+export function setPassProfile(instance: PngineInstance, options: PassProfileOptions | null): PngineInstance;
+/**
+ * The collector's state, or null when none is collecting, the instance is
+ * destroyed, or the worker did not answer within its request budget.
+ */
+export function getPassProfile(instance: PngineInstance): Promise<PassProfileSummary | null>;
 `;
 
 const coreTypes = `

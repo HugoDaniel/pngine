@@ -72,8 +72,8 @@ pub fn handle(
             for (0..count) |i| {
                 attachments[i] = .{
                     .texture_id = try wire.narrowU16(try self.read_varint()),
-                    .load_op = @enumFromInt(try self.read_byte()),
-                    .store_op = @enumFromInt(try self.read_byte()),
+                    .load_op = @fromBackingInt(@intCast(try self.read_byte())),
+                    .store_op = @fromBackingInt(@intCast(try self.read_byte())),
                     .clear_r_bits = try self.read_raw_u32(),
                     .clear_g_bits = try self.read_raw_u32(),
                     .clear_b_bits = try self.read_raw_u32(),
@@ -104,8 +104,8 @@ pub fn handle(
             for (0..count) |i| {
                 attachments[i] = .{
                     .target = try wire.narrowU16(try self.read_varint()),
-                    .load_op = @enumFromInt(try self.read_byte()),
-                    .store_op = @enumFromInt(try self.read_byte()),
+                    .load_op = @fromBackingInt(@intCast(try self.read_byte())),
+                    .store_op = @fromBackingInt(@intCast(try self.read_byte())),
                     .clear_r_bits = try self.read_raw_u32(),
                     .clear_g_bits = try self.read_raw_u32(),
                     .clear_b_bits = try self.read_raw_u32(),

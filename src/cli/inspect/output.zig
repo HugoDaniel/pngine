@@ -235,7 +235,7 @@ fn writeRequirementArray(writer: *std.Io.Writer, requirements: []const types.Req
 /// The registry rows a materialized payload report reaches. `document.empty`
 /// is a pseudo requirement, never a row; a taint carries that state instead.
 fn payloadBits(payload: types.PayloadInfo) target_verdicts.Bits {
-    var bits: target_verdicts.Bits = .initEmpty();
+    var bits: target_verdicts.Bits = .empty;
     for (payload.requirements) |requirement| {
         if (capabilities.requirementIndexForId(requirement.id)) |row_index| bits.set(row_index);
     }
@@ -243,7 +243,7 @@ fn payloadBits(payload: types.PayloadInfo) target_verdicts.Bits {
 }
 
 fn requirementsBits(requirements: []const types.RequirementInfo) target_verdicts.Bits {
-    var bits: target_verdicts.Bits = .initEmpty();
+    var bits: target_verdicts.Bits = .empty;
     for (requirements) |requirement| {
         if (capabilities.requirementIndexForId(requirement.id)) |row_index| bits.set(row_index);
     }
@@ -709,7 +709,7 @@ fn writeCommandSummary(writer: *std.Io.Writer, commands: []const CommandInfo, re
     var compute_count: u32 = 0;
 
     for (commands) |cmd_info| {
-        const tag: u8 = @intFromEnum(cmd_info.cmd);
+        const tag: u8 = @backingInt(cmd_info.cmd);
         if (tag >= 0x01 and tag <= 0x0F) {
             resource_count += 1;
         } else if (tag >= 0x10 and tag <= 0x1F) {
@@ -876,7 +876,7 @@ fn outputHumanCommandList(commands: []const CommandInfo, verbose: bool, result: 
     var compute_count: u32 = 0;
 
     for (commands) |cmd_info| {
-        const tag: u8 = @intFromEnum(cmd_info.cmd);
+        const tag: u8 = @backingInt(cmd_info.cmd);
         if (tag >= 0x01 and tag <= 0x0F) {
             resource_count += 1;
         } else if (cmd_info.cmd == .draw or cmd_info.cmd == .draw_indexed) {

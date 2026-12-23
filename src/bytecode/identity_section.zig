@@ -299,7 +299,7 @@ const SortCtx = struct {
             fieldOrder(u64, ra.layout_signature, rb.layout_signature),
             fieldOrder(u8, poolTag(ra.pool), poolTag(rb.pool)),
             fieldOrder(u8, poolCount(ra.pool), poolCount(rb.pool)),
-            fieldOrder(u8, @intFromEnum(ra.lowerer), @intFromEnum(rb.lowerer)),
+            fieldOrder(u8, @backingInt(ra.lowerer), @backingInt(rb.lowerer)),
             order(na.module, nb.module),
             order(na.binding_variable, nb.binding_variable),
             order(na.path, nb.path),
@@ -372,7 +372,7 @@ pub fn serialize(gpa: Allocator, rows: []const RowInput, strings: *const StringT
         writeU64(out, at + 32, row.layout_signature);
         out[at + 40] = row.uniform_type;
         out[at + 41] = row.elem_count;
-        out[at + 42] = @intFromEnum(row.lowerer);
+        out[at + 42] = @backingInt(row.lowerer);
     }
 
     assert(out.len == total);

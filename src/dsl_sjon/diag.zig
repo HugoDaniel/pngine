@@ -67,6 +67,9 @@ pub const Diag = struct {
     pub const MAX_ENTRIES = 64;
     pub const ARENA_BYTES = 16 * 1024;
 
+    /// Where `intern` put a string: `len == 0` when the arena had no room.
+    const Interned = struct { off: u32, len: u32 };
+
     /// A resolved 1-based source location handed to `reportAt` (the Emitter
     /// cross-validation checks in R2b). `end_line == 0` marks a point diagnostic.
     /// The Emitter's `locate` produces these from a `tree.spanOf` byte span,
@@ -115,6 +118,11 @@ pub const Diag = struct {
         shader_len: u32 = 0, // 0 == absent (WGSL module name, routes to WGSL view)
         file_off: u32 = 0,
         file_len: u32 = 0, // 0 == absent; when set, line/col are inside THAT file
+        /// The file a read-failure diagnostic is ABOUT, as the document spelled
+        /// it — distinct from `file`, which is the document the finding is IN.
+        /// Absent for every diagnostic that is not about a named file.
+        requested_off: u32 = 0,
+        requested_len: u32 = 0, // 0 == absent
         msg_off: u32 = 0,
         msg_len: u32 = 0,
     };
@@ -125,7 +133,7 @@ pub const Diag = struct {
 
     /// Copy `s` into the message arena; returns `(off, len)`. Overflow → len 0
     /// (the field reads as absent) — never partial/garbage.
-    fn intern(self: *Diag, s: []const u8) struct { off: u32, len: u32 } {
+    fn intern(self: *Diag, s: []const u8) Interned {
         if (s.len == 0) return .{ .off = 0, .len = 0 };
         if (self.arena_len + s.len > ARENA_BYTES) return .{ .off = 0, .len = 0 };
         const off = self.arena_len;
@@ -186,7 +194,7 @@ pub const Diag = struct {
             self.domain = domain;
             self.set = true;
         }
-        self.collect(domain, .err, loc, shader, "", "", s);
+        self.collect(domain, .err, loc, shader, "", "", "", s);
     }
 
     /// `reportAtCode` for a refusal whose evidence is a FIELD PATH in another
@@ -227,7 +235,7 @@ pub const Diag = struct {
             self.domain = domain;
             self.set = true;
         }
-        self.collect(domain, .err, loc, shader, code, path, s);
+        self.collect(domain, .err, loc, shader, code, "", path, s);
     }
 
     /// `reportAt` with a stable diagnostic code: the same first-writer headline
@@ -240,6 +248,23 @@ pub const Diag = struct {
         domain: Domain,
         loc: ?Located,
         code: []const u8,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        self.reportCoded(domain, loc, code, "", shader, fmt, args);
+    }
+
+    /// A coded finding's headline and located entry. `requested` is the file
+    /// the finding is about, when it is one; it is stored ahead of the entry's
+    /// context (shader tag, field path, naming document) so that a sink running
+    /// out of room loses context before it loses the path.
+    fn reportCoded(
+        self: *Diag,
+        domain: Domain,
+        loc: ?Located,
+        code: []const u8,
+        requested: []const u8,
         shader: []const u8,
         comptime fmt: []const u8,
         args: anytype,
@@ -257,7 +282,43 @@ pub const Diag = struct {
             self.domain = domain;
             self.set = true;
         }
-        self.collect(domain, .err, loc, shader, code, "", s);
+        self.collect(domain, .err, loc, shader, code, requested, "", s);
+    }
+
+    /// `reportAtCode` for a finding ABOUT a file the document names: the same
+    /// headline and located entry, plus the requested path as a structured
+    /// `requestedPath` beside the code. A watcher reads where to look without
+    /// parsing the message, and the `file` on `loc` (when set) still names the
+    /// imported document the naming form was written in.
+    pub fn reportAtCodeRequested(
+        self: *Diag,
+        domain: Domain,
+        loc: ?Located,
+        code: []const u8,
+        requested: []const u8,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        std.debug.assert(requested.len > 0);
+        self.reportCoded(domain, loc, code, requested, shader, fmt, args);
+    }
+
+    /// Attach `requested` as the structured `requestedPath` of the entry a
+    /// reporter appended since `before`. The entry is the one just appended; a
+    /// sink that dropped it has nothing to tag, and `dropped` already says so.
+    /// Lets any reporter — `reportAtCodePath` included — carry the file its
+    /// finding is about. A path the arena has no room for is left out rather
+    /// than truncated or refused: the entry keeps its code and its sentence,
+    /// and the attempt record still lists the path in full.
+    pub fn tagRequested(self: *Diag, before: u32, requested: []const u8) void {
+        std.debug.assert(requested.len > 0);
+        std.debug.assert(before <= self.count);
+        if (self.count == before) return;
+        const r = self.intern(requested);
+        self.entries[self.count - 1].requested_off = r.off;
+        self.entries[self.count - 1].requested_len = r.len;
+        std.debug.assert(self.entries[self.count - 1].requested_len <= self.arena_len);
     }
 
     /// Record a WARNING-severity diagnostic (advisory — the uniform-table
@@ -281,12 +342,12 @@ pub const Diag = struct {
         }
         var tmp: [512]u8 = undefined;
         const s = std.fmt.bufPrint(&tmp, fmt, args) catch "diagnostic message too long";
-        self.collect(domain, .warning, loc, shader, "", "", s);
+        self.collect(domain, .warning, loc, shader, "", "", "", s);
     }
 
     /// Shared collect-all append for `reportAt`/`warnAt`: intern the formatted
     /// message + shader tag, entry located iff `loc` is present.
-    fn collect(self: *Diag, domain: Domain, severity: Severity, loc: ?Located, shader: []const u8, code: []const u8, path: []const u8, s: []const u8) void {
+    fn collect(self: *Diag, domain: Domain, severity: Severity, loc: ?Located, shader: []const u8, code: []const u8, requested: []const u8, path: []const u8, s: []const u8) void {
         const m = self.intern(s);
         // The arena filled up. An entry whose message did not fit reads to every
         // consumer as a diagnostic with no text — `writeJson` emits
@@ -300,8 +361,9 @@ pub const Diag = struct {
             self.dropped += 1;
             return;
         }
-        const sh = self.intern(shader);
         const c = self.intern(code);
+        const r = self.intern(requested);
+        const sh = self.intern(shader);
         const p = self.intern(path);
         var e: Entry = .{
             .domain = domain,
@@ -310,6 +372,8 @@ pub const Diag = struct {
             .code_len = c.len,
             .path_off = p.off,
             .path_len = p.len,
+            .requested_off = r.off,
+            .requested_len = r.len,
             .shader_off = sh.off,
             .shader_len = sh.len,
             .msg_off = m.off,
@@ -358,6 +422,12 @@ pub const Diag = struct {
     /// `reportAtCodePath` puts in the message.
     pub fn entryPath(self: *const Diag, e: Entry) []const u8 {
         return self.sliceOf(e.path_off, e.path_len);
+    }
+
+    /// The file a read-failure `Entry` is about (empty for an ordinary
+    /// diagnostic). The read side of the JSON channel's `requestedPath`.
+    pub fn entryRequested(self: *const Diag, e: Entry) []const u8 {
+        return self.sliceOf(e.requested_off, e.requested_len);
     }
 
     /// Record a LOCATED diagnostic (the SJON structural stream today; the Emitter
@@ -507,6 +577,11 @@ pub const Diag = struct {
                 w.jsonStr(self.sliceOf(e.shader_off, e.shader_len));
                 w.byte('"');
             }
+            if (e.requested_len != 0) {
+                w.raw(",\"requestedPath\":\"");
+                w.jsonStr(self.sliceOf(e.requested_off, e.requested_len));
+                w.byte('"');
+            }
             w.raw(",\"message\":\"");
             w.jsonStr(self.sliceOf(e.msg_off, e.msg_len));
             w.raw("\"}");
@@ -561,6 +636,11 @@ pub const Diag = struct {
             if (e.file_len != 0) {
                 w.raw(",\"file\":\"");
                 w.jsonStr(self.sliceOf(e.file_off, e.file_len));
+                w.byte('"');
+            }
+            if (e.requested_len != 0) {
+                w.raw(",\"requestedPath\":\"");
+                w.jsonStr(self.sliceOf(e.requested_off, e.requested_len));
                 w.byte('"');
             }
             w.raw(",\"message\":\"");

@@ -65,7 +65,7 @@ fn readTextureFacts(data: []const u8) TextureFacts {
                 else => {},
             },
             .enum_val => switch (tf) {
-                .format => tex_format = @enumFromInt(tlvByte(field.scalar)),
+                .format => tex_format = @fromBackingInt(@intCast(tlvByte(field.scalar))),
                 .usage => usage = descriptors.TextureUsage.fromU8(tlvByte(field.scalar)),
                 .dimension => dimension = switch (field.scalar) {
                     0 => .d1,
@@ -163,7 +163,7 @@ fn readTextureBufferCopy(self: anytype, comptime op: OpCode) !TextureBufferCopy 
             .rows_per_image = if (has_rows_per_image) p.rows_per_image else null,
             .origin = .{ .x = p.origin_x, .y = p.origin_y, .z = p.origin_z },
             .mip_level = p.mip_level,
-            .aspect = @enumFromInt(p.aspect),
+            .aspect = @fromBackingInt(@intCast(p.aspect)),
             .size = if (has_size) .{
                 .width = p.size_width,
                 .height = p.size_height,
@@ -206,7 +206,7 @@ pub fn handle(
                 .rows_per_image = if (has_rows_per_image) p.rows_per_image else null,
                 .origin = .{ .x = p.origin_x, .y = p.origin_y, .z = p.origin_z },
                 .mip_level = p.mip_level,
-                .aspect = @enumFromInt(p.aspect),
+                .aspect = @fromBackingInt(@intCast(p.aspect)),
                 .size = if (has_size) .{
                     .width = p.size_width,
                     .height = p.size_height,
@@ -309,7 +309,7 @@ pub fn handle(
                         .texture_id = source_id,
                         .mip_level = p.source_mip,
                         .origin = .{ .x = p.source_origin_x, .y = p.source_origin_y, .z = p.source_origin_z },
-                        .aspect = @enumFromInt(p.source_aspect),
+                        .aspect = @fromBackingInt(@intCast(p.source_aspect)),
                     },
                     .destination = .{
                         .texture_id = destination_id,
@@ -319,7 +319,7 @@ pub fn handle(
                             .y = p.destination_origin_y,
                             .z = p.destination_origin_z,
                         },
-                        .aspect = @enumFromInt(p.destination_aspect),
+                        .aspect = @fromBackingInt(@intCast(p.destination_aspect)),
                     },
                     .size = if (has_size) .{
                         .width = p.size_width,

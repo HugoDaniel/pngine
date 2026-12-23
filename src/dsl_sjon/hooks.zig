@@ -3827,7 +3827,7 @@ fn mipFormatProblem(fmt: values.TextureFormat) ?[]const u8 {
 /// The compressed families' byte ranges (BC 0x80–0x8D, ETC2/EAC 0x90–0x99,
 /// ASTC 0xA0–0xBB; gaps included, which only over-approximates a refusal).
 fn isMipChainCompressed(fmt: values.TextureFormat) bool {
-    const code = @intFromEnum(fmt);
+    const code = @backingInt(fmt);
     return code >= 0x80 and code <= 0xbb;
 }
 

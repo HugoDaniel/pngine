@@ -308,7 +308,7 @@ fn injectUniformWrites(
     var pc: u32 = 0;
     for (0..MAX_BYTECODE_WALK) |_| {
         if (pc >= bc.len) break;
-        const op: pngine.opcodes.OpCode = @enumFromInt(bc[pc]);
+        const op: pngine.opcodes.OpCode = @fromBackingInt(@intCast(bc[pc]));
         const operands = pc + 1;
         // `skipParams` never advances past `bc.len`, and never below `operands`
         // — so the walk consumes at least the opcode byte per iteration and
@@ -346,7 +346,7 @@ fn injectUniformWrites(
             }
             return FlattenError.UnsupportedByMini;
         }
-        try cmds.append(gpa, @intFromEnum(cmd));
+        try cmds.append(gpa, @backingInt(cmd));
         try appendU16(gpa, cmds, @intCast(r1.value));
         try appendU32(gpa, cmds, r2.value);
         try appendU16(gpa, cmds, @intCast(r3.value));
@@ -394,7 +394,7 @@ fn resolveData(gpa: Allocator, ctx: Ctx, data_id: u16) !u32 {
     std.debug.assert(ctx.data_section.items.len <= std.math.maxInt(u32));
     if (ctx.data_map.get(data_id)) |offset| return offset;
 
-    const data = ctx.module.data.get(@enumFromInt(data_id));
+    const data = ctx.module.data.get(@fromBackingInt(@intCast(data_id)));
     const offset: u32 = @intCast(ctx.data_section.items.len);
     try ctx.data_map.put(gpa, data_id, offset);
     try ctx.data_section.appendSlice(gpa, data);
@@ -487,7 +487,7 @@ fn resolveWgsl(gpa: Allocator, ctx: Ctx, wgsl_id: u16) !struct { offset: u32, le
     const root = wgslEntryFor(ctx.module, wgsl_id) orelse {
         // Not a WGSL module at all: the id names data-section bytes directly,
         // which have no imports to splice.
-        const data = ctx.module.data.get(@enumFromInt(wgsl_id));
+        const data = ctx.module.data.get(@fromBackingInt(@intCast(wgsl_id)));
         const offset: u32 = @intCast(ctx.data_section.items.len);
         try ctx.data_section.appendSlice(gpa, data);
         try ctx.data_map.put(gpa, offset_key, offset);
@@ -502,7 +502,7 @@ fn resolveWgsl(gpa: Allocator, ctx: Ctx, wgsl_id: u16) !struct { offset: u32, le
     const offset: u32 = @intCast(ctx.data_section.items.len);
     for (order.items) |id| {
         const entry = ctx.module.wgsl.get(id) orelse continue;
-        try ctx.data_section.appendSlice(gpa, ctx.module.data.get(@enumFromInt(entry.data_id)));
+        try ctx.data_section.appendSlice(gpa, ctx.module.data.get(@fromBackingInt(@intCast(entry.data_id))));
     }
     const total_size: u32 = @intCast(ctx.data_section.items.len - offset);
 
@@ -624,7 +624,7 @@ fn serializeResourceCall(
     switch (call.call_type) {
         .create_buffer => {
             const p = call.params.create_buffer;
-            try cmds.append(gpa, @intFromEnum(Cmd.create_buffer));
+            try cmds.append(gpa, @backingInt(Cmd.create_buffer));
             try appendU16(gpa, cmds, p.buffer_id);
             try appendU32(gpa, cmds, p.size);
             try appendU16(gpa, cmds, p.usage);
@@ -632,7 +632,7 @@ fn serializeResourceCall(
         .create_shader_module => {
             const p = call.params.create_shader_module;
             const wgsl = try resolveWgsl(gpa, ctx, p.code_data_id);
-            try cmds.append(gpa, @intFromEnum(Cmd.create_shader));
+            try cmds.append(gpa, @backingInt(Cmd.create_shader));
             try appendU16(gpa, cmds, p.shader_id);
             try appendU32(gpa, cmds, wgsl.offset);
             try appendU32(gpa, cmds, wgsl.len);
@@ -646,8 +646,8 @@ fn serializeResourceCall(
         .create_render_pipeline => {
             const p = call.params.create_render_pipeline;
             const offset = try resolveData(gpa, ctx, p.descriptor_data_id);
-            const data = ctx.module.data.get(@enumFromInt(p.descriptor_data_id));
-            try cmds.append(gpa, @intFromEnum(Cmd.create_render_pipeline));
+            const data = ctx.module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
+            try cmds.append(gpa, @backingInt(Cmd.create_render_pipeline));
             try appendU16(gpa, cmds, p.pipeline_id);
             try appendU32(gpa, cmds, offset);
             try appendU32(gpa, cmds, @intCast(data.len));
@@ -655,8 +655,8 @@ fn serializeResourceCall(
         .create_compute_pipeline => {
             const p = call.params.create_compute_pipeline;
             const offset = try resolveData(gpa, ctx, p.descriptor_data_id);
-            const data = ctx.module.data.get(@enumFromInt(p.descriptor_data_id));
-            try cmds.append(gpa, @intFromEnum(Cmd.create_compute_pipeline));
+            const data = ctx.module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
+            try cmds.append(gpa, @backingInt(Cmd.create_compute_pipeline));
             try appendU16(gpa, cmds, p.pipeline_id);
             try appendU32(gpa, cmds, offset);
             try appendU32(gpa, cmds, @intCast(data.len));
@@ -679,8 +679,8 @@ fn serializeResourceCall(
             // no-requirement: serializeRange's catch attributes this tagged layout to resource.bind-group-layout.
             if (pngine.opcodes.layoutIdIsBindGroupLayout(p.layout_id)) return error.UnsupportedByMini;
             const offset = try resolveData(gpa, ctx, p.entry_data_id);
-            const data = ctx.module.data.get(@enumFromInt(p.entry_data_id));
-            try cmds.append(gpa, @intFromEnum(Cmd.create_bind_group));
+            const data = ctx.module.data.get(@fromBackingInt(@intCast(p.entry_data_id)));
+            try cmds.append(gpa, @backingInt(Cmd.create_bind_group));
             try appendU16(gpa, cmds, p.group_id);
             try appendU16(gpa, cmds, p.layout_id);
             try appendU32(gpa, cmds, offset);
@@ -700,7 +700,7 @@ fn serializePassCall(
     switch (call.call_type) {
         .begin_render_pass => {
             const p = call.params.begin_render_pass;
-            try cmds.append(gpa, @intFromEnum(Cmd.begin_render_pass_f32));
+            try cmds.append(gpa, @backingInt(Cmd.begin_render_pass_f32));
             try appendU16(gpa, cmds, p.color_texture_id);
             try cmds.append(gpa, p.load_op);
             try cmds.append(gpa, p.store_op);
@@ -710,29 +710,29 @@ fn serializePassCall(
             try appendU32(gpa, cmds, p.clear_b_bits);
             try appendU32(gpa, cmds, p.clear_a_bits);
         },
-        .begin_compute_pass => try cmds.append(gpa, @intFromEnum(Cmd.begin_compute_pass)),
-        .end_pass => try cmds.append(gpa, @intFromEnum(Cmd.end_pass)),
-        .submit => try cmds.append(gpa, @intFromEnum(Cmd.submit)),
+        .begin_compute_pass => try cmds.append(gpa, @backingInt(Cmd.begin_compute_pass)),
+        .end_pass => try cmds.append(gpa, @backingInt(Cmd.end_pass)),
+        .submit => try cmds.append(gpa, @backingInt(Cmd.submit)),
         .set_pipeline => {
             const p = call.params.set_pipeline;
-            try cmds.append(gpa, @intFromEnum(Cmd.set_pipeline));
+            try cmds.append(gpa, @backingInt(Cmd.set_pipeline));
             try appendU16(gpa, cmds, p.pipeline_id);
         },
         .set_bind_group => {
             const p = call.params.set_bind_group;
-            try cmds.append(gpa, @intFromEnum(Cmd.set_bind_group));
+            try cmds.append(gpa, @backingInt(Cmd.set_bind_group));
             try cmds.append(gpa, p.slot);
             try appendU16(gpa, cmds, p.group_id);
         },
         .set_vertex_buffer => {
             const p = call.params.set_vertex_buffer;
-            try cmds.append(gpa, @intFromEnum(Cmd.set_vertex_buffer));
+            try cmds.append(gpa, @backingInt(Cmd.set_vertex_buffer));
             try cmds.append(gpa, p.slot);
             try appendU16(gpa, cmds, p.buffer_id);
         },
         .draw => {
             const p = call.params.draw;
-            try cmds.append(gpa, @intFromEnum(Cmd.draw));
+            try cmds.append(gpa, @backingInt(Cmd.draw));
             try appendU32(gpa, cmds, p.vertex_count);
             try appendU32(gpa, cmds, p.instance_count);
             try appendU32(gpa, cmds, p.first_vertex);
@@ -740,7 +740,7 @@ fn serializePassCall(
         },
         .draw_indexed => {
             const p = call.params.draw_indexed;
-            try cmds.append(gpa, @intFromEnum(Cmd.draw_indexed));
+            try cmds.append(gpa, @backingInt(Cmd.draw_indexed));
             try appendU32(gpa, cmds, p.index_count);
             try appendU32(gpa, cmds, p.instance_count);
             try appendU32(gpa, cmds, p.first_index);
@@ -749,7 +749,7 @@ fn serializePassCall(
         },
         .dispatch => {
             const p = call.params.dispatch;
-            try cmds.append(gpa, @intFromEnum(Cmd.dispatch));
+            try cmds.append(gpa, @backingInt(Cmd.dispatch));
             try appendU32(gpa, cmds, p.x);
             try appendU32(gpa, cmds, p.y);
             try appendU32(gpa, cmds, p.z);

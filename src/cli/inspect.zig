@@ -649,7 +649,7 @@ fn reportEntryPoints(calls: []const Call, module: *const format.Module) void {
         switch (call.call_type) {
             .create_render_pipeline => {
                 const data_id = call.params.create_render_pipeline.descriptor_data_id;
-                const data = module.data.get(@enumFromInt(data_id));
+                const data = module.data.get(@fromBackingInt(@intCast(data_id)));
 
                 if (findJsonString(data, "\"vertex\"") != null) {
                     if (!reported_any) {
@@ -669,7 +669,7 @@ fn reportEntryPoints(calls: []const Call, module: *const format.Module) void {
             },
             .create_compute_pipeline => {
                 const data_id = call.params.create_compute_pipeline.descriptor_data_id;
-                const data = module.data.get(@enumFromInt(data_id));
+                const data = module.data.get(@fromBackingInt(@intCast(data_id)));
 
                 if (findJsonString(data, "\"compute\"") != null) {
                     if (!reported_any) {
@@ -754,7 +754,7 @@ fn validateDescriptors(calls: []const Call, module: *const format.Module) u32 {
         switch (call.call_type) {
             .create_texture => {
                 const data_id = call.params.create_texture.descriptor_data_id;
-                const data = module.data.get(@enumFromInt(data_id));
+                const data = module.data.get(@fromBackingInt(@intCast(data_id)));
 
                 if (data.len < 2) {
                     std.debug.print("  Error: texture descriptor too short ({d} bytes)\n", .{data.len});
@@ -763,14 +763,14 @@ fn validateDescriptors(calls: []const Call, module: *const format.Module) u32 {
                 }
 
                 const type_tag = data[0];
-                if (type_tag != @intFromEnum(DescriptorEncoder.DescriptorType.texture)) {
+                if (type_tag != @backingInt(DescriptorEncoder.DescriptorType.texture)) {
                     std.debug.print("  Error: texture descriptor has invalid type tag 0x{X:0>2}\n", .{type_tag});
                     error_count += 1;
                 }
             },
             .create_sampler => {
                 const data_id = call.params.create_sampler.descriptor_data_id;
-                const data = module.data.get(@enumFromInt(data_id));
+                const data = module.data.get(@fromBackingInt(@intCast(data_id)));
 
                 if (data.len < 2) {
                     std.debug.print("  Error: sampler descriptor too short ({d} bytes)\n", .{data.len});
@@ -779,14 +779,14 @@ fn validateDescriptors(calls: []const Call, module: *const format.Module) u32 {
                 }
 
                 const type_tag = data[0];
-                if (type_tag != @intFromEnum(DescriptorEncoder.DescriptorType.sampler)) {
+                if (type_tag != @backingInt(DescriptorEncoder.DescriptorType.sampler)) {
                     std.debug.print("  Error: sampler descriptor has invalid type tag 0x{X:0>2}\n", .{type_tag});
                     error_count += 1;
                 }
             },
             .create_bind_group => {
                 const data_id = call.params.create_bind_group.entry_data_id;
-                const data = module.data.get(@enumFromInt(data_id));
+                const data = module.data.get(@fromBackingInt(@intCast(data_id)));
 
                 if (data.len < 2) {
                     std.debug.print("  Error: bind group descriptor too short ({d} bytes)\n", .{data.len});
@@ -795,7 +795,7 @@ fn validateDescriptors(calls: []const Call, module: *const format.Module) u32 {
                 }
 
                 const type_tag = data[0];
-                if (type_tag != @intFromEnum(DescriptorEncoder.DescriptorType.bind_group)) {
+                if (type_tag != @backingInt(DescriptorEncoder.DescriptorType.bind_group)) {
                     std.debug.print("  Error: bind group descriptor has invalid type tag 0x{X:0>2}\n", .{type_tag});
                     error_count += 1;
                     continue;

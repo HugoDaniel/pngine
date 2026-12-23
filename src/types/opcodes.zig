@@ -786,7 +786,7 @@ pub const BufferUsage = packed struct(u16) {
 /// Load operation for render pass attachments.
 ///
 /// NON-EXHAUSTIVE for the same reason `OpCode` is: both decoders build one of
-/// these with `@enumFromInt` straight off the wire, and a PNG carrying a byte
+/// these with `@fromBackingInt` straight off the wire, and a PNG carrying a byte
 /// ≥ 2 is illegal behaviour on an exhaustive enum — undefined in ReleaseSmall,
 /// which is the mode the embedded executor ships in. Consumers map the two
 /// known tags and treat anything else as the safe default (`clear`/`store`).
@@ -850,7 +850,7 @@ pub const WasmArgType = enum(u8) {
 /// version bit to migrate it (PNGB stays version 0; see docs/abi.md).
 ///
 /// NON-EXHAUSTIVE for the same reason `LoadOp` and `WasmArgType` are: both
-/// executors build one of these with `@enumFromInt` straight off the wire, and
+/// executors build one of these with `@fromBackingInt` straight off the wire, and
 /// a payload carrying a byte ≥ 6 must be a REFUSAL, not undefined behaviour in
 /// the stripped executor. Consumers map the six known tags and treat `_` as
 /// malformed input.

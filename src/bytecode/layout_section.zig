@@ -456,7 +456,7 @@ pub fn serialize(gpa: Allocator, bindings: []const BindingInput) SerializeError!
         writeU16(out, offset + 2, binding.variable_id);
         out[offset + 4] = binding.group;
         out[offset + 5] = binding.binding;
-        out[offset + 6] = @intFromEnum(binding.address_space);
+        out[offset + 6] = @backingInt(binding.address_space);
         out[offset + 7] = 0;
         writeU16(out, offset + 8, binding.root);
         writeU16(out, offset + 10, 0);
@@ -509,7 +509,7 @@ const BindingRow = struct {
 
 fn writeTypeRow(out: []u8, at: usize, row: TypeRow) void {
     out[at + 0] = row.raw_kind;
-    out[at + 1] = @intFromEnum(row.scalar_kind);
+    out[at + 1] = @backingInt(row.scalar_kind);
     out[at + 2] = if (row.runtime_sized) 1 else 0;
     out[at + 3] = row.width;
     writeU16(out, at + 4, row.member_count);
@@ -632,8 +632,8 @@ const Writer = struct {
         const type_name_id = if (node.type_name.len > 0) try self.names.intern(node.type_name) else NONE;
 
         try self.scratch.resize(self.gpa, 0);
-        try self.appendKey(@intFromEnum(node.kind));
-        try self.appendKey(@intFromEnum(node.scalar_kind));
+        try self.appendKey(@backingInt(node.kind));
+        try self.appendKey(@backingInt(node.scalar_kind));
         try self.appendKey(if (node.runtime_sized) 1 else 0);
         try self.appendKey(node.width orelse 0);
         try self.appendKey16(@intCast(node.members.len));
@@ -660,7 +660,7 @@ const Writer = struct {
         if (self.types.items.len >= MAX_TYPES) return error.LayoutTooLarge;
         const index: u16 = @intCast(self.types.items.len);
         try self.types.append(self.gpa, .{
-            .raw_kind = @intFromEnum(node.kind),
+            .raw_kind = @backingInt(node.kind),
             .kind = node.kind,
             .scalar_kind = node.scalar_kind,
             .runtime_sized = node.runtime_sized,
@@ -728,7 +728,7 @@ fn bindingLessThan(_: void, a: BindingInput, b: BindingInput) bool {
     if (variable_order != .eq) return variable_order == .lt;
     if (a.group != b.group) return a.group < b.group;
     if (a.binding != b.binding) return a.binding < b.binding;
-    return @intFromEnum(a.address_space) < @intFromEnum(b.address_space);
+    return @backingInt(a.address_space) < @backingInt(b.address_space);
 }
 
 fn effectiveSize(node: *const NodeInput) u32 {
@@ -759,7 +759,7 @@ fn validateInput(gpa: Allocator, bindings: []const BindingInput) SerializeError!
             binding.variable,
             binding.group,
             binding.binding,
-            @intFromEnum(binding.address_space),
+            @backingInt(binding.address_space),
         });
         if (seen.contains(key)) return error.LayoutBindingDuplicate;
         try seen.put(a, key, {});
@@ -1096,7 +1096,7 @@ pub fn serializeParsed(gpa: Allocator, block: *const Block) (Error || error{OutO
         writeU16(out, offset + 2, binding.variable_id);
         out[offset + 4] = binding.group;
         out[offset + 5] = binding.binding;
-        out[offset + 6] = @intFromEnum(binding.address_space);
+        out[offset + 6] = @backingInt(binding.address_space);
         out[offset + 7] = 0;
         writeU16(out, offset + 8, binding.root);
         writeU16(out, offset + 10, 0);
@@ -1199,7 +1199,7 @@ fn validateBlock(gpa: Allocator, block: *const Block) (Error || error{OutOfMemor
             binding.variable_id,
             binding.group,
             binding.binding,
-            @intFromEnum(binding.address_space),
+            @backingInt(binding.address_space),
         });
         if (binding_keys.contains(key)) return error.LayoutBindingDuplicate;
         try binding_keys.put(a, key, {});

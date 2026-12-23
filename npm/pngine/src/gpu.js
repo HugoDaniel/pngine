@@ -87,6 +87,12 @@ const DECODER = new TextDecoder();
 // Fallback for Worker contexts where Vite's define doesn't reach
 if (typeof DEBUG === "undefined") globalThis.DEBUG = false;
 
+// Pass profiling is a dev-profile capability (Clock plan §4; VGPU-18): the
+// collector itself ships in the dev bundle only, so under EMBEDDED_ONLY — the
+// viewer and core profiles — the dispatcher's whole seam is dropped from the
+// bundle (createPassProfileSeam, below). Same local fallback as DEBUG.
+if (typeof EMBEDDED_ONLY === "undefined") globalThis.EMBEDDED_ONLY = false;
+
 // Descriptor enum decoders (TextureFormat/FilterMode/AddressMode/CompareFunction)
 // are imported from enums.js — the single JS source of truth, byte-pinned to
 // descriptors.zig by tests/npm/webgpu-conformance.test.js. See enums.js.
@@ -457,11 +463,102 @@ export function decodeWasmArgs(ab, rt) {
   return args;
 }
 
+// Dispatchers built in this thread, counted from 1. A reload or a device-loss
+// recovery builds a new one, and a pass-profile row names the one that
+// submitted it.
+let PASS_PROFILE_GENERATIONS = 0;
+
+/**
+ * The dispatcher's pass-profile seam (Clock production-fixture plan §4):
+ * the collector slot, the dispatcher's generation, and the hooks the execute
+ * loop and the pass begin functions call.
+ *
+ * MODULE-level factory on purpose. Pass profiling is a dev-profile capability
+ * (VGPU-18: the collector ships in the dev bundle only), so
+ * createCommandDispatcher asks for a seam only when !EMBEDDED_ONLY — and
+ * esbuild then drops this function, its counter and every guarded call site
+ * from the viewer and core bundles. The same state declared INSIDE
+ * createCommandDispatcher survived minification however unused, because
+ * esbuild keeps unused locals of a function but tree-shakes an unreferenced
+ * top-level one. tests/npm/pass-profile.test.js pins the bundles.
+ *
+ * With no collector attached the seam costs one falsy check per pass, per
+ * command and per submission, and nothing else.
+ *
+ * @returns {{
+ *   generation: number,
+ *   get: () => import("./pass-profile.js").PassProfile | null,
+ *   set: (collector: import("./pass-profile.js").PassProfile | null) => void,
+ *   dispose: (why: string) => void,
+ *   renderPass: (pd: GPURenderPassDescriptor) => void,
+ *   computePass: () => { timestampWrites: GPUComputePassTimestampWrites } | undefined,
+ *   passEnd: () => void,
+ *   begin: (sequence: number) => void,
+ *   command: (cmd: number) => void,
+ *   suspend: () => void,
+ *   resume: () => void,
+ *   end: () => void,
+ * }}
+ */
+function createPassProfileSeam() {
+  const generation = ++PASS_PROFILE_GENERATIONS;
+  // The opt-in pass-profile collector (pass-profile.js), or null — its default.
+  /** @type {import("./pass-profile.js").PassProfile | null} */
+  let profile = null;
+  return {
+    generation,
+    get: () => profile,
+    /** Opt-in pass profiling. Null stops it; a replacement flushes the one it replaces. */
+    set(collector) {
+      profile?.dispose("replaced");
+      profile = collector ?? null;
+    },
+    /**
+     * The dispatcher is being released: its pooled query sets and buffers go
+     * here, and every row in flight goes out as "expired" while a sink can
+     * still hear it.
+     */
+    dispose(why) {
+      profile?.dispose(why);
+      profile = null;
+    },
+    // Last act of applyPendingPassState: the descriptor is complete.
+    renderPass: (pd) => profile?.renderPass(pd),
+    // The descriptor beginComputePass takes, or undefined for the bare call.
+    computePass: () => profile?.computePass(),
+    passEnd: () => profile?.passEnd(),
+    begin: (sequence) => profile?.begin(sequence, generation),
+    command: (cmd) => profile?.command(cmd),
+    suspend: () => profile?.suspend(),
+    resume: () => profile?.resume(),
+    end: () => profile?.end(),
+  };
+}
+
+/**
+ * The dispatcher's two pass-profile methods. Separate so createCommandDispatcher
+ * can spread them in under the same build-time test as the seam: an object
+ * spread of `{}` is removed by esbuild, so the EMBEDDED_ONLY dispatcher — and
+ * its bundle — is exactly the dispatcher without them.
+ * @param {ReturnType<typeof createPassProfileSeam>} seam
+ */
+function passProfileMethods(seam) {
+  return {
+    /** Opt-in pass profiling. Null stops it; a replacement flushes the one it replaces. */
+    setPassProfile(collector) { seam.set(collector); },
+    getPassProfile: () => seam.get(),
+  };
+}
+
 /**
  * Create a command dispatcher.
  * Returns object with only public methods - everything else is minifiable.
  */
 export function createCommandDispatcher(device, ctx) {
+  // The pass-profile seam, or null in the EMBEDDED_ONLY profiles (viewer,
+  // core). Every use names the build-time test, so none of them is in those
+  // bundles; an EMBEDDED_ONLY dispatcher has no setPassProfile either.
+  const seam = !EMBEDDED_ONLY ? createPassProfileSeam() : null;
   // State - all minifiable
   let mem = null;
   // Active render-target context. Swapped to a secondary OffscreenCanvas
@@ -931,6 +1028,7 @@ export function createCommandDispatcher(device, ctx) {
     }
     if (pendingOcclusionQS) { pd.occlusionQuerySet = pendingOcclusionQS; pendingOcclusionQS = null; }
     if (pendingTimestampWrites) { pd.timestampWrites = pendingTimestampWrites; pendingTimestampWrites = null; }
+    if (!EMBEDDED_ONLY && seam) seam.renderPass(pd);
   }
 
   function beginRenderPass(colorId, loadOp, storeOp, depthId, cr, cg, cb, ca, resolveId) {
@@ -1005,6 +1103,14 @@ export function createCommandDispatcher(device, ctx) {
 
   function beginComputePass() {
     if (!enc) enc = device.createCommandEncoder();
+    // No descriptor unless the collector has one to give: the bare call is the
+    // recorded, golden-pinned shape, and the only one in the EMBEDDED_ONLY
+    // bundles.
+    if (!EMBEDDED_ONLY && seam) {
+      const pd = seam.computePass();
+      pass = pd ? enc.beginComputePass(pd) : enc.beginComputePass();
+      return;
+    }
     pass = enc.beginComputePass();
   }
 
@@ -1041,6 +1147,7 @@ export function createCommandDispatcher(device, ctx) {
     beginComputePass,
     getPass: () => pass,
     setPass: (v) => {
+      if (!EMBEDDED_ONLY && seam && !v) seam.passEnd();
       pass = v;
     },
     pip,
@@ -1092,6 +1199,9 @@ export function createCommandDispatcher(device, ctx) {
     bufNames,
     texNames,
   };
+  // The pass-profile collector or null, for gpu-queue-commands.js's submit. A
+  // dev-profile member: an EMBEDDED_ONLY ops bag has none.
+  if (!EMBEDDED_ONLY && seam) gpuOps.profile = () => seam.get();
 
   // Main dispatch - inline command constants for minification
   // Opcode dispatch - MUST match src/executor/command_buffer.zig Cmd enum!
@@ -1138,6 +1248,9 @@ export function createCommandDispatcher(device, ctx) {
   // Execute command buffer
   async function execute(ptr) {
     executed++;
+    // The pass-profile hooks. Each names the build-time test as well as the
+    // seam, so under EMBEDDED_ONLY every one of these lines compiles away.
+    if (!EMBEDDED_ONLY && seam) seam.begin(executed);
     let view = new DataView(mem.buffer);
     const totalLen = view.getUint32(ptr, true);
     const cmdCount = view.getUint16(ptr + 4, true);
@@ -1147,6 +1260,7 @@ export function createCommandDispatcher(device, ctx) {
     const end = ptr + totalLen;
     for (let i = 0; i < cmdCount && pos < end; i++) {
       const cmd = view.getUint8(pos++);
+      if (!EMBEDDED_ONLY && seam) seam.command(cmd);
       const result = dispatch(cmd, view, pos, end);
       if (result === ABORT) {
         // A known opcode whose record is malformed has already reported why;
@@ -1160,6 +1274,7 @@ export function createCommandDispatcher(device, ctx) {
         break;
       }
       if (result instanceof Promise) {
+        if (!EMBEDDED_ONLY && seam) seam.suspend();
         pos = await result;
         // destroy() is synchronous and can run during an async command (0x0B
         // decode, 0x30 compile). Past this point the loop reads `mem`, which
@@ -1167,10 +1282,12 @@ export function createCommandDispatcher(device, ctx) {
         // table already emptied (a leak).
         if (!alive) break;
         view = new DataView(mem.buffer);
+        if (!EMBEDDED_ONLY && seam) seam.resume();
       } else {
         pos = result;
       }
     }
+    if (!EMBEDDED_ONLY && seam) seam.end();
   }
 
   // Release everything this dispatcher holds.
@@ -1189,6 +1306,10 @@ export function createCommandDispatcher(device, ctx) {
   // tables just drops the references.
   function destroy() {
     alive = false;
+    // A pass-profile collector's pooled query sets and buffers are released
+    // here, and every row in flight goes out as "expired" while a sink can
+    // still hear it.
+    if (!EMBEDDED_ONLY && seam) seam.dispose("dispatcher destroyed");
     buf.forEach(b => b?.destroy?.());
     tex.forEach(t => t?.destroy?.());
     qs.forEach(q => q?.destroy?.());
@@ -1492,6 +1613,9 @@ export function createCommandDispatcher(device, ctx) {
     getStats,
     execute,
     destroy,
+    // Opt-in pass profiling (pass-profile.js creates the collector). A
+    // dev-profile pair: an EMBEDDED_ONLY dispatcher has neither method.
+    ...(!EMBEDDED_ONLY && seam ? passProfileMethods(seam) : {}),
   };
 }
 

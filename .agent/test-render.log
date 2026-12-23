@@ -1,0 +1,24 @@
+test-render
++- run test render w
+[native] GPU error: Validation Error
+
+Caused by:
+  In wgpuDeviceCreateBuffer
+    `MAP` usage can only be combined with the opposite `COPY`, requested BufferUsages(MAP_READ | MAP_WRITE)
+
+failed command: ./.zig-cache/o/9cc5091e9d914840712852e3fc5edc2f/render --cache-dir=./.zig-cache --seed=0x5fc730ee --listen=-
+
+Build Summary: 9/9 steps succeeded; 57/57 tests passed
+test-render success
++- run test render 46 pass (46 total) 31s MaxRSS:286M
+|  +- compile test render Debug native success 22s MaxRSS:1G
+|     +- WriteFile golden_fixtures.zig cached
+|     +- options cached
+|     +- options cached
+|     +- options cached
++- run test native-balance 11 pass (11 total) 3s MaxRSS:145M
+   +- compile test native-balance Debug native success 22s MaxRSS:1G
+      +- options (reused)
+      +- options (reused)
+      +- options (reused)
+

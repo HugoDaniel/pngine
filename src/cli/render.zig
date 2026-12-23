@@ -32,6 +32,7 @@ const stdio = @import("stdio.zig");
 const arg_reader = @import("arg_reader.zig");
 const control_args = @import("control_args.zig");
 const manifest_mod = @import("manifest.zig");
+const attempt = @import("attempt.zig");
 const test_utils = @import("../test_utils.zig");
 
 const build_options = @import("build_options");
@@ -388,19 +389,25 @@ fn executePipeline(
     // Read once: the same bytes feed the compiler and, when requested, the
     // manifest's root-input hash. Re-reading for the manifest could observe a
     // different edit than the compile did.
+    //
+    // The compile info is declared first so that even a root the CLI cannot
+    // read is recorded as an attempt when a manifest was asked for.
+    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
+    defer info.deinit(gpa);
     const in = stdio.readInput(gpa, io, opts.input_path) catch |err| {
+        if (opts.manifest_path != null)
+            attempt.reportRootUnreadable(gpa, io, build_options.version, if (stdio.isStd(opts.input_path)) null else opts.input_path, stdio.baseDir(opts.input_path), manifestOptions(opts), err);
         return handleCompileError(err, opts.input_path);
     };
     defer in.deinit(gpa);
     if (in.kind != .sjon) return handleCompileError(error.UnsupportedFormat, opts.input_path);
 
-    var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
-    defer info.deinit(gpa);
     const compile_info: ?*pngine.dsl_sjon.Compiler.CompileInfo = if (opts.manifest_path != null) &info else null;
 
     // Compile source (with plugin detection if embedding executor).
     var plugins: ?pngine.PluginSet = null;
     const bytecode = compileForRender(gpa, io, opts, in, compile_info, &plugins) catch |compile_err| {
+        reportCompileAttempt(gpa, io, opts, in.bytes, &info, compile_err);
         return handleCompileError(compile_err, opts.input_path);
     };
     defer gpa.free(bytecode);
@@ -687,7 +694,7 @@ fn staticCaptureRefusal(bytecode: []const u8) ?StaticCaptureRefusal {
     var has_pool = false;
     var pc: u32 = 0;
     while (pc < bc.len) {
-        const op: pngine.opcodes.OpCode = @enumFromInt(bc[pc]);
+        const op: pngine.opcodes.OpCode = @fromBackingInt(@intCast(bc[pc]));
         const operands = pc + 1;
         pc = pngine.wire_schema.skipParams(bc, operands, op);
         std.debug.assert(pc >= operands and pc <= bc.len);
@@ -1099,6 +1106,41 @@ fn loadExecutorFromNpmPaths(gpa: Allocator, io: std.Io, cwd: std.Io.Dir, bin_dir
     return error.FileNotFound;
 }
 
+/// This invocation's options in the manifest envelope's vocabulary — the same
+/// mapping for the success manifest and the failed-attempt record.
+fn manifestOptions(opts: Options) manifest_mod.Options {
+    return .{
+        .embed_executor = opts.embed_executor,
+        .minify_shaders = opts.minify_shaders,
+        .validate_shaders = opts.validate_shaders,
+        .executors_dir = null,
+    };
+}
+
+/// A compile that fails under `--manifest` still owes the host its evidence:
+/// print the attempt record to stdout. The on-disk manifest and the output are
+/// not touched. Without `--manifest` this is the no-op it always was.
+fn reportCompileAttempt(
+    gpa: Allocator,
+    io: std.Io,
+    opts: Options,
+    root_bytes: []const u8,
+    info: *pngine.dsl_sjon.Compiler.CompileInfo,
+    err: anyerror,
+) void {
+    if (opts.manifest_path == null) return;
+    attempt.report(gpa, io, .{
+        .compiler_version = build_options.version,
+        .root_path = if (stdio.isStd(opts.input_path)) null else opts.input_path,
+        .base_dir = stdio.baseDir(opts.input_path),
+        .root_bytes = root_bytes,
+        .dependencies = &info.dependencies,
+        .unresolved = &info.unresolved,
+        .options = manifestOptions(opts),
+        .error_name = @errorName(err),
+    });
+}
+
 /// Handle compilation errors with appropriate messages.
 fn handleCompileError(err: anyerror, input: []const u8) u8 {
     switch (err) {
@@ -1384,7 +1426,7 @@ fn executeFrameByName(
     // Find string ID for the name
     var target_string_id: ?u16 = null;
     for (0..module.strings.count()) |i| {
-        const str = module.strings.get(@enumFromInt(@as(u16, @intCast(i))));
+        const str = module.strings.get(@fromBackingInt(@intCast(@as(u16, @intCast(i)))));
         if (std.mem.eql(u8, str, name)) {
             target_string_id = @intCast(i);
             break;
@@ -1444,7 +1486,7 @@ fn scanForFrameByNameId(bytecode: []const u8, target_name_id: u16) ?FrameRange {
     for (0..max_scan) |_| {
         if (pc >= bytecode.len) break;
 
-        const op: OpCode = @enumFromInt(bytecode[pc]);
+        const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         pc += 1;
 
         if (op == .define_frame) {
@@ -1462,7 +1504,7 @@ fn scanForFrameByNameId(bytecode: []const u8, target_name_id: u16) ?FrameRange {
             const frame_start = pc;
             for (0..max_scan) |_| {
                 if (pc >= bytecode.len) break;
-                const scan_op: OpCode = @enumFromInt(bytecode[pc]);
+                const scan_op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
                 if (scan_op == .end_frame) {
                     if (name_result.value == target_name_id) {
                         // This is the frame we're looking for

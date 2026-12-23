@@ -60,7 +60,7 @@ pub const OpcodeScanner = struct {
     /// Read current opcode and advance pc.
     pub fn read_opcode(self: *Self) ?OpCode {
         if (self.pc >= self.bytecode.len) return null;
-        const op: OpCode = @enumFromInt(self.bytecode[self.pc]);
+        const op: OpCode = @fromBackingInt(@intCast(self.bytecode[self.pc]));
         self.pc += 1;
         return op;
     }

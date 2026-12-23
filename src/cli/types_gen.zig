@@ -364,7 +364,7 @@ fn generateWithIdentityLayout(
             uniforms.bindings.items.len == 0 and
             uniforms.control_names.items.len == 0)
         {
-            const buffer_name = strings.get(@enumFromInt(uniforms.buffer_names.items[0].name_string_id));
+            const buffer_name = strings.get(@fromBackingInt(@intCast(uniforms.buffer_names.items[0].name_string_id)));
             try planLayoutMembers(gpa, plan_arena.allocator(), block, buffer_name, &planned, diag);
         }
     }
@@ -376,7 +376,7 @@ fn generateWithIdentityLayout(
     // empty-string entry is a reserved slot (unnamed, unlistable).
     var control_count: usize = 0;
     for (uniforms.control_names.items) |id| {
-        if (strings.get(@enumFromInt(@as(u32, id))).len > 0) control_count += 1;
+        if (strings.get(@fromBackingInt(@intCast(@as(u32, id)))).len > 0) control_count += 1;
     }
 
     if (field_count == 0 and control_count == 0) {
@@ -1048,7 +1048,7 @@ fn planIdentityMembers(
     var controls: std.StringHashMapUnmanaged(void) = .empty;
     defer controls.deinit(gpa);
     for (uniforms.control_names.items) |id| {
-        const name = strings.get(@enumFromInt(@as(u32, id)));
+        const name = strings.get(@fromBackingInt(@intCast(@as(u32, id))));
         if (name.len > 0) try controls.put(gpa, name, {});
     }
 
@@ -1156,7 +1156,7 @@ fn emitBufferNames(
     }
     try output.appendSlice(gpa, "\nexport interface Buffers {\n");
     for (names) |bn| {
-        const name = strings.get(@enumFromInt(bn.name_string_id));
+        const name = strings.get(@fromBackingInt(@intCast(bn.name_string_id)));
         const line = try std.fmt.allocPrint(gpa, "  \"{s}\": {{ pool: {d}; frameWritten: {s} }};\n", .{
             name, bn.pool, if (bn.flags.frame_written) "true" else "false",
         });
@@ -1189,7 +1189,7 @@ fn emitTextureNames(
     }
     try output.appendSlice(gpa, "\nexport interface Textures {\n");
     for (names) |tn| {
-        const name = strings.get(@enumFromInt(tn.name_string_id));
+        const name = strings.get(@fromBackingInt(@intCast(tn.name_string_id)));
         const line = try std.fmt.allocPrint(gpa, "  \"{s}\": {{ pool: {d}; frameWritten: {s} }};\n", .{
             name, tn.pool, if (tn.flags.frame_written) "true" else "false",
         });
@@ -1218,7 +1218,7 @@ fn indexLastOccurrences(
     var total_fields: u32 = 0;
     for (uniforms.bindings.items) |binding| {
         for (binding.fields) |field| {
-            const field_name = strings.get(@enumFromInt(field.name_string_id));
+            const field_name = strings.get(@fromBackingInt(@intCast(field.name_string_id)));
             try last_index.put(gpa, field_name, total_fields);
             total_fields += 1;
         }
@@ -1242,7 +1242,7 @@ fn emitFields(
     var index: u32 = 0;
     for (uniforms.bindings.items) |binding| {
         for (binding.fields) |field| {
-            const field_name = strings.get(@enumFromInt(field.name_string_id));
+            const field_name = strings.get(@fromBackingInt(@intCast(field.name_string_id)));
             const emit_here = (last_index.get(field_name) orelse unreachable) == index;
             index += 1;
             if (!emit_here) continue;
@@ -1280,7 +1280,7 @@ fn emitControls(
     strings: *const StringTable,
 ) !void {
     for (uniforms.control_names.items) |id| {
-        const name = strings.get(@enumFromInt(@as(u32, id)));
+        const name = strings.get(@fromBackingInt(@intCast(@as(u32, id))));
         if (name.len == 0) continue; // a reserved slot: unnamed, not settable
         const line = if (std.mem.indexOf(u8, name, ".") != null)
             try std.fmt.allocPrint(gpa, "  \"{s}\": number;\n", .{name})
@@ -1439,7 +1439,7 @@ const testing = std.testing;
 /// Intern a name and return the raw u16 the wire structs carry
 /// (`StringId` is a typed index; `name_string_id` fields are u16).
 fn internU16(strings: *StringTable, name: []const u8) !u16 {
-    return @intFromEnum(try strings.intern(testing.allocator, name));
+    return @backingInt(try strings.intern(testing.allocator, name));
 }
 
 /// One identity row for the generator's tests. Every name is borrowed from a
@@ -1461,7 +1461,7 @@ fn identityRow(
         .size = size,
         .slice_offset = 0,
         .slice_size = 0,
-        .uniform_type = @intFromEnum(uniform_type),
+        .uniform_type = @backingInt(uniform_type),
         .elem_count = elem_count,
         .pooled = pooled,
     };

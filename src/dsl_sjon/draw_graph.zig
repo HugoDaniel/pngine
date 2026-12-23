@@ -286,7 +286,7 @@ fn sortStageGroups(
 ) Lowering.LoweringError![]const Ast.NodeIndex {
     const r = Reader.initFromView(view);
     const sorted = try arena.alloc(Ast.NodeIndex, groups.len);
-    var seen = [_]bool{false} ** MAX_STAGE_GROUPS;
+    var seen: [MAX_STAGE_GROUPS]bool = @splat(false);
     for (groups) |g| {
         // The graph supplies both keys, so authoring either is a claim the
         // hook would silently overrule (the §409 class).
@@ -875,9 +875,9 @@ fn cloneValue(
     while (i > 0) {
         i -= 1;
         const item = order.items[i];
-        try built.put(arena, @intFromEnum(item.node), try buildValue(arena, out, input, item.node, item.in_kvpair, &built));
+        try built.put(arena, @backingInt(item.node), try buildValue(arena, out, input, item.node, item.in_kvpair, &built));
     }
-    return built.get(@intFromEnum(root)).?; // the root was the first item pushed
+    return built.get(@backingInt(root)).?; // the root was the first item pushed
 }
 
 /// One node's `EmittedValue`, with every child already in `built`.
@@ -903,7 +903,7 @@ fn buildValue(
         .vector => blk: {
             const elems = view.tree.vectorElements(node);
             const vals = try arena.alloc(EmittedValue, elems.len);
-            for (elems, 0..) |e, i| vals[i] = built.get(@intFromEnum(e)).?;
+            for (elems, 0..) |e, i| vals[i] = built.get(@backingInt(e)).?;
             break :blk .{ .vector = vals };
         },
         .form => blk: {
@@ -916,10 +916,10 @@ fn buildValue(
                     const kv = view.tree.kvpairHeader(c);
                     try kvs.append(arena, .{
                         .key = try arena.dupe(u8, kv.key),
-                        .value = built.get(@intFromEnum(kv.value)).?,
+                        .value = built.get(@backingInt(kv.value)).?,
                     });
                 } else {
-                    try children.append(arena, built.get(@intFromEnum(c)).?);
+                    try children.append(arena, built.get(@backingInt(c)).?);
                 }
             }
             break :blk .{ .form = .{

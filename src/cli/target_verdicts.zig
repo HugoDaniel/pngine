@@ -77,7 +77,7 @@ pub fn reachedRows(
     facts: pngine.types.SelectionFactSet,
     has_limits: bool,
 ) Bits {
-    var bits: Bits = .initEmpty();
+    var bits: Bits = .empty;
     var it = used.iterator();
     while (it.next()) |op| {
         if (capabilities.requirementIndexForOpcode(op)) |row_index| bits.set(row_index);
@@ -167,9 +167,9 @@ pub fn verdictFor(surface: capabilities.Surface, bits: Bits, taint: ?Taint) Targ
 pub fn printUnknownTarget(name: []const u8) u8 {
     std.debug.print("Error: unknown target '{s}'\n", .{name});
     std.debug.print("  valid targets: ", .{});
-    inline for (@typeInfo(capabilities.Surface).@"enum".fields, 0..) |field, i| {
+    inline for (@typeInfo(capabilities.Surface).@"enum".field_names, 0..) |field_name, i| {
         if (i > 0) std.debug.print(", ", .{});
-        const surface: capabilities.Surface = @field(capabilities.Surface, field.name);
+        const surface: capabilities.Surface = @field(capabilities.Surface, field_name);
         std.debug.print("{s}", .{capabilities.surfaceName(surface)});
     }
     std.debug.print("\n", .{});

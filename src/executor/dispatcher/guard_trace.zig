@@ -7,7 +7,7 @@
 //! beside the one handler that evaluates a guard, behind a compile-time gate
 //! and a nullable observer:
 //!
-//! - `enabled` is `builtin.mode == .Debug`, the same shape as
+//! - `enabled` is `builtin.mode == .debug`, the same shape as
 //!   `wasm_entry.dbg()`'s comptime-gated block: in ReleaseFast/ReleaseSafe the
 //!   `if (comptime enabled)` at every call site is pruned before analysis, so
 //!   the formatting, the name lookup and this entire module's code drop out.
@@ -23,7 +23,7 @@ const builtin = @import("builtin");
 const opcodes = @import("bytecode").opcodes;
 
 /// True only in a Debug build. Release modes compile every report out.
-pub const enabled = builtin.mode == .Debug;
+pub const enabled = builtin.mode == .debug;
 
 /// One evaluated `exec_if`. `frame` is the dispatcher's `frame_counter` while
 /// the body runs (0 for the first frame). `name` points into the module's

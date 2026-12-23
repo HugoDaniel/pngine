@@ -1,0 +1,66 @@
+check-allocator-names: ok (1105 allocator bindings across 175 files)
+check-sjon-reference: OK — 83 forms and 306 keys documented (36 keys exempt by rule).
+[webgpu-enums] snapshot up to date: ../gpuweb/spec/index.bs @ d178d9145ab1652ec933e71a8c30e8f6470f00a3
+check-payload-kinds: 16 kinds agree between docs/payload-kinds.md and src/payload/envelope.zig
+check-bundle-doc: ok (6 bundles: budgets, 2 doc table(s), exports subpaths, 5 metrics block(s))
+  npm/pngine/wasm/pngine.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-core.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-full.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-wasm.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/bin/pngine-micro.wasm: no memory.grow, 17 page(s), bytecode 16384 B, data 32768 B
+check-executor-static: 10 executor module(s) cannot grow; capacities and initial pages match the configuration
+check-sugar-ledger: OK — 10 sugar form(s), 36 key(s), 25 with a hand-written twin and 11 still on the ledger.
+upload-recurrence artifact is current (5 documents, frames 1/2/60, 60-frame totals).
+VGPU-13 hygiene measurement is current
+check-wgpu-wrappers: 236 file(s), every wgpu reference goes through src/gpu/wgpu_c.zig
+compile-inference table is current
+check-cli-flags: ok (47 documented flags across 8 tables)
+play-runtime: stale; run node scripts/gen-play-runtime.mjs
+gen-js-fragments: ok (22 fragments, 4036 B)
+check-npm-metadata: ok (8 packages: CC0-1.0, LICENSE text, repository url)
+drift
++- run sh failure
+error: process exited with error code 1
+failed command: sh -c "if [ \! -f CLAUDE.md ]; then\n  echo \"play-runtime drift: CLAUDE.md absent \342\200\224 skipping (stripped by .mirrorignore in a release clone).\"\n  exit 0\nfi\nif [ \! -f npm/pngine/dist/dev.mjs ]; then\n  echo \"play-runtime drift: npm/pngine/dist/dev.mjs is missing.\" >&2\n  echo \"Run locally: node scripts/gen-play-runtime.mjs\" >&2\n  exit 1\nfi\ncmp -s npm/pngine/dist/dev.mjs src/cli/play_runtime.min.mjs || {\n  echo \"play-runtime: stale; run node scripts/gen-play-runtime.mjs\" >&2\n  exit 1\n}"
+
+journal-toc: index current (483 sections, §16–§498)
+all 7 npm packages in sync at 4.5.0
+capabilities: 39 requirements, 72 opcodes, 83 forms, 6 plugins, 28 authoring-only forms, 5 not-emitted opcodes, 27 exporter refusal sites
+wgsl-packages measurement is current
+0 of 1288 file(s) would change
+shared-context facts are current
+check-llms-txt: OK — 7 sjon fence(s) validate clean, 11 fence(s) tagged, 11 raw-GitHub URL(s) name shipped files, no em-dashes.
+check-doc-fences: OK — 86 sjon fence(s) in 10 file(s) validate (69 fragment diagnostic(s) allowed, 6 negative(s) refused as marked).
+stale: docs/plans/vgpu/18-performance-facts.md: stale at line 313 (committed "This build's GPU path is absent, measured rather than assumed: `pngine examples/simple_triangle.sjon --frame -s 64x64 -t 0 -o <tmp>.png` exits **7** and writes no image; stderr begins `Error: --frame needs a native GPU backend that this build lacks.`. Every `inspect` row above reports `device: \"wamr\"` and `pixelEvidence: false`.", measured "This build's GPU path is absent, measured rather than assumed: `pngine examples/simple_triangle.sjon --frame -s 64x64 -t 0 -o <tmp>.png` exits **0** and writes an image; stderr begins `Rendered examples/simple_triangle.sjon -> /var/folders/4n/m6fk3sgd4zg82f539tp6mdm80000gn/T/pngine-performance-probe-v4mR0D/frame.png (64x64, t=0.00, bytecode+executor, 5115 bytes)`. Every `inspect` row above reports `device: \"wamr\"` and `pixelEvidence: false`."); regenerate with node scripts/measure-performance-facts.mjs --regen
+stale: docs/plans/vgpu/16-discoverability-facts.md: stale at line 9 (committed "- **CLI:** the built `zig-out/bin/pngine` (reports `pngine 4.4.0`) in a fresh temporary directory; compile/render output byte counts are normalized to `N bytes` so a compiler size change does not masquerade as a docs fact.", measured "- **CLI:** the built `zig-out/bin/pngine` (reports `pngine 4.5.0`) in a fresh temporary directory; compile/render output byte counts are normalized to `N bytes` so a compiler size change does not masquerade as a docs fact."); regenerate with node scripts/measure-discoverability-facts.mjs --regen
+package-content: OK — 13 docs, 10 examples, 15 example files at 4.5.0
+drift
++- run node failure
+error: process exited with error code 1
+failed command: node scripts/measure-performance-facts.mjs --check --cli /var/tmp/zigcache-pngine/o/c0fc8f83b45f62d59d4d13485230f86c/pngine
+
+drift
++- run node failure
+error: process exited with error code 1
+failed command: node scripts/measure-discoverability-facts.mjs --check --cli /var/tmp/zigcache-pngine/o/c0fc8f83b45f62d59d4d13485230f86c/pngine
+
+docs/plans/vgpu/15-gallery-facts.md: stale at line 326 (committed "| thumbnail | 57 committed 256x256 native-GPU render snapshots (`tests/zig/render/coverage.txt`, 56 documents), 23 committed 640x400 sample posters that embed a payload (`site/scripts/build-samples.sh`, 23 documents); together they cover 76/230 valid documents (33%). On this build `<doc> --frame` exits 7: \"Error: --frame needs a native GPU backend that this build lacks.\". A manual browser/SwiftShader probe rendered examples/simple_triangle.sjon from a current-head compile to a real 512x512 image (centre pixel red). | BUILD a browser capture pipeline (Playwright + SwiftShader or a hardware host) that compiles each entry, chooses time/frame/controls, captures, and records backend/case/hash; or curate a labeled subset. Native CLI thumbnails are CANNOT on this host: there is no GPU (`--frame` exit 7). No thumbnail manifest or general capture script exists in the repo today. | `build` |", measured "| thumbnail | 57 committed 256x256 native-GPU render snapshots (`tests/zig/render/coverage.txt`, 56 documents), 23 committed 640x400 sample posters that embed a payload (`site/scripts/build-samples.sh`, 23 documents); together they cover 76/230 valid documents (33%). On this build `<doc> --frame` exits 0: \"Rendered examples/simple_triangle.sjon -> /var/folders/4n/m6fk3sgd4zg82f539tp6mdm80000gn/T/pngine-gallery-facts-k6JY4e/frame-probe.png (64x64, t=0.00, bytecode+executor, 5115 bytes)\". A manual browser/SwiftShader probe rendered examples/simple_triangle.sjon from a current-head compile to a real 512x512 image (centre pixel red). | BUILD a browser capture pipeline (Playwright + SwiftShader or a hardware host) that compiles each entry, chooses time/frame/controls, captures, and records backend/case/hash; or curate a labeled subset. Native CLI `--frame` works on this build (5115 B); No thumbnail manifest or general capture script exists in the repo today. | `build` |"); regenerate with node scripts/measure-gallery-facts.mjs --regen
+drift
++- run node failure
+error: process exited with error code 1
+failed command: node scripts/measure-gallery-facts.mjs --check --cli /var/tmp/zigcache-pngine/o/c0fc8f83b45f62d59d4d13485230f86c/pngine --executors-dir /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd
+
+Build Summary: 65/70 steps succeeded (4 failed)
+drift transitive failure
++- run sh failure
++- run node failure
++- run node failure
++- run node failure
+
+error: the following build command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/a8eb5e8e02ed948148db21911acb221b/build /Users/hugo/.local/share/zigup/0.16.0/files/zig /Users/hugo/.local/share/zigup/0.16.0/files/lib /Users/hugo/Dev/pngine /var/tmp/zigcache-pngine /Users/hugo/.cache/zig --seed 0x2faf3fcb -Zc0cbe496befb0ea3 drift

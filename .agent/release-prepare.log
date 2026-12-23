@@ -1,0 +1,15 @@
+pngine 4.5.0 — prepare
+
+[1m--- Preconditions[0m
+all 7 npm packages in sync at 4.5.0
+uncommitted changes in what ships:
+ M npm/pngine-darwin-arm64/package.json
+ M npm/pngine-darwin-x64/package.json
+ M npm/pngine-linux-arm64/package.json
+ M npm/pngine-linux-x64/package.json
+ M npm/pngine-win32-arm64/package.json
+ M npm/pngine-win32-x64/package.json
+ M npm/pngine/content-manifest.json
+ M npm/pngine/package.json
+  commit them, or pass --allow-dirty.
+PIPELINE_EXIT=

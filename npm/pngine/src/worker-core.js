@@ -34,6 +34,9 @@
 //                  thumb-spacing messages (dev). Omitted for the viewer so the
 //                  whole block is dropped from its bundle. (RESIZE is NOT
 //                  gated — both profiles react to a canvas resize.)
+//   makePassProfile — factory (pass-profile.createPassProfile) for the opt-in
+//                  pass-profile collector and its passProfile / getPassProfile
+//                  messages (dev). Omitted for the viewer.
 
 import { createCommandDispatcher, parseUniformTable, parseDeviceLimits, requiredFeaturesFor, canvasAlphaMode, payloadHasGuards } from "./gpu.js";
 import { addUniformIdentities, parseUniformIdentities } from "./uniform-identities.js";
@@ -86,6 +89,13 @@ export const MSG = {
   // self-recovery) is never acked — no ack it could trigger may settle an
   // awaiting host.
   RESTART_DONE: "restart-done",
+  // The awaited capture (host captureFrame): {type:"capture", rid, …a draw's
+  // own fields} draws, copies the canvas in the same task, waits for the
+  // staging map, and answers with one capture-done echoing the rid, the
+  // canvas's backing size and format, and the unpadded pixels in the transfer
+  // list.
+  CAPTURE: "capture",
+  CAPTURE_DONE: "capture-done",
   DEVICE_LOST: "device-lost",
   DEVICE_RESTORED: "device-restored",
   // Posted once handleDestroy has released the device. The host terminates on
@@ -124,8 +134,76 @@ export function browserEnv() {
   };
 }
 
+/**
+ * The spine's pass-profile hook (Clock production-fixture plan §4; dev only,
+ * opt-in, off by default). One per spine: it holds the host's options and the
+ * collector, puts a fresh collector on every dispatcher the spine wires (a
+ * reload or a device-loss recovery builds one) and forwards each report
+ * verbatim. Nothing here routes a GPU result into a control (VGPU-18).
+ *
+ * MODULE-level on purpose: esbuild keeps an unreferenced function that is
+ * nested in the spine, so a hook declared inside createWorkerHandlers would
+ * ride inert in the viewer's bundle. Out here it is unreferenced under
+ * EMBEDDED_ONLY and is dropped whole.
+ *
+ * @param {typeof import("./pass-profile.js").createPassProfile} make the entry's factory
+ * @param {{ device: () => GPUDevice | null, dispatcher: () => { setPassProfile(collector: object | null): void } | null, post: (message: object) => void }} ctx
+ *   Accessors, because the spine reassigns `device` and `gpu` as it recovers.
+ */
+function createPassProfileHook(make, ctx) {
+  /** @type {import("./pass-profile.js").PassProfileOptions | null} */
+  let options = null;
+  /** @type {import("./pass-profile.js").PassProfile | null} */
+  let collector = null;
+  /**
+   * The frame counter as it stood before frame(). The executor runs the frame
+   * body at the counter's pre-increment value and advances it on the way out,
+   * so the number must be read before — see render().
+   */
+  let pendingCounter = -1;
+  return {
+    /**
+     * Put a collector on the dispatcher the spine just wired. `firstFrame`:
+     * no frame has rendered on it yet, so its next frame runs the `:init` steps.
+     * @param {boolean} firstFrame
+     */
+    attach(firstFrame) {
+      const gpu = ctx.dispatcher();
+      if (!options || !gpu || !ctx.device()) return;
+      // A new collector per dispatcher: its batches belong to one device, and
+      // its rows name the generation that submitted them.
+      collector = make(/** @type {GPUDevice} */ (ctx.device()), { ...options, firstFrame }, (report) =>
+        ctx.post({ type: "passProfileReport", data: report }));
+      gpu.setPassProfile(collector);
+    },
+    /**
+     * Take the host's new options, or stop with null. The stopped collector is
+     * flushed (its pending rows go out as "expired"), never dropped.
+     * @param {import("./pass-profile.js").PassProfileOptions | null} next
+     */
+    set(next) {
+      options = next ?? null;
+      const stopped = collector;
+      collector = null;
+      ctx.dispatcher()?.setPassProfile(null);
+      stopped?.dispose("collection switched off");
+    },
+    /** Called just before wasm.frame(): remembers the counter this frame runs at. */
+    before(wasm) {
+      pendingCounter = typeof wasm.getFrameCounter === "function" ? wasm.getFrameCounter() : -1;
+    },
+    /** Just after wasm.frame(): the frame execute() is about to run — its payload, index and controls. */
+    frame(payload, frameIndex, controls) {
+      if (collector && pendingCounter >= 0) collector.frame(payload, frameIndex, pendingCounter, controls);
+      pendingCounter = -1;
+    },
+    /** The running collector, or null. */
+    get: () => collector,
+  };
+}
+
 export function createWorkerHandlers(env, opts = {}) {
-  const { allowWasmUrl = false, selfRecover = false, makePrefetch = null } = opts;
+  const { allowWasmUrl = false, selfRecover = false, makePrefetch = null, makePassProfile = null } = opts;
   const post = env.postMessage;
 
   let canvas, device, context, gpu, wasm, memory;
@@ -197,6 +275,11 @@ export function createWorkerHandlers(env, opts = {}) {
   // resize repaints THIS time (handleResize), so the clock stands still
   // while the presented image catches up with the new backing size.
   let lastFrameTime = null;
+  // What the canvas context was configured with. A capture reports them beside
+  // its pixels: the format fixes a texel's byte order, and the alpha mode what
+  // its fourth byte means.
+  let canvasFormat = null;
+  let canvasAlpha = null;
 
   // Normalize a posted payload (ArrayBuffer or view) to a Uint8Array for parsing.
   const toU8 = (b) => (b instanceof Uint8Array ? b : new Uint8Array(b));
@@ -210,6 +293,13 @@ export function createWorkerHandlers(env, opts = {}) {
   // viewer never imports. Built below once the spine functions exist.
   let prefetch = null;
 
+  // Pass-profile hook (dev only): absent in the viewer and wherever the entry
+  // supplies no factory. The spine reaches it at four guarded sites, each
+  // behind the build-time test, so the viewer keeps only the option's default.
+  const passProfile = !EMBEDDED_ONLY && makePassProfile
+    ? createPassProfileHook(makePassProfile, { device: () => device, dispatcher: () => gpu, post })
+    : null;
+
   // Serializes every render()-and-render-target-sensitive section. handleDraw
   // (the live playhead) and worker-prefetch's drain() (offscreen thumbnails)
   // both call the shared render() → gpu.execute(), which resolves gpu.js's
@@ -220,6 +310,11 @@ export function createWorkerHandlers(env, opts = {}) {
   // ensures only one of {live draw, prefetch render} ever holds the render
   // target at a time.
   let renderLock = Promise.resolve();
+  /**
+   * @template T
+   * @param {() => Promise<T>} fn
+   * @returns {Promise<T>}
+   */
   function withRenderLock(fn) {
     const run = renderLock.then(fn, fn);
     renderLock = run.then(
@@ -246,6 +341,9 @@ export function createWorkerHandlers(env, opts = {}) {
       // the worker message transfers it rather than doubling the pixel bytes.
       post({ type: MSG.TEXTURE_READBACK, data: readback }, [readback.bytes.buffer]);
     });
+    // A fresh dispatcher is about to load: its first frame is the payload's.
+    // Behind the build-time test, so the viewer bundle drops the call.
+    if (!EMBEDDED_ONLY) passProfile?.attach(true);
   }
 
   // Instantiate `bytes` as a candidate executor WITHOUT binding it. The
@@ -411,6 +509,8 @@ export function createWorkerHandlers(env, opts = {}) {
     // Header flag bit 3 → "premultiplied"; no payload → the spec default.
     const alphaMode = bytecode ? canvasAlphaMode(toU8(bytecode)) : "opaque";
     context.configure({ device, format, alphaMode, usage: env.gpuTextureUsage.RENDER_ATTACHMENT | env.gpuTextureUsage.COPY_SRC });
+    canvasFormat = format;
+    canvasAlpha = alphaMode;
 
     prefetch?.configure(device, format, alphaMode);
 
@@ -532,6 +632,8 @@ export function createWorkerHandlers(env, opts = {}) {
     appliedFrame = null;
     frameCount = 0;
     lastFrameTime = null;
+    canvasFormat = null;
+    canvasAlpha = null;
     lastBytecode = null;
     executorBytes = null;
     abiVersion = 1;
@@ -831,6 +933,9 @@ export function createWorkerHandlers(env, opts = {}) {
     // readable here. Reading it after would jitter one frame ahead of the
     // history buffer it is supposed to match.
     if (wasm.getFrameCounter) gpu.setFrameCounter(wasm.getFrameCounter());
+    // The pass-profile hook reads the frame counter here, before frame()
+    // (the build-time test keeps the viewer free of the hook).
+    if (!EMBEDDED_ONLY && passProfile) passProfile.before(wasm);
 
     const result = wasm.frame(time, width, height);
     if (result !== 0) {
@@ -838,14 +943,19 @@ export function createWorkerHandlers(env, opts = {}) {
       // never told before (console-only). Surface it as a gpu-error (deduped so a
       // persistently-failing frame posts once, not every RAF).
       reportCommandError(`frame() returned status ${result}`, "frame");
-      return;
+      return result;
     }
 
     const ptr = wasm.getCommandPtr();
     const len = wasm.getCommandLen();
-    if (!ptr || len === 0) return;
+    if (!ptr || len === 0) return 0;
 
+    // Which frame this is and which controls it reads, for the declared-pass match.
+    if (!EMBEDDED_ONLY && passProfile) {
+      passProfile.frame(lastBytecode, appliedFrame === null ? 0 : frameNames.get(appliedFrame) ?? 0, controlTable);
+    }
     await gpu.execute(ptr);
+    return 0;
   }
 
   // A render that leaves the executor exactly where it found it. The frame
@@ -880,6 +990,69 @@ export function createWorkerHandlers(env, opts = {}) {
     if (controlTable && saved) controlTable.set(saved);
   }
 
+  // The locked section every draw shares: the host state it carries at the
+  // head of the frame, the frame itself, and the clock it leaves behind. A
+  // plain draw runs it and moves on; a capture runs it and then reads the
+  // canvas from inside the same lock before anything else can draw over it.
+  async function applyHostStateAndRender(data, t) {
+    // Host inputs land INSIDE the render lock (§6.2), at the head of the
+    // frame that carries them: uniforms and controls first, host buffer
+    // writes beside them, then the frame. Applied before the lock was
+    // taken, a thumbnail render could run between a draw's writes and its
+    // frame — overwriting the draw's control values with the thumbnail's
+    // `scene` lane, or leaking the draw's into the thumbnail, depending on
+    // the interleave. A control rides this same `uniforms` map (§6.1), so
+    // it inherits the ordering for free.
+    if (data.uniforms && typeof data.uniforms === "object") {
+      // The counter is read inside the lock and BEFORE frame(), the same
+      // render() read the buffer writes use: a `poolIndex: "active"` uniform
+      // must select the member this frame's pooled bindings read, and a
+      // preview moves/restores the counter under this same lock. Passing it
+      // out-of-band keeps "active" off the main thread and out of PNID;
+      // undefined on an executor that predates the export, which the
+      // resolver refuses rather than guessing member zero.
+      const count = gpu.setUniforms(data.uniforms, wasm.getFrameCounter?.());
+      if (debugMode && count > 0) {
+        console.log(`[Worker] Set ${count} uniforms`);
+      }
+    }
+    // Host buffer writes ride the draw message and land at the head of the
+    // frame that carries them — INSIDE the render lock, like the uniforms
+    // above, because a `poolIndex: "active"` write resolves against the
+    // executor's frame counter, and a prefetch thumbnail render moves and
+    // restores that counter under this same lock (renderEphemeral). Read
+    // outside it, the counter could be a thumbnail's. The read is the one
+    // render() makes: BEFORE frame(), the value this frame's pooled
+    // bindings are selected with; undefined on an executor that predates
+    // the export, which the dispatcher reports rather than guessing 0.
+    if (data.buffers && typeof data.buffers === "object") {
+      const n = gpu.writeBuffers(data.buffers, wasm.getFrameCounter?.());
+      if (debugMode && n > 0) console.log(`[Worker] Wrote ${n} host buffers`);
+    }
+    // Host texture writes follow the buffers in the same locked section
+    // (D12: uniforms → buffers → textures), so the frame's own static queue
+    // operations, which run after this section, may overwrite them. The
+    // counter is read here, inside the lock and before frame(): `"active"`
+    // must resolve the member this frame's pooled bindings read, not a
+    // post-frame value (a preview moves and restores the counter under the
+    // same lock, so an outside read could be a thumbnail's).
+    if (data.textures && typeof data.textures === "object") {
+      const n = gpu.writeTextures(data.textures, wasm.getFrameCounter?.());
+      if (debugMode && n > 0) console.log(`[Worker] Wrote ${n} host textures`);
+    }
+    // The frame this draw renders: a name, or null for the executor's own
+    // choice (its first frame; the animation-table scheduler is retired).
+    // Applied only when it differs from what the executor already holds; a
+    // draw from a main thread that never sends `frame` reads as null.
+    const frame = data.frame ?? null;
+    if (frame !== appliedFrame) applyFrame(frame);
+    const status = await render(t, canvas.width, canvas.height);
+    // Inside the lock, so a resize queued behind this draw repaints the
+    // frame this draw presented, not the one before it.
+    lastFrameTime = t;
+    return status;
+  }
+
   async function handleDraw(data) {
     if (!initialized || !moduleLoaded || deviceLost) return;
 
@@ -887,66 +1060,66 @@ export function createWorkerHandlers(env, opts = {}) {
     if (data.pointer) gpu.setPointer(data.pointer);
 
     const t = data.time ?? 0;
-    await withRenderLock(async () => {
-      // Host inputs land INSIDE the render lock (§6.2), at the head of the
-      // frame that carries them: uniforms and controls first, host buffer
-      // writes beside them, then the frame. Applied before the lock was
-      // taken, a thumbnail render could run between a draw's writes and its
-      // frame — overwriting the draw's control values with the thumbnail's
-      // `scene` lane, or leaking the draw's into the thumbnail, depending on
-      // the interleave. A control rides this same `uniforms` map (§6.1), so
-      // it inherits the ordering for free.
-      if (data.uniforms && typeof data.uniforms === "object") {
-        // The counter is read inside the lock and BEFORE frame(), the same
-        // render() read the buffer writes use: a `poolIndex: "active"` uniform
-        // must select the member this frame's pooled bindings read, and a
-        // preview moves/restores the counter under this same lock. Passing it
-        // out-of-band keeps "active" off the main thread and out of PNID;
-        // undefined on an executor that predates the export, which the
-        // resolver refuses rather than guessing member zero.
-        const count = gpu.setUniforms(data.uniforms, wasm.getFrameCounter?.());
-        if (debugMode && count > 0) {
-          console.log(`[Worker] Set ${count} uniforms`);
-        }
-      }
-      // Host buffer writes ride the draw message and land at the head of the
-      // frame that carries them — INSIDE the render lock, like the uniforms
-      // above, because a `poolIndex: "active"` write resolves against the
-      // executor's frame counter, and a prefetch thumbnail render moves and
-      // restores that counter under this same lock (renderEphemeral). Read
-      // outside it, the counter could be a thumbnail's. The read is the one
-      // render() makes: BEFORE frame(), the value this frame's pooled
-      // bindings are selected with; undefined on an executor that predates
-      // the export, which the dispatcher reports rather than guessing 0.
-      if (data.buffers && typeof data.buffers === "object") {
-        const n = gpu.writeBuffers(data.buffers, wasm.getFrameCounter?.());
-        if (debugMode && n > 0) console.log(`[Worker] Wrote ${n} host buffers`);
-      }
-      // Host texture writes follow the buffers in the same locked section
-      // (D12: uniforms → buffers → textures), so the frame's own static queue
-      // operations, which run after this section, may overwrite them. The
-      // counter is read here, inside the lock and before frame(): `"active"`
-      // must resolve the member this frame's pooled bindings read, not a
-      // post-frame value (a preview moves and restores the counter under the
-      // same lock, so an outside read could be a thumbnail's).
-      if (data.textures && typeof data.textures === "object") {
-        const n = gpu.writeTextures(data.textures, wasm.getFrameCounter?.());
-        if (debugMode && n > 0) console.log(`[Worker] Wrote ${n} host textures`);
-      }
-      // The frame this draw renders: a name, or null for the executor's own
-      // choice (its first frame; the animation-table scheduler is retired).
-      // Applied only when it differs from what the executor already holds; a
-      // draw from a main thread that never sends `frame` reads as null.
-      const frame = data.frame ?? null;
-      if (frame !== appliedFrame) applyFrame(frame);
-      await render(t, canvas.width, canvas.height);
-      // Inside the lock, so a resize queued behind this draw repaints the
-      // frame this draw presented, not the one before it.
-      lastFrameTime = t;
-    });
+    await withRenderLock(() => applyHostStateAndRender(data, t));
 
     // Opportunistic thumbnail emission + prefetch drain (dev capability).
     prefetch?.afterDraw(t);
+  }
+
+  // A draw the host awaits and reads back: captureFrame. Runs the same locked
+  // section as a plain draw, then copies the canvas out before the lock opens.
+  async function handleCapture(data) {
+    if (!initialized || !moduleLoaded || deviceLost) {
+      throw new Error(deviceLost ? "the device is lost: restart the instance before capturing" : "nothing is loaded to capture");
+    }
+    if (data.pointer) gpu.setPointer(data.pointer);
+    const t = data.time ?? 0;
+    return withRenderLock(async () => {
+      const status = await applyHostStateAndRender(data, t);
+      if (status !== 0) throw new Error(`frame() returned status ${status}`);
+      if (deviceLost) throw new Error("the device is lost: restart the instance before capturing");
+      return captureCanvas();
+    });
+  }
+
+  // Copy the canvas texture left by the just-submitted frame into an owned,
+  // unpadded byte array.
+  //
+  // The copy is submitted in the SAME event-loop task as the frame's own submit
+  // because a canvas's current texture expires when the task ends. Queue order
+  // guarantees the copy observes the frame's writes, so `mapAsync` completion
+  // is itself the GPU-completion signal. `getPreferredCanvasFormat()` is always
+  // 4 bytes per texel (bgra8unorm or rgba8unorm); `bytesPerRow` is padded to a
+  // 256-byte multiple as WebGPU requires for multi-row copies, then trimmed to
+  // `width * 4` so callers receive tightly packed rows.
+  async function captureCanvas() {
+    const width = canvas.width;
+    const height = canvas.height;
+    const shape = { width, height, format: canvasFormat, alphaMode: canvasAlpha };
+    if (width === 0 || height === 0) return { ...shape, pixels: new Uint8Array(0) };
+    const rowBytes = width * 4;
+    const bytesPerRow = Math.ceil(rowBytes / 256) * 256;
+    // GPUBufferUsage.MAP_READ (0x0001) | COPY_DST (0x0008); GPUMapMode.READ (1).
+    const staging = device.createBuffer({ size: bytesPerRow * height, usage: 0x0001 | 0x0008 });
+    try {
+      const encoder = device.createCommandEncoder();
+      encoder.copyTextureToBuffer(
+        { texture: context.getCurrentTexture() },
+        { buffer: staging, bytesPerRow, rowsPerImage: height },
+        { width, height, depthOrArrayLayers: 1 },
+      );
+      device.queue.submit([encoder.finish()]);
+      await staging.mapAsync(1);
+      const mapped = new Uint8Array(staging.getMappedRange());
+      const pixels = new Uint8Array(rowBytes * height);
+      for (let y = 0; y < height; y++) {
+        pixels.set(mapped.subarray(y * bytesPerRow, y * bytesPerRow + rowBytes), y * rowBytes);
+      }
+      staging.unmap();
+      return { ...shape, pixels };
+    } finally {
+      staging.destroy();
+    }
   }
 
   // A resize is applied the moment it arrives, then the frame the player is
@@ -1008,6 +1181,8 @@ export function createWorkerHandlers(env, opts = {}) {
     lastBytecode = null;
     context = null;
     canvas = null;
+    canvasFormat = null;
+    canvasAlpha = null;
     prefetch = null;
     // The lock's tail retains the last render closure (canvas, dims) on a
     // worker that the destroy ack deliberately lets outlive its device.
@@ -1112,6 +1287,19 @@ export function createWorkerHandlers(env, opts = {}) {
         case MSG.DRAW:
           await handleDraw(data);
           break;
+        case MSG.CAPTURE: {
+          // Correlated by rid like the awaited restart. A fault answers the
+          // caller and is not rethrown: the frame's own errors are reported
+          // once through gpu-error, and the awaiting host rejects on this reply.
+          const rid = data.rid;
+          try {
+            const captured = await handleCapture(data);
+            post({ type: MSG.CAPTURE_DONE, rid, ok: true, ...captured }, [captured.pixels.buffer]);
+          } catch (err) {
+            post({ type: MSG.CAPTURE_DONE, rid, ok: false, message: err instanceof Error ? err.message : String(err) });
+          }
+          break;
+        }
         case MSG.LOAD:
           await handleLoad(data);
           break;
@@ -1160,6 +1348,16 @@ export function createWorkerHandlers(env, opts = {}) {
           await handleResize(data);
           break;
         default:
+          // The pass-profile pair (dev only; EMBEDDED_ONLY prunes it from the viewer).
+          if (!EMBEDDED_ONLY && type === "passProfile" && makePassProfile) {
+            passProfile?.set(data.options);
+            passProfile?.attach(!moduleLoaded || lastFrameTime === null);
+            break;
+          }
+          if (!EMBEDDED_ONLY && type === "getPassProfile" && makePassProfile) {
+            post({ type: "passProfileSummary", data: passProfile?.get()?.summary() ?? null });
+            break;
+          }
           if (prefetch && dispatchEditorMessage(type, data)) break;
           throw new Error(`Unknown message: ${type}`);
       }

@@ -264,4 +264,13 @@ interface GpuOps {
    * array nobody will walk again.
    */
   alive(): boolean;
+  /**
+   * The opt-in pass-profile collector (src/pass-profile.js), or null — its
+   * default, when no host asked for profiling. Submit is the one command
+   * handler that reads it: the collector resolves its timestamp batches into
+   * the encoder before the finish. OPTIONAL because it is a dev-profile
+   * member: under EMBEDDED_ONLY (viewer, core) the bag is built without it
+   * and submit never asks.
+   */
+  profile?(): import("../src/pass-profile.js").PassProfile | null;
 }

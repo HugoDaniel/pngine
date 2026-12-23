@@ -9,6 +9,7 @@ import {
 	compilerVersion,
 	launcherFingerprint,
 	PngineCompileSupersededError,
+	PngineExitError,
 	resolveLauncher,
 	runLauncher,
 	type EffectiveCompileOptions,
@@ -17,6 +18,8 @@ import {
 import {
 	inputsStillMatch,
 	parseCompileManifest,
+	parseFailedAttempt,
+	type FailedAttempt,
 	type ManifestInput,
 } from "./manifest.js"
 import { IgnoredPathWatcher } from "./ignored-watch.js"
@@ -132,41 +135,83 @@ interface CacheEntry {
 const compileCache = new Map<string, CacheEntry>()
 const inFlight = new Map<string, { controller: AbortController }>()
 
-/** Root → every manifest input, for source-diagnostic attribution. */
+/** Root → every file its last manifest or failed attempt read, for source-diagnostic attribution. */
 const rootInputs = new Map<string, ManifestInput[]>()
 /** Dependency path → roots whose compiles read it, for HMR invalidation. */
 const dependencyRoots = new Map<string, Set<string>>()
+/** Root → every path its last attempt tried for a reference it could not read. */
+const rootAwaited = new Map<string, Set<string>>()
+/** An awaited path → the roots waiting for it. Its creation is the event that rebuilds them. */
+const awaitedRoots = new Map<string, Set<string>>()
 
-function forgetRootDependencies(root: string): void {
-	const previous = rootInputs.get(root)
-	if (previous === undefined) return
-	for (const input of previous) {
-		const roots = dependencyRoots.get(input.path)
-		if (roots === undefined) continue
-		roots.delete(root)
-		if (roots.size === 0) dependencyRoots.delete(input.path)
-	}
-	rootInputs.delete(root)
-}
-
-function addDependencyRoot(root: string, file: string): void {
-	let roots = dependencyRoots.get(file)
+function addRoot(index: Map<string, Set<string>>, file: string, root: string): void {
+	let roots = index.get(file)
 	if (roots === undefined) {
 		roots = new Set()
-		dependencyRoots.set(file, roots)
+		index.set(file, roots)
 	}
 	roots.add(root)
 }
 
-/** Publish a successful manifest's input set as the root's watch index. */
+function removeRoot(index: Map<string, Set<string>>, file: string, root: string): void {
+	const roots = index.get(file)
+	if (roots === undefined) return
+	roots.delete(root)
+	if (roots.size === 0) index.delete(file)
+}
+
+function forgetRootDependencies(root: string): void {
+	for (const input of rootInputs.get(root) ?? []) removeRoot(dependencyRoots, input.path, root)
+	rootInputs.delete(root)
+}
+
+function addDependencyRoot(root: string, file: string): void {
+	addRoot(dependencyRoots, file, root)
+}
+
+/**
+ * Publish a compile's read set as the root's watch index. It replaces the
+ * previous one, and it ends whatever the root was waiting for: a compile that
+ * succeeded reads every file it was missing.
+ */
 function rememberInputs(root: string, inputs: ManifestInput[]): void {
+	for (const file of rootAwaited.get(root) ?? []) removeRoot(awaitedRoots, file, root)
+	rootAwaited.delete(root)
 	forgetRootDependencies(root)
 	rootInputs.set(root, inputs)
 	for (const input of inputs) addDependencyRoot(root, input.path)
 }
 
+/**
+ * Publish what a failed attempt knew. The files it did read are worth an
+ * edit's recompile exactly as a successful manifest's inputs are; the paths it
+ * tried for what it could not read are the ones to wait for. `null` is a CLI
+ * that printed no record: the root then waits for nothing, and its previous
+ * read index stands.
+ */
+function rememberAttempt(root: string, attempt: FailedAttempt | null): void {
+	if (attempt === null) {
+		rememberInputs(root, rootInputs.get(root) ?? [])
+		return
+	}
+	rememberInputs(root, attempt.read)
+	const awaited = new Set<string>()
+	for (const row of attempt.unresolved) {
+		if (awaited.has(row.path)) continue
+		awaited.add(row.path)
+		addRoot(awaitedRoots, row.path, root)
+	}
+	rootAwaited.set(root, awaited)
+}
+
+/** The paths a root's last attempt could not read: what its recovery waits for. */
+function awaitedPaths(root: string): string[] {
+	return [...(rootAwaited.get(root) ?? [])]
+}
+
+/** Every root an edit of `file` must rebuild: those that read it, and those waiting for it. */
 function rootsForFile(file: string): string[] {
-	return [...(dependencyRoots.get(file) ?? [])]
+	return [...(dependencyRoots.get(file) ?? []), ...(awaitedRoots.get(file) ?? [])]
 }
 
 /**
@@ -198,6 +243,10 @@ function effectiveCompileOptions(
  * a miss because the file is hashed. A newer request for the same root aborts
  * the older child; an older result is never published even if it finished
  * before the abort was observed.
+ *
+ * A failure publishes the `--manifest` attempt record printed on stdout before
+ * it is rethrown, so the root's watch index then names what the attempt read
+ * and what it tried.
  */
 async function compilePngine(
 	absPath: string,
@@ -274,6 +323,15 @@ async function compilePngine(
 		return { data: entry.data, inputs: entry.inputs }
 	} catch (err) {
 		if (run.controller.signal.aborted) throw new PngineCompileSupersededError(absPath)
+		if (err instanceof PngineExitError) {
+			try {
+				rememberAttempt(absPath, parseFailedAttempt(err.stdout.toString("utf8")))
+			} catch (recordError) {
+				// A record that will not parse must not hide the compile's own error.
+				const why = recordError instanceof Error ? recordError.message : String(recordError)
+				throw new Error(`${err.message}\n${why}`, { cause: err })
+			}
+		}
 		throw err
 	} finally {
 		if (manifestDir !== undefined) rmSync(manifestDir, { recursive: true, force: true })
@@ -382,6 +440,22 @@ function getPngineAliases(): Record<string, string> {
 const VIRTUAL_COMPILE_PREFIX = "\0pngine-compile:"
 const PNGINE_QUERY = "?png"
 
+/**
+ * The id a `?png` import resolves to: the virtual module the build plugin
+ * loads the compiled PNG into, or null for any other source.
+ *
+ * A relative source resolves against the importing module, as a relative
+ * import does. Vite's own resolver never gets to do that: it would map the
+ * import to the `.sjon` file, and a `.sjon` file is not JavaScript.
+ */
+function resolvePngImport(source: string, importer?: string): string | null {
+	if (!source.endsWith(PNGINE_QUERY)) return null
+	const filePath = source.slice(0, -PNGINE_QUERY.length)
+	if (!isPngineSource(filePath)) return null
+	const relative = importer !== undefined && filePath.startsWith(".")
+	return VIRTUAL_COMPILE_PREFIX + (relative ? resolve(dirname(importer), filePath) : resolve(filePath))
+}
+
 export function pnginePlugin(userOpts: PnginePluginOptions = {}): PluginOption[] {
 	const opts = { ...defaults, ...userOpts }
 	opts.compileOptions = { ...defaults.compileOptions, ...userOpts.compileOptions }
@@ -399,6 +473,14 @@ export function pnginePlugin(userOpts: PnginePluginOptions = {}): PluginOption[]
 	const configPlugin: PluginOption = {
 		name: "vite-plugin-pngine:config",
 		enforce: "pre",
+
+		// A `?png` import must resolve here, before Vite's own resolver: `enforce:
+		// "pre"` is what puts a plugin ahead of it. The build plugin owns the
+		// virtual module and gives the same answer when it is asked directly.
+		resolveId(source: string, importer?: string) {
+			if (!opts.compile) return null
+			return resolvePngImport(source, importer)
+		},
 
 		config(config: UserConfig, { mode }: { mode: string }) {
 			isDev = mode === "development"
@@ -475,51 +557,62 @@ export function pnginePlugin(userOpts: PnginePluginOptions = {}): PluginOption[]
 		name: "vite-plugin-pngine:build",
 		enforce: "post",
 
-		resolveId(source: string) {
+		resolveId(source: string, importer?: string) {
 			if (!opts.compile) return null
-
-			if (source.endsWith(PNGINE_QUERY)) {
-				const filePath = source.slice(0, -PNGINE_QUERY.length)
-				if (isPngineSource(filePath)) {
-					return VIRTUAL_COMPILE_PREFIX + resolve(filePath)
-				}
-			}
-			return null
+			return resolvePngImport(source, importer)
 		},
 
 		async load(id: string) {
 			if (!id.startsWith(VIRTUAL_COMPILE_PREFIX)) return null
 
 			const filePath = id.slice(VIRTUAL_COMPILE_PREFIX.length)
+			// Every path whose later change must reach this root is a watch
+			// dependency. `load` registers them with Rollup (build) and the dev
+			// watcher (server) so an edit of any kind reaches `handleHotUpdate`.
+			// Vite ignores node_modules by default, so installed package fragments
+			// also go through the fallback watcher and re-enter Vite's own change
+			// path.
+			const watch = (paths: Iterable<string>): void => {
+				for (const file of paths) {
+					this.addWatchFile(file)
+					devServer?.watcher.add(file)
+					if (devServer !== undefined && isViteIgnoredDependency(file)) {
+						const watcher = devServer.watcher as unknown as {
+							emit: (event: string, file: string) => boolean
+						}
+						ignoredWatcher?.add(file, (event, changed) => {
+							watcher.emit(event, changed)
+						})
+					}
+				}
+			}
 			try {
 				const { data, inputs } = await compilePngine(
 					filePath,
 					effectiveCompileOptions(isDev, opts.compileOptions),
 					launcher,
 				)
-				// Every input the manifest named is a watch dependency. `load`
-				// registers them with Rollup (build) and the dev watcher (server) so
-				// an edit of any kind reaches `handleHotUpdate`. Vite ignores
-				// node_modules by default, so installed package fragments also go
-				// through the fallback watcher and re-enter Vite's own change path.
-				for (const input of inputs) {
-					this.addWatchFile(input.path)
-					devServer?.watcher.add(input.path)
-					if (devServer !== undefined && isViteIgnoredDependency(input.path)) {
-						const watcher = devServer.watcher as unknown as {
-							emit: (event: string, file: string) => boolean
-						}
-						ignoredWatcher?.add(input.path, (event, changed) => {
-							watcher.emit(event, changed)
-						})
-					}
-				}
+				watch(inputs.map((input) => input.path))
 				const base64 = data.toString("base64")
 				return `export default "data:image/png;base64,${base64}"`
 			} catch (err: unknown) {
 				// A newer request owns this root now; Vite asked for a version that
 				// no longer exists. Do not publish it and do not cache it.
 				if (err instanceof PngineCompileSupersededError) throw err
+				// The root itself, what the attempt read, and the paths it tried for
+				// what it could not, are this root's dependencies until its next
+				// attempt. The root is named even when nothing else is known: a
+				// build that failed has no other file to wait for. Registration is
+				// best effort here: the compile's own error is what Vite must hear.
+				try {
+					watch([
+						filePath,
+						...(rootInputs.get(filePath) ?? []).map((input) => input.path),
+						...awaitedPaths(filePath),
+					])
+				} catch {
+					// A watcher that refused a path must not hide why the compile failed.
+				}
 				const msg = err instanceof Error ? err.message : String(err)
 				const located = locateDiagnostic(msg, filePath)
 				if (located !== null) {
@@ -541,6 +634,29 @@ export function pnginePlugin(userOpts: PnginePluginOptions = {}): PluginOption[]
 				this.error(`Failed to compile ${filePath}: ${msg}`)
 				return null
 			}
+		},
+
+		/**
+		 * A file that appears or vanishes is no edit, and Vite calls
+		 * `handleHotUpdate` for an edit alone. So until now a shader that did not
+		 * exist when its root first compiled could appear and nothing rebuilt,
+		 * and a deleted input went unnoticed until something else was edited.
+		 * `watchChange` hears every event. When a root is waiting for the file
+		 * that appeared, or read the file that changed state, that root is told
+		 * its own source changed, and the edit path does what it always does.
+		 *
+		 * A file a root already READS counts too, not only one it waits for. An
+		 * appearance of a read file is a recreate, or an edit: macOS reports an
+		 * edit inside a watched directory as a rename, which the fallback
+		 * watcher reads as an appearance. A false alarm costs one hash check.
+		 */
+		async watchChange(id: string, change: { event: "create" | "delete" | "update" }) {
+			if (!opts.compile || devServer === undefined || change.event === "update") return
+			const file = resolve(id)
+			const roots = new Set(change.event === "create" ? rootsForFile(file) : dependencyRoots.get(file) ?? [])
+			if (roots.size === 0) return
+			const watcher = devServer.watcher as unknown as { emit: (event: string, file: string) => boolean }
+			for (const root of roots) watcher.emit("change", root)
 		},
 
 		async handleHotUpdate({ file, server }: { file: string; server: ViteDevServer }) {

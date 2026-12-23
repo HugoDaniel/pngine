@@ -71,8 +71,8 @@
     },
     {
       "id": "frame.controls",
-      "summary": "Frame-program controls and guards: declared slots, the controls write, and the skip guards.",
-      "forms": ["control", "step-group"],
+      "summary": "Frame-program controls and guards: declared slots, the controls write, and the skip guards. An (activate …) request wraps each site of the passes it names in the same guards.",
+      "forms": ["control", "step-group", "activate"],
       "opcodes": ["define_control", "write_controls", "exec_if", "exec_skip"],
       "plugins": ["core"],
       "abiRequirements": ["getControlPtr"],

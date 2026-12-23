@@ -82,9 +82,51 @@ pub const Issue = struct {
     field_len: u32 = 0,
     msg_buf: [1024]u8 = undefined,
     msg_len: u32 = 0,
+    /// The file a read refusal is ABOUT, when it is one (`missing_file` and
+    /// its siblings): the path the resolver tried, as the issue's own copy.
+    /// Every read site frees the path it built on its failure path, and the
+    /// refusal is reported only after the resolver returns, so a borrowed
+    /// slice would be read after free. Empty for every refusal that is about a
+    /// manifest's content or the graph rather than a file, and for a path
+    /// longer than the resolver's own limit, which it refuses for its length
+    /// without ever trying to read it; the sentence carries what of such a
+    /// path fits. Read it through `requestedPath`.
+    requested_buf: [file_resolver.MAX_PATH]u8 = undefined,
+    requested_len: u32 = 0,
+    /// Where a path this resolver TRIED and could not read is recorded, for a
+    /// caller that asked to watch it. Null for every other caller.
+    unresolved: ?*file_resolver.UnresolvedList = null,
+    /// Valid exactly when `unresolved` is set.
+    gpa: Allocator = undefined,
+    /// The form that introduced the resolution — the `(wgsl … :package …)` —
+    /// so every attempted path is reported where the author named it. The
+    /// caller sets these; zero means no location and an empty `referrer` is
+    /// the root document. `referrer` borrows the composition's file table.
+    line: u32 = 0,
+    col: u32 = 0,
+    referrer: []const u8 = "",
+
+    /// The path a read refusal is about, or empty when the refusal is not about
+    /// a file. It outlives the read that failed and the resolver that made it.
+    pub fn requestedPath(self: *const Issue) []const u8 {
+        std.debug.assert(self.requested_len <= self.requested_buf.len);
+        return self.requested_buf[0..self.requested_len];
+    }
 
     pub fn clear(self: *Issue) void {
+        // The sink and the introduction describe the CALLER, not the refusal,
+        // so they outlive one resolution.
+        const unresolved = self.unresolved;
+        const gpa = self.gpa;
+        const line = self.line;
+        const col = self.col;
+        const referrer = self.referrer;
         self.* = .{};
+        self.unresolved = unresolved;
+        self.gpa = gpa;
+        self.line = line;
+        self.col = col;
+        self.referrer = referrer;
     }
 
     /// Record a refusal. `code` is a stable machine key; `field` is a
@@ -1215,7 +1257,7 @@ pub const Instance = struct {
     /// SHA-256 and size of the manifest bytes actually read. Kept because the
     /// raw bytes are freed once the manifest is parsed; the Emitter's
     /// dependency report still has to carry the read's own digest.
-    manifest_sha256: [32]u8 = [_]u8{0} ** 32,
+    manifest_sha256: [32]u8 = @splat(0),
     manifest_size: u32 = 0,
     /// The optional npm `package.json` read for identity agreement. Null when
     /// the package has none.
@@ -1371,7 +1413,37 @@ pub const Registry = struct {
             error.TooLarge => issue.fail("package_file_too_large", "$.{s}", .{field}, "cannot read '{s}': it reaches the byte limit", .{path}),
             error.ReadFailed => issue.fail("package_unreadable", "$.{s}", .{field}, "cannot read '{s}': the host would not hand the bytes over", .{path}),
         }
+        // Every arm above is a fact about the file; the refusal stands whether
+        // or not the attempt could be recorded.
+        setRequested(issue, path);
+        recordUnresolved(issue, path, file_resolver.UnresolvedReason.fromReadError(err) orelse .read_failed);
         return error.PackageError;
+    }
+
+    /// Keep the issue's own copy of a path a read tried and could not
+    /// complete. The caller frees `path` before the refusal is reported.
+    fn setRequested(issue: *Issue, path: []const u8) void {
+        std.debug.assert(path.len > 0);
+        std.debug.assert(issue.requested_len <= issue.requested_buf.len);
+        // A truncated copy would be a path nobody tried; the refusal stands
+        // without one, as it does for a finding that is not about a file.
+        if (path.len > issue.requested_buf.len) return;
+        @memcpy(issue.requested_buf[0..path.len], path);
+        issue.requested_len = @intCast(path.len);
+        std.debug.assert(std.mem.eql(u8, issue.requestedPath(), path));
+    }
+
+    /// Record one path the resolver tried and could not read, for a caller that
+    /// asked to watch it. The kind follows the file's role in a package: WGSL
+    /// source, a manifest, or other bytes. Best-effort — a full allocator must
+    /// not replace the real refusal with an out-of-memory one.
+    fn recordUnresolved(issue: *Issue, path: []const u8, reason: file_resolver.UnresolvedReason) void {
+        const list = issue.unresolved orelse return;
+        std.debug.assert(path.len > 0);
+        const kind: file_resolver.DependencyKind = if (std.mem.endsWith(u8, path, ".wgsl"))
+            .wgsl
+        else if (std.mem.endsWith(u8, path, ".json")) .import else .data;
+        list.add(issue.gpa, kind, path, reason, issue.line, issue.col, issue.referrer) catch {};
     }
 
     fn read(
@@ -1434,6 +1506,9 @@ pub const Registry = struct {
             defer gpa.free(candidate);
             const bytes = resolver.read(gpa, candidate, MAX_MANIFEST_BYTES) catch |e| switch (e) {
                 error.NotFound => {
+                    // Every candidate is a path a host can watch: the package
+                    // becomes resolvable the moment one of them appears.
+                    recordUnresolved(issue, candidate, .not_found);
                     if (searched.items.len > 0) searched.appendSlice(gpa, ", ") catch return error.OutOfMemory;
                     searched.appendSlice(gpa, candidate) catch return error.OutOfMemory;
                     if (dir.len == 0) break;

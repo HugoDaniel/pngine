@@ -173,9 +173,9 @@ byte-for-byte.
 
 | Bundle | Subpath | Profile | Budget |
 | ------ | ------- | ------- | ------ |
-| `viewer.mjs` | `pngine` (browser), `pngine/viewer` | Lean production viewer; embedded-executor payloads only, worker inlined | 145385 |
-| `dev.mjs` | `pngine/dev` | Full-feature browser API: shared `pngine.wasm` fallback, prefetch, diagnostics | 151293 |
-| `core.mjs` | `pngine/core` | Low-level runtime API (dispatcher only), no main-thread wrapper | 96615 |
+| `viewer.mjs` | `pngine` (browser), `pngine/viewer` | Lean production viewer; embedded-executor payloads only, worker inlined | 148504 |
+| `dev.mjs` | `pngine/dev` | Full-feature browser API: shared `pngine.wasm` fallback, prefetch, diagnostics | 172725 |
+| `core.mjs` | `pngine/core` | Low-level runtime API (dispatcher only), no main-thread wrapper | 96618 |
 | `executor.mjs` | `pngine/executor` | Executor helpers — `parsePayload`, `createExecutor`, imports | 2861 |
 | `mini.mjs` | `pngine/mini` | Flat pNGf main-thread player, with the Sointu audio worklet | 7766 |
 | `mini-no-audio.mjs` | `pngine/mini-no-audio` | `mini.js` built with `AUDIO=false` — the audio path is DCE'd, not branched around | 7071 |

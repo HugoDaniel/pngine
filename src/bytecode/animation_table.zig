@@ -163,7 +163,7 @@ pub const AnimationTable = struct {
         try result.appendSlice(gpa, std.mem.asBytes(&info.duration_ms));
 
         // end_behavior
-        try result.append(gpa, @intFromEnum(info.end_behavior));
+        try result.append(gpa, @backingInt(info.end_behavior));
 
         // scene_count
         const count_len = opcodes.encodeVarint(@intCast(info.scenes.len), &buf);

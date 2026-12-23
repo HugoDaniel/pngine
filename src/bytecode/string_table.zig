@@ -72,7 +72,7 @@ pub const StringTable = struct {
         errdefer gpa.free(owned_str);
 
         // New string - allocate ID
-        const id: StringId = @enumFromInt(@as(u16, @intCast(self.strings.items.len)));
+        const id: StringId = @fromBackingInt(@intCast(@as(u16, @intCast(self.strings.items.len))));
 
         // Order matters: `strings` owns the buffer (deinit frees through it
         // alone), so it takes the string FIRST. The old order put the key in the
@@ -203,7 +203,7 @@ pub fn deserialize(gpa: Allocator, data: []const u8) !StringTable {
         if (str_end > data.len) return error.InvalidStringTable;
 
         const str = data[str_start..str_end];
-        const id: StringId = @enumFromInt(@as(u16, @intCast(i)));
+        const id: StringId = @fromBackingInt(@intCast(@as(u16, @intCast(i))));
 
         table.strings.appendAssumeCapacity(str);
         table.map.putAssumeCapacity(str, id);

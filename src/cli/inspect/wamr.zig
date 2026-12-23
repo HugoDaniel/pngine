@@ -23,16 +23,130 @@ const builtin = @import("builtin");
 const Allocator = std.mem.Allocator;
 const build_options = @import("build_options");
 
-// Import WAMR C headers when available
-const c = if (build_options.has_wamr) @cImport({
-    @cInclude("wasm_export.h");
-}) else struct {
-    // Stub types for when WAMR is not available
+// WAMR C API surface, hand-written: Zig 0.17 removed `@cImport` (mapping
+// row L07) and this file touches 24 symbols — small enough to declare by
+// hand rather than translate the whole wasm_export.h. Transcribed from
+// core/iwasm/include/wasm_export.h and core/iwasm/include/lib_export.h in
+// the ../wasm-micro-runtime fork; keep the extern struct field order exact
+// (RuntimeInitArgs is zeroed and passed to `wasm_runtime_full_init` by
+// pointer), and re-check every signature against the header when the fork
+// moves — a silent mismatch here is an ABI bug, not a compile error.
+const wamr_c = struct {
     pub const wasm_module_t = ?*anyopaque;
     pub const wasm_module_inst_t = ?*anyopaque;
     pub const wasm_exec_env_t = ?*anyopaque;
     pub const wasm_function_inst_t = ?*anyopaque;
+    pub const wasm_memory_inst_t = ?*anyopaque;
+
+    // mem_alloc_type_t: Alloc_With_Pool = 0, Alloc_With_Allocator = 1,
+    // Alloc_With_System_Allocator = 2.
+    pub const mem_alloc_type_t = c_int;
+    pub const Alloc_With_System_Allocator: mem_alloc_type_t = 2;
+
+    pub const MemAllocOption = extern union {
+        pool: extern struct { heap_buf: ?*anyopaque, heap_size: u32 },
+        allocator: extern struct {
+            malloc_func: ?*anyopaque,
+            realloc_func: ?*anyopaque,
+            free_func: ?*anyopaque,
+            user_data: ?*anyopaque,
+        },
+    };
+
+    pub const NativeSymbol = extern struct {
+        symbol: [*c]const u8,
+        func_ptr: ?*anyopaque,
+        signature: [*c]const u8,
+        attachment: ?*anyopaque,
+    };
+
+    pub const RuntimeInitArgs = extern struct {
+        mem_alloc_type: mem_alloc_type_t,
+        mem_alloc_option: MemAllocOption,
+        native_module_name: [*c]const u8,
+        native_symbols: [*c]NativeSymbol,
+        n_native_symbols: u32,
+        max_thread_num: u32,
+        ip_addr: [128]u8,
+        unused: c_int,
+        instance_port: c_int,
+        fast_jit_code_cache_size: u32,
+        gc_heap_size: u32,
+        running_mode: c_int,
+        llvm_jit_opt_level: u32,
+        llvm_jit_size_level: u32,
+        segue_flags: u32,
+        enable_linux_perf: bool,
+    };
+
+    pub extern fn wasm_runtime_full_init(init_args: *RuntimeInitArgs) bool;
+    pub extern fn wasm_runtime_destroy() void;
+    pub extern fn wasm_runtime_load(buf: [*c]u8, size: u32, error_buf: [*c]u8, error_buf_size: u32) wasm_module_t;
+    pub extern fn wasm_runtime_unload(module: wasm_module_t) void;
+    pub extern fn wasm_runtime_instantiate(module: wasm_module_t, default_stack_size: u32, host_managed_heap_size: u32, error_buf: [*c]u8, error_buf_size: u32) wasm_module_inst_t;
+    pub extern fn wasm_runtime_deinstantiate(module_inst: wasm_module_inst_t) void;
+    pub extern fn wasm_runtime_lookup_function(module_inst: wasm_module_inst_t, name: [*c]const u8) wasm_function_inst_t;
+    pub extern fn wasm_runtime_create_exec_env(module_inst: wasm_module_inst_t, stack_size: u32) wasm_exec_env_t;
+    pub extern fn wasm_runtime_destroy_exec_env(exec_env: wasm_exec_env_t) void;
+    pub extern fn wasm_runtime_call_wasm(exec_env: wasm_exec_env_t, function: wasm_function_inst_t, argc: u32, argv: [*c]u32) bool;
+    pub extern fn wasm_runtime_get_exception(module_inst: wasm_module_inst_t) [*c]const u8;
+    pub extern fn wasm_runtime_get_module_inst(exec_env: wasm_exec_env_t) wasm_module_inst_t;
+    pub extern fn wasm_runtime_get_default_memory(module_inst: wasm_module_inst_t) wasm_memory_inst_t;
+    pub extern fn wasm_memory_get_cur_page_count(memory_inst: wasm_memory_inst_t) u32;
+    pub extern fn wasm_memory_get_bytes_per_page(memory_inst: wasm_memory_inst_t) u32;
+    pub extern fn wasm_memory_get_base_address(memory_inst: wasm_memory_inst_t) [*c]u8;
+    pub extern fn wasm_runtime_validate_app_addr(module_inst: wasm_module_inst_t, app_offset: u64, size: u64) bool;
+    pub extern fn wasm_runtime_addr_app_to_native(module_inst: wasm_module_inst_t, app_offset: u64) ?*anyopaque;
 };
+
+// The no-WAMR build keeps the same type names so every `c.` reference
+// analyzes; only the declarations that would link against libwamr are
+// absent. Function bodies that use them sit behind `build_options.has_wamr`
+// exactly as before.
+const wamr_stub = struct {
+    pub const wasm_module_t = ?*anyopaque;
+    pub const wasm_module_inst_t = ?*anyopaque;
+    pub const wasm_exec_env_t = ?*anyopaque;
+    pub const wasm_function_inst_t = ?*anyopaque;
+    pub const wasm_memory_inst_t = ?*anyopaque;
+    pub const mem_alloc_type_t = c_int;
+    pub const Alloc_With_System_Allocator: mem_alloc_type_t = 2;
+    pub const MemAllocOption = extern union {
+        pool: extern struct { heap_buf: ?*anyopaque, heap_size: u32 },
+        allocator: extern struct {
+            malloc_func: ?*anyopaque,
+            realloc_func: ?*anyopaque,
+            free_func: ?*anyopaque,
+            user_data: ?*anyopaque,
+        },
+    };
+    pub const NativeSymbol = extern struct {
+        symbol: [*c]const u8,
+        func_ptr: ?*anyopaque,
+        signature: [*c]const u8,
+        attachment: ?*anyopaque,
+    };
+    pub const RuntimeInitArgs = extern struct {
+        mem_alloc_type: mem_alloc_type_t,
+        mem_alloc_option: MemAllocOption,
+        native_module_name: [*c]const u8,
+        native_symbols: [*c]NativeSymbol,
+        n_native_symbols: u32,
+        max_thread_num: u32,
+        ip_addr: [128]u8,
+        unused: c_int,
+        instance_port: c_int,
+        fast_jit_code_cache_size: u32,
+        gc_heap_size: u32,
+        running_mode: c_int,
+        llvm_jit_opt_level: u32,
+        llvm_jit_size_level: u32,
+        segue_flags: u32,
+        enable_linux_perf: bool,
+    };
+};
+
+const c = if (build_options.has_wamr) wamr_c else wamr_stub;
 
 /// Error types for WAMR operations.
 pub const WamrError = error{

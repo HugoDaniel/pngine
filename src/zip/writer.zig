@@ -117,7 +117,7 @@ pub const ZipWriter = struct {
 
         // Write local file header
         const local_header = format.LocalFileHeader{
-            .compression = if (method == .deflate) @intFromEnum(format.Compression.deflate) else @intFromEnum(format.Compression.store),
+            .compression = if (method == .deflate) @backingInt(format.Compression.deflate) else @backingInt(format.Compression.store),
             .crc32 = crc32,
             .compressed_size = @intCast(compressed_data.len),
             .uncompressed_size = @intCast(data.len),

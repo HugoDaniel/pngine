@@ -98,7 +98,7 @@ pub const Dependency = struct {
     path: []u8,
     /// SHA-256 over the bytes this read handed over — the value a manifest
     /// watches. Recorded at the read seam, never by a later re-read.
-    sha256: [32]u8 = [_]u8{0} ** 32,
+    sha256: [32]u8 = @splat(0),
     /// Byte length of the same read.
     size: u32 = 0,
     /// Package identity for a file read out of an installed package, else null.
@@ -230,6 +230,168 @@ pub const DependencyList = struct {
         self.items.deinit(gpa);
         self.* = .empty;
     }
+
+    /// One digest over the document and every input its compile read: the
+    /// revision a host names before baking and compares against on a later run
+    /// (the Tide plan's step 1). The dependencies are sorted by `(path, kind)`
+    /// first, so the same inputs read in another order are one revision; the
+    /// document's own digest goes in first, so two documents sharing every
+    /// dependency are still two. Compile options (minify, a target) are not
+    /// inputs and are not in it; the compiler version is `registryVersion`.
+    pub fn revision(self: *const DependencyList, gpa: Allocator, document: [32]u8) error{OutOfMemory}![32]u8 {
+        const order = try gpa.alloc(*const Dependency, self.items.items.len);
+        defer gpa.free(order);
+        for (self.items.items, order) |*d, *slot| slot.* = d;
+        std.mem.sort(*const Dependency, order, {}, struct {
+            fn lessThan(_: void, a: *const Dependency, b: *const Dependency) bool {
+                const by_path = std.mem.order(u8, a.path, b.path);
+                return if (by_path == .eq) @backingInt(a.kind) < @backingInt(b.kind) else by_path == .lt;
+            }
+        }.lessThan);
+        var hash = std.crypto.hash.sha2.Sha256.init(.{});
+        hash.update(&document);
+        for (order) |d| {
+            hash.update(&.{@backingInt(d.kind)});
+            // Every field is length-prefixed, so no two records can fold into
+            // one whatever bytes a path or a package field carries.
+            hashField(&hash, d.path);
+            hash.update(&d.sha256);
+            for ([_]?[]u8{ d.package_name, d.package_version, d.package_integrity, d.package_path }) |field| {
+                hashField(&hash, field orelse "");
+            }
+        }
+        var out: [32]u8 = undefined;
+        hash.final(&out);
+        return out;
+    }
+};
+
+fn hashField(hash: *std.crypto.hash.sha2.Sha256, bytes: []const u8) void {
+    var length: [8]u8 = undefined;
+    std.mem.writeInt(u64, &length, bytes.len, .little);
+    hash.update(&length);
+    hash.update(bytes);
+}
+
+/// The one spelling of an attempted path that every surface reports — the
+/// attempt record's `displayPath` and the diagnostic's `requestedPath` — so a
+/// host joining the two by path never meets `./lib/x.wgsl` on one side and
+/// `lib/x.wgsl` on the other. A path the rules refuse keeps its own spelling.
+/// `out` must be `MAX_PATH` bytes; the result borrows it or `path`.
+pub fn displayPath(path: []const u8, out: []u8) []const u8 {
+    return normalise(path, out) catch path;
+}
+
+/// Why an attempted read did not complete. `ReadError` less `OutOfMemory`,
+/// which is a compiler failure rather than a fact about the file.
+pub const UnresolvedReason = enum {
+    not_found,
+    too_large,
+    invalid_path,
+    symlink,
+    read_failed,
+
+    /// Null for `OutOfMemory`, which is never a fact about a file.
+    pub fn fromReadError(err: ReadError) ?UnresolvedReason {
+        return switch (err) {
+            error.NotFound => .not_found,
+            error.TooLarge => .too_large,
+            error.InvalidPath => .invalid_path,
+            error.Symlink => .symlink,
+            error.ReadFailed => .read_failed,
+            error.OutOfMemory => null,
+        };
+    }
+
+    /// The stable code a host matches instead of parsing the message. It is the
+    /// same string the located `validate --json` diagnostic carries.
+    pub fn code(self: UnresolvedReason) []const u8 {
+        return switch (self) {
+            .not_found => "file_not_found",
+            .too_large => "file_too_large",
+            .invalid_path => "file_invalid_path",
+            .symlink => "file_symlink_refused",
+            .read_failed => "file_unreadable",
+        };
+    }
+};
+
+/// One read a compile ATTEMPTED and could not complete — the other half of
+/// what a watcher needs. `Dependency` lists the files whose bytes a compile
+/// consumed; an `Unresolved` names a file a compile tried to consume, so a
+/// host can watch it and recover when it appears.
+pub const Unresolved = struct {
+    kind: DependencyKind,
+    /// Normalised (`file_resolver.normalise`) and owned by the list, spelled
+    /// exactly as the `Dependency` a successful read would have recorded.
+    path: []u8,
+    reason: UnresolvedReason,
+    /// 1-based position of the form that named the file, in the document
+    /// `referrer` names. 0 when no location was known.
+    line: u32 = 0,
+    col: u32 = 0,
+    /// The document the naming form was written in, for a `(import :file …)`
+    /// composition; null for the root document. Owned by the list.
+    referrer: ?[]u8 = null,
+};
+
+/// Every read one compile attempted and could not complete, in attempt order,
+/// deduplicated by `(kind, path)`: the first attempt is the one that stopped
+/// the compile, so a later one adds nothing.
+///
+/// Caller-owned and optional, like `DependencyList`. It is recorded at the
+/// same seam, from the error `FileResolver.read` returned — never by a second
+/// probe of the filesystem, which could observe a different state.
+pub const UnresolvedList = struct {
+    pub const empty: UnresolvedList = .{};
+
+    items: std.ArrayListUnmanaged(Unresolved) = .empty,
+
+    /// Record one failed read. `path` is normalised for storage, so a
+    /// document's `./lib/x.wgsl` and a resolver's `lib/x.wgsl` are one entry.
+    /// `referrer` is empty for the root document.
+    pub fn add(
+        self: *UnresolvedList,
+        gpa: Allocator,
+        kind: DependencyKind,
+        path: []const u8,
+        reason: UnresolvedReason,
+        line: u32,
+        col: u32,
+        referrer: []const u8,
+    ) error{OutOfMemory}!void {
+        std.debug.assert(path.len > 0);
+        var buf: [MAX_PATH]u8 = undefined;
+        // An unreadable path need not be well-formed; keep the document's own
+        // spelling when the rules refuse it, so the author still sees it.
+        const clean = displayPath(path, &buf);
+        for (self.items.items) |u| {
+            if (u.kind == kind and std.mem.eql(u8, u.path, clean)) return;
+        }
+        const owned = try gpa.dupe(u8, clean);
+        errdefer gpa.free(owned);
+        // A referrer longer than a path cannot name a document the read rules admit.
+        const ref: ?[]u8 = if (referrer.len > 0) try gpa.dupe(u8, referrer) else null;
+        errdefer if (ref) |x| gpa.free(x);
+        try self.items.append(gpa, .{
+            .kind = kind,
+            .path = owned,
+            .reason = reason,
+            .line = line,
+            .col = col,
+            .referrer = ref,
+        });
+        std.debug.assert(self.items.items.len > 0);
+    }
+
+    pub fn deinit(self: *UnresolvedList, gpa: Allocator) void {
+        for (self.items.items) |u| {
+            gpa.free(u.path);
+            if (u.referrer) |x| gpa.free(x);
+        }
+        self.items.deinit(gpa);
+        self.* = .empty;
+    }
 };
 
 /// A source of bytes for a path written in a document.
@@ -352,7 +514,7 @@ pub const FilesystemResolver = struct {
         const self: *FilesystemResolver = @ptrCast(@alignCast(ctx));
         std.debug.assert(path.len > 0); // FileResolver.read normalised it
         std.debug.assert(limit > 0);
-        if (comptime builtin.os.tag == .freestanding) return error.ReadFailed;
+        if (comptime builtin.target.os.tag == .freestanding) return error.ReadFailed;
 
         var join: [MAX_PATH * 2]u8 = undefined;
         const full = std.fmt.bufPrint(&join, "{s}/{s}", .{ self.base_dir, path }) catch
@@ -389,7 +551,7 @@ pub const FilesystemResolver = struct {
     /// Complexity: O(segments) `readlink` calls, each O(path.len).
     fn refuseSymlinkedComponent(self: *const FilesystemResolver, full: []const u8, base_len: usize) ReadError!void {
         std.debug.assert(full.len > base_len); // pre: at least `base/` plus a name
-        if (comptime builtin.os.tag == .freestanding) return;
+        if (comptime builtin.target.os.tag == .freestanding) return;
         var link_buf: [MAX_PATH]u8 = undefined;
         var i = base_len;
         for (0..MAX_SEGMENTS + 1) |_| {

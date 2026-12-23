@@ -8,7 +8,7 @@ const builtin = @import("builtin");
 const wgslender_native = @import("wgslender_native.zig");
 
 fn nanotime() u64 {
-    if (comptime builtin.os.tag == .freestanding) return 0;
+    if (comptime builtin.target.os.tag == .freestanding) return 0;
     var ts: std.c.timespec = undefined;
     _ = std.c.clock_gettime(.MONOTONIC, &ts);
     return @intCast(@as(i128, ts.sec) * 1_000_000_000 + ts.nsec);

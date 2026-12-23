@@ -54,6 +54,10 @@ pub const Scratch = struct {
 
     /// `<scratch>/<name>`, sentinel-terminated, in `buf`.
     pub fn file(self: *const Scratch, buf: []u8, name: []const u8) [:0]const u8 {
-        return std.fmt.bufPrintZ(buf, "{s}/{s}", .{ self.path(), name }) catch unreachable;
+        // 0.17 removed std.fmt.bufPrintZ; format short of the sentinel slot
+        // and terminate by hand.
+        const printed = std.fmt.bufPrint(buf[0 .. buf.len - 1], "{s}/{s}", .{ self.path(), name }) catch unreachable;
+        buf[printed.len] = 0;
+        return buf[0..printed.len :0];
     }
 };

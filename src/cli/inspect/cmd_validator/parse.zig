@@ -91,7 +91,7 @@ pub fn parseCommands(gpa: Allocator, data: []const u8) ![]ParsedCommand {
         const tag = data[pos];
         pos += 1;
 
-        // Never `@enumFromInt` a byte we did not verify: inspect is a diagnostic
+        // Never `@fromBackingInt` a byte we did not verify: inspect is a diagnostic
         // run over possibly-malformed input, and an unknown tag (or a decoder
         // desync that lands mid-operand) must surface as an error, not a panic.
         const cmd = std.enums.fromInt(Cmd, tag) orelse return error.InvalidFormat;

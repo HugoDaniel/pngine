@@ -251,7 +251,7 @@ pub const CommandBuffer = struct {
         // — keep trying — would let a LATER, smaller command squeeze in after a
         // dropped one, reordering the frame rather than shortening it.
         if (self.truncated) return;
-        self.writeU8(@intFromEnum(cmd));
+        self.writeU8(@backingInt(cmd));
         self.cmd_count += 1;
     }
 
@@ -346,7 +346,7 @@ pub const CommandBuffer = struct {
         self.writeCmd(.begin_render_pass_mrt_f32);
         self.writeU8(@intCast(attachments.len));
         for (attachments) |att| {
-            self.writeAttachmentHead(att.texture_id, @intFromEnum(att.load_op), @intFromEnum(att.store_op), att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
+            self.writeAttachmentHead(att.texture_id, @backingInt(att.load_op), @backingInt(att.store_op), att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
         }
         self.writeU16(depth_id);
     }
@@ -393,7 +393,7 @@ pub const CommandBuffer = struct {
         self.writeCmd(.begin_render_pass_views);
         self.writeU8(@intCast(attachments.len));
         for (attachments) |att| {
-            self.writeAttachmentHead(att.target, @intFromEnum(att.load_op), @intFromEnum(att.store_op), att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
+            self.writeAttachmentHead(att.target, @backingInt(att.load_op), @backingInt(att.store_op), att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
             self.writeU16(att.resolve_target);
         }
         self.writeU16(depth_target);
@@ -663,7 +663,7 @@ pub const CommandBuffer = struct {
         self.writeU32(write.origin.x);
         self.writeU32(write.origin.y);
         self.writeU32(write.origin.z);
-        self.writeU8(@intFromEnum(write.aspect));
+        self.writeU8(@backingInt(write.aspect));
         const size = write.size orelse texture_layout.Extent{ .width = 0, .height = 0, .depth_or_array_layers = 0 };
         self.writeU32(size.width);
         self.writeU32(size.height);
@@ -800,12 +800,12 @@ pub const CommandBuffer = struct {
         self.writeU32(copy.source.origin.x);
         self.writeU32(copy.source.origin.y);
         self.writeU32(copy.source.origin.z);
-        self.writeU8(@intFromEnum(copy.source.aspect));
+        self.writeU8(@backingInt(copy.source.aspect));
         self.writeU32(copy.destination.mip_level);
         self.writeU32(copy.destination.origin.x);
         self.writeU32(copy.destination.origin.y);
         self.writeU32(copy.destination.origin.z);
-        self.writeU8(@intFromEnum(copy.destination.aspect));
+        self.writeU8(@backingInt(copy.destination.aspect));
         const size = copy.size orelse texture_layout.Extent{ .width = 0, .height = 0, .depth_or_array_layers = 0 };
         self.writeU32(size.width);
         self.writeU32(size.height);

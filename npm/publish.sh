@@ -118,8 +118,14 @@ if [ "$MODE" != publish ]; then
   zig build test-standalone -Doptimize=ReleaseFast --summary all
   if [ "$(uname -s)" = "Darwin" ] && [ -f "$ROOT/vendor/wgpu-native/lib/libwgpu_native.a" ]; then
     render_before="$(git status --porcelain --untracked-files=all -- tests/zig/render; git diff --no-ext-diff --binary -- tests/zig/render)"
-    zig build gen-render-snapshots
-    zig build test-render
+    # The render gates REQUIRE the vendored lib, but Zig 0.17 caches
+    # configuration and a cached GPU-less verdict (any earlier build of this
+    # checkout without vendor/) survives the lib's return: the absent config
+    # cannot declare a watch on a file that did not exist. Poisoning these two
+    # invocations re-probes the filesystem every release, whatever the gates
+    # above left in the configuration cache.
+    zig build gen-render-snapshots --cache-poison=poisoned
+    zig build test-render --cache-poison=poisoned
     # Report changes made during these gates, without mistaking existing edits
     # to the coverage or snapshots for changes made by the generator.
     render_after="$(git status --porcelain --untracked-files=all -- tests/zig/render; git diff --no-ext-diff --binary -- tests/zig/render)"
@@ -131,17 +137,18 @@ if [ "$MODE" != publish ]; then
   else
     echo "  no Metal host or no vendor/wgpu-native — render gates skipped"
   fi
+  # The Node tests read zig-out/bin/pngine directly. The Zig gates above
+  # run cached executables and can leave a GPU-enabled development CLI
+  # installed. Keep Debug for guard traces and refresh the browser compiler.
+  zig build -Dgpu-native=false
+  zig build web-bundle
   npm run test:types
   npm run test:npm
   echo "gates passed"
 
-  # Build. `wasm-compiler` is here because npm/pngine's prepublishOnly requires
-  # wasm/pngine-compiler.wasm, a gitignored build product that `zig build npm`
-  # does not produce.
-  step "Build (zig build npm / web / wasm-compiler)"
+  # web-bundle above already builds web and wasm-compiler.
+  step "Build platform packages (zig build npm)"
   zig build npm
-  zig build web
-  zig build wasm-compiler
   test -f "$DIR/$MAIN/wasm/pngine-compiler.wasm" || {
     echo "wasm/pngine-compiler.wasm missing after 'zig build wasm-compiler'" >&2
     exit 1

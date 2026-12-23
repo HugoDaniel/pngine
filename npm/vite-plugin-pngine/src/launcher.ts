@@ -82,12 +82,15 @@ export class PngineExitError extends Error {
 	readonly signal: NodeJS.Signals | null
 	readonly stderr: string
 	readonly stderrTruncated: boolean
+	/** What the failed run wrote to stdout: the failed-attempt record, when the CLI wrote one. */
+	readonly stdout: Buffer
 
 	constructor(
 		code: number | null,
 		signal: NodeJS.Signals | null,
 		stderr: string,
 		stderrTruncated: boolean,
+		stdout: Buffer = Buffer.alloc(0),
 	) {
 		const status = signal ? `was killed by ${signal}` : `exited with code ${code}`
 		const detail = stderr.trim() || "(no stderr)"
@@ -96,6 +99,7 @@ export class PngineExitError extends Error {
 		this.signal = signal
 		this.stderr = stderr
 		this.stderrTruncated = stderrTruncated
+		this.stdout = stdout
 	}
 }
 
@@ -253,6 +257,10 @@ export function resolveLauncher(options: ResolveLauncherOptions = {}): Launcher 
  * PNG the plugin imports, and `-o -` makes that PNG binary stdout. `--minify`
  * and `--no-executor` are the only flags the plugin's option set can add; the
  * CLI's defaults are the `true` side of both.
+ *
+ * When `--manifest <path>` is passed and the compile fails, the CLI prints the
+ * failed-attempt JSON record on stdout (`status: "failed"`, `read[]`,
+ * `unresolved[]`) and leaves the on-disk manifest untouched.
  */
 export function compileArgs(
 	inputPath: string,
@@ -409,7 +417,9 @@ export function runLauncher(
 				})
 				return
 			}
-			rejectPromise(new PngineExitError(code, signal, stderr, stderrTruncated))
+			rejectPromise(
+				new PngineExitError(code, signal, stderr, stderrTruncated, Buffer.concat(stdoutChunks)),
+			)
 		})
 	})
 }

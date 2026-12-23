@@ -2052,7 +2052,16 @@ function main(argv) {
   if (differences.length > 0) process.exitCode = 1;
 }
 
-const invokedPath = process.argv[1] ? pathToFileURL(path.resolve(process.argv[1])).href : null;
+// Compared as the files they name: node resolves a main module's symbolic
+// links before `import.meta.url` is formed, and `process.argv[1]` stays as typed.
+const invokedPath = (() => {
+  if (!process.argv[1]) return null;
+  try {
+    return pathToFileURL(fs.realpathSync(path.resolve(process.argv[1]))).href;
+  } catch {
+    return null;
+  }
+})();
 if (invokedPath === import.meta.url) {
   try {
     main(process.argv.slice(2));

@@ -1,6 +1,6 @@
 {
   "name": "pngine",
-  "version": "4.5.0",
+  "version": "4.7.0",
   "description": "WebGPU spec mapped 1:1 to s-expressions that can be packed in a png",
   "type": "module",
   "scripts": {
@@ -90,12 +90,12 @@
     "./schema/surface-capabilities.json": "./schema/surface-capabilities.json"
   },
   "optionalDependencies": {
-    "@pngine/darwin-arm64": "4.5.0",
-    "@pngine/darwin-x64": "4.5.0",
-    "@pngine/linux-x64": "4.5.0",
-    "@pngine/linux-arm64": "4.5.0",
-    "@pngine/win32-x64": "4.5.0",
-    "@pngine/win32-arm64": "4.5.0"
+    "@pngine/darwin-arm64": "4.7.0",
+    "@pngine/darwin-x64": "4.7.0",
+    "@pngine/linux-x64": "4.7.0",
+    "@pngine/linux-arm64": "4.7.0",
+    "@pngine/win32-x64": "4.7.0",
+    "@pngine/win32-arm64": "4.7.0"
   },
   "files": [
     "dist/",

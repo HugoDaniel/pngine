@@ -10,7 +10,7 @@
 import { reduce } from "./playback-state.js";
 import { drive } from "./playback-driver.js";
 import { initialPacing, paceFrame } from "./playback-pacing.js";
-import { PngineRestartError } from "./errors.js";
+import { PngineReadbackError, PngineRestartError } from "./errors.js";
 
 /** @typedef {import("./init-core.js").Pngine} Pngine */
 
@@ -360,13 +360,33 @@ function uniformMap(verb, uniforms) {
 export function draw(p, opts = {}) {
   if (opts.time !== undefined) checkTime(opts.time);
   if (opts.frame !== undefined) checkFrame(opts.frame);
+  const message = composeDraw(p, opts, "draw");
+  if (message === null) return p;
+  p._.worker.postMessage({ type: "draw", ...message });
+  // Reset pointer deltas and scroll after each frame
+  drainPointer(p._);
+  return p;
+}
+
+/**
+ * Everything a draw message carries besides its type: host state at the head
+ * of the frame, the time, the frame and the pointer lanes. Null for a
+ * destroyed handle. Arguments are already checked; the caller names the verb
+ * in the maps' own refusals.
+ *
+ * @param {Pngine} p
+ * @param {Object} opts
+ * @param {string} verb
+ * @returns {Object|null}
+ */
+function composeDraw(p, opts, verb) {
   // The draw's own maps are shape-checked before anything else changes; a
   // deferred texture write is checked again after the merge, so one detached
   // between its call and this post is refused at the posting boundary (D13).
-  const ownUniforms = uniformMap("draw", opts.uniforms);
-  const ownTextures = textureMap("draw", opts.textures);
+  const ownUniforms = uniformMap(verb, opts.uniforms);
+  const ownTextures = textureMap(verb, opts.textures);
   const i = p._;
-  if (!i) return p;
+  if (!i) return null;
 
   const time = opts.time ?? i.pb.time;
   const frame = opts.frame !== undefined ? opts.frame : i.pb.frame;
@@ -375,21 +395,126 @@ export function draw(p, opts = {}) {
   if (opts.time !== undefined) i.pb = reduce(i.pb, { type: "DRAW", record: opts.time });
 
   const pendingTextures = takePending(i, "pendingTextures", ownTextures);
-  const textures = textureMap("draw", pendingTextures);
-
-  i.worker.postMessage({
-    type: "draw",
+  return {
     time,
     frame,
     pointer: i.pointer ?? null,
     uniforms: takePending(i, "pendingUniforms", ownUniforms),
     buffers: takePending(i, "pendingBuffers", opts.buffers),
-    textures,
-  });
+    textures: textureMap(verb, pendingTextures),
+  };
+}
 
-  // Reset pointer deltas and scroll after each frame
+/** Reset pointer deltas and scroll after each frame that carried them. */
+function drainPointer(i) {
   if (i.pointer) { i.pointer[4] = 0; i.pointer[5] = 0; i.pointer[9] = 0; i.pointer[10] = 0; }
-  return p;
+}
+
+/**
+ * Draw one frame at a fixed time and read the canvas back: the pixels that
+ * frame produced, with the canvas's backing size, format and alpha mode.
+ *
+ * Accepts the same overrides as `draw` (`time`, `frame`, `uniforms`, `buffers`,
+ * `textures`), applied at the head of the frame inside the render lock. The
+ * worker submits the frame and copies the canvas texture to a staging buffer
+ * in the same event-loop task; queue order guarantees the bytes belong to this
+ * frame. Failure rejects with a PngineReadbackError (`source: "readback"`)
+ * whose `code` is `"capture-failed"`, `"capture-timeout"`, `"destroyed"` or
+ * `"worker-error"`. An invalid argument throws a TypeError synchronously
+ * before anything posts.
+ *
+ * @param {Pngine} p
+ * @param {Object} [opts]
+ * @returns {Promise<{width: number, height: number, format: string, alphaMode: string, data: Uint8Array}>}
+ */
+export function captureFrame(p, opts = {}) {
+  if (opts.time !== undefined) checkTime(opts.time);
+  if (opts.frame !== undefined) checkFrame(opts.frame);
+  const message = composeDraw(p, opts, "captureFrame");
+  const i = p._;
+  // Fail closed, as restartSettled does: the product is the pixels, and a
+  // resolved capture on a dead renderer would hand back nothing as an image.
+  if (message === null || !i) return Promise.reject(captureRefusal("destroyed", "captureFrame: the instance is destroyed", 0));
+  // Monotonic per instance: a rid is never reused, so a late reply to an
+  // earlier capture can never land on a later one.
+  const rid = (i.captureRid = (i.captureRid ?? 0) + 1);
+  return captureRequest(i, { type: "capture", rid, ...message }, rid);
+}
+
+// How long a capture waits for its reply before it rejects. Longer than the
+// get* budget on purpose: a capture is a draw, a copy and a mapped read, and
+// the first one on a payload pays for its pipelines.
+const CAPTURE_TIMEOUT_MS = 10000;
+
+/**
+ * One capture's round trip with the worker: rejects on a failed reply, on a
+ * crash, on destroy and on the budget; resolves only on the capture-done
+ * that echoes THIS request's id and carries valid pixels.
+ *
+ * @param {any} i - instance internals
+ * @param {object} request - the capture message (carries the rid)
+ * @param {number} rid - the request id the reply must echo
+ * @returns {Promise<{width: number, height: number, format: string, alphaMode: string, data: Uint8Array}>}
+ */
+function captureRequest(i, request, rid) {
+  const worker = i.worker;
+  const pending = (i.pendingRequests ??= new Set());
+  return new Promise((resolve, reject) => {
+    let settled = false;
+    const finish = (settle, value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      pending.delete(abandon);
+      worker.removeEventListener("message", handler);
+      worker.removeEventListener("error", crash);
+      worker.removeEventListener("messageerror", crash);
+      settle(value);
+    };
+    const abandon = () => finish(reject, captureRefusal("destroyed", "capture request abandoned: the instance was destroyed", rid));
+    const handler = (e) => {
+      const d = e.data;
+      if (d?.type !== "capture-done" || d.rid !== rid) return;
+      if (d.ok !== true) {
+        finish(reject, captureRefusal("capture-failed", d.message || "the worker reported a failed capture without a message", rid));
+        return;
+      }
+      const sized = Number.isInteger(d.width) && Number.isInteger(d.height) && d.width >= 0 && d.height >= 0;
+      if (!sized || !(d.pixels instanceof Uint8Array) || d.pixels.length !== d.width * d.height * 4) {
+        finish(reject, captureRefusal("capture-failed", "the worker's capture reply does not describe its pixels", rid));
+        return;
+      }
+      finish(resolve, { width: d.width, height: d.height, format: d.format, alphaMode: d.alphaMode, data: d.pixels });
+    };
+    const crash = (e) => finish(reject, captureRefusal("worker-error", (e && e.message) || "worker error", rid));
+    const timer = setTimeout(
+      () => finish(reject, captureRefusal("capture-timeout", `capture round trip exceeded ${CAPTURE_TIMEOUT_MS} ms (post to reply, FIFO predecessors included)`, rid)),
+      CAPTURE_TIMEOUT_MS,
+    );
+    worker.addEventListener("message", handler);
+    worker.addEventListener("error", crash);
+    worker.addEventListener("messageerror", crash);
+    pending.add(abandon);
+    try {
+      worker.postMessage(request);
+    } catch (err) {
+      finish(reject, err);
+      return;
+    }
+    drainPointer(i);
+  });
+}
+
+/**
+ * A captureFrame rejection: a PngineReadbackError carrying the machine-readable
+ * `code` its contract names and the request id it was for.
+ *
+ * @param {string} code
+ * @param {string} message
+ * @param {number} rid
+ */
+function captureRefusal(code, message, rid) {
+  return new PngineReadbackError(code, message, { requestId: rid, operation: "captureFrame" });
 }
 
 /** The pure driver's state, assembled from the instance's stored fields. */

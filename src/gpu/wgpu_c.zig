@@ -24,11 +24,13 @@
 const std = @import("std");
 const builtin = @import("builtin");
 
-// Import the C headers
-pub const c = @cImport({
-    @cInclude("webgpu/webgpu.h");
-    @cInclude("webgpu/wgpu.h");
-});
+// The translated C API: build.zig translates src/gpu/wgpu_c.h (which
+// includes the same two headers the old @cImport block did) with the pinned
+// official translate-c package and exposes it here as the `wgpu_c_api`
+// module — Zig 0.17 removed `@cImport` (mapping row L07). A GPU-less build
+// never analyzes this file (main.zig gates every import of it), so the
+// module only has to exist when the vendored backend is linked.
+pub const c = @import("wgpu_c_api");
 
 // ============================================================================
 // Type Aliases (for cleaner Zig code)
@@ -90,7 +92,7 @@ pub const lifetimes = struct {
     /// Compile the counters in for Debug and for every test binary (`is_test`
     /// holds regardless of optimize mode, so `-Doptimize=ReleaseFast` cannot
     /// silently turn the balance gate into a tautology).
-    pub const enabled = builtin.is_test or builtin.mode == .Debug;
+    pub const enabled = builtin.is_test or builtin.mode == .debug;
 
     /// One counter per acquisition/release site. `bgl_derived` is kept apart
     /// from `bgl_created` because only the derived ones (`*GetBindGroupLayout`)
@@ -138,16 +140,16 @@ pub const lifetimes = struct {
         queue_released,
     };
 
-    var counts: [std.meta.fields(Kind).len]std.atomic.Value(u32) = @splat(.init(0));
+    var counts: [@typeInfo(Kind).@"enum".field_names.len]std.atomic.Value(u32) = @splat(.init(0));
 
     inline fn bump(comptime k: Kind) void {
         if (comptime !enabled) return;
-        _ = counts[@intFromEnum(k)].fetchAdd(1, .monotonic);
+        _ = counts[@backingInt(k)].fetchAdd(1, .monotonic);
     }
 
     /// Total events of one kind since the last `reset()`.
     pub fn get(k: Kind) u32 {
-        return counts[@intFromEnum(k)].load(.monotonic);
+        return counts[@backingInt(k)].load(.monotonic);
     }
 
     /// Zero every counter. Tests call this at a known-quiet point; the counters

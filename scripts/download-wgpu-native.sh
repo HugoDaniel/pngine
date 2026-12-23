@@ -75,4 +75,11 @@ download_macos
 echo ""
 echo "Done! wgpu-native library is in: vendor/wgpu-native/"
 echo ""
+if [ -d "$ROOT_DIR/.zig-cache" ]; then
+    echo "Note: Zig 0.17 caches configuration, and any earlier GPU-less build of"
+    echo "this checkout left a cached verdict that cannot see the lib appear."
+    echo "If a GPU step (e.g. 'zig build gen-render-snapshots') says the backend"
+    echo "is missing, rerun it once with --cache-poison=poisoned."
+    echo ""
+fi
 echo "Next step: zig build -Dgpu-native, then 'pngine <input>.sjon --frame'"

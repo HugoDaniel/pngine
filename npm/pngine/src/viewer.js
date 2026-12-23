@@ -1,7 +1,7 @@
 // PNGine Viewer API (lean production profile)
 
 export { pngine, destroy } from "./viewer-init.js";
-export { draw, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled } from "./anim.js";
+export { draw, captureFrame, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled } from "./anim.js";
 export {
   PngineError,
   PngineCapabilityError,

@@ -157,11 +157,11 @@ fn firstUnsatisfiedLimit(module: *const Module, device_limits: *const wgpu.c.WGP
     assert(device_limits.nextInChain == null); // an unread chain would silently drop limits
 
     for (module.limits.entries.items) |entry| {
-        const name = module.strings.get(@enumFromInt(entry.name_string_id));
-        inline for (@typeInfo(wgpu.c.WGPULimits).@"struct".fields) |f| {
-            if (comptime std.mem.eql(u8, f.name, "nextInChain")) continue;
-            if (std.mem.eql(u8, f.name, name)) {
-                if (entry.value > @field(device_limits, f.name)) return name;
+        const name = module.strings.get(@fromBackingInt(@intCast(entry.name_string_id)));
+        inline for (@typeInfo(wgpu.c.WGPULimits).@"struct".field_names) |field_name| {
+            if (comptime std.mem.eql(u8, field_name, "nextInChain")) continue;
+            if (std.mem.eql(u8, field_name, name)) {
+                if (entry.value > @field(device_limits, field_name)) return name;
             }
         }
     }
@@ -400,10 +400,13 @@ const Detail = struct {
     fn print(self: *Detail, comptime fmt: []const u8, args: anytype) void {
         // A detail that does not fit is dropped, not truncated into nonsense:
         // the caller falls back to the error code's own string.
-        _ = std.fmt.bufPrintZ(&self.buf, fmt, args) catch {
+        // 0.17 removed std.fmt.bufPrintZ; format short of the sentinel
+        // slot and terminate by hand, preserving the drop-does-not-fit rule.
+        const printed = std.fmt.bufPrint(self.buf[0 .. self.buf.len - 1], fmt, args) catch {
             self.set = false;
             return;
         };
+        self.buf[printed.len] = 0;
         self.set = true;
     }
 

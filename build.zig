@@ -1,5 +1,21 @@
 const std = @import("std");
 const builtin = @import("builtin");
+// The official C translator (Zig 0.17 removed `@cImport`; mapping row L07).
+// Pinned by build.zig.zon to the 2.0.2 commit the mastery audit validated.
+const Translator = @import("translate_c").Translator;
+
+// The manifest's `minimum_zig_version` is a declaration only — nothing in
+// the build system compares it with the running compiler — so the refusal
+// lives here, where it is actually enforced. Every dependency (wgslender
+// 1.7.0, SJON 1.9.0, translate-c 2.0.2) is on the 0.17.1 line and a 0.16
+// compiler fails inside their build scripts with misleading errors before
+// reaching pngine code; this states the real requirement up front.
+comptime {
+    const minimum = std.SemanticVersion.parse("0.17.1") catch unreachable;
+    if (builtin.zig_version.order(minimum) == .lt) {
+        @panic("pngine's build.zig requires Zig 0.17.1 or newer");
+    }
+}
 
 pub fn build(b: *std.Build) void {
     const target = b.standardTargetOptions(.{});
@@ -96,11 +112,22 @@ pub fn build(b: *std.Build) void {
     // is present. `vendor/` is gitignored, so we DETECT the lib rather than
     // assume it. `zig build npm` forces this off (cross targets have no libs).
     const vendored_wgpu_static_lib = "vendor/wgpu-native/lib/libwgpu_native.a";
-    const vendored_wgpu_present = if (b.build_root.handle.access(
-        b.graph.io,
-        vendored_wgpu_static_lib,
-        .{},
-    )) |_| true else |_| false;
+    const vendored_wgpu_present = buildRootFilePresent(b, vendored_wgpu_static_lib);
+    // Zig 0.17 caches configuration (mapping row B06): a config that ran with
+    // the lib present and then absent (or re-downloaded, different bytes)
+    // would silently keep the old verdict. Declaring the file while it exists
+    // makes removals and re-downloads invalidate the cache — the hit check
+    // re-stats every declared path. The dependency CANNOT be declared while
+    // the file is missing: the configuration writer stats every declared path
+    // too (std/compiler/Maker.zig -> Manifest.addDiscoveredPath) and fails the
+    // whole configure with FileSystemFailure, verified on 0.17.1. So the one
+    // direction nothing can watch is absent -> present on a checkout whose
+    // config was already cached without the lib (e.g. GPU-less gates, then
+    // `scripts/download-wgpu-native.sh`). The render gates therefore run
+    // poisoned in npm/publish.sh, and the guard below repeats the hint.
+    if (vendored_wgpu_present) {
+        b.dependOnFileContents(b.path(vendored_wgpu_static_lib));
+    }
     const gpu_native_default = target.result.os.tag == .macos and vendored_wgpu_present;
     const has_wgpu_native = b.option(
         bool,
@@ -136,6 +163,24 @@ pub fn build(b: *std.Build) void {
     // install if the produced CLI ever carries a dynamic wgpu_native entry.
     if (has_wgpu_native) {
         if (vendored_wgpu_present) {
+            // Translate the vendored wgpu headers once per configuration and
+            // hand the module to lib_module as `wgpu_c_api`; gpu/wgpu_c.zig
+            // re-exports it as `c`. The translator executable is a host tool
+            // the dependency builds; the translated module targets `target`,
+            // matching the artifacts that link the backend.
+            const translate_c_dep = b.dependency("translate_c", .{
+                .target = b.graph.host,
+                .optimize = .safe,
+            });
+            const wgpu_translator: Translator = .init(translate_c_dep, .{
+                .name = "wgpu_c_api",
+                .c_source_file = b.path("src/gpu/wgpu_c.h"),
+                .target = target,
+                .optimize = optimize,
+                .link_libc = true,
+            });
+            wgpu_translator.addIncludePath(b.path("vendor/wgpu-native/include"));
+            lib_module.addImport("wgpu_c_api", wgpu_translator.mod);
             lib_module.addIncludePath(b.path("vendor/wgpu-native/include"));
             lib_module.addObjectFile(b.path(vendored_wgpu_static_lib));
             lib_module.link_libc = true;
@@ -171,10 +216,10 @@ pub fn build(b: *std.Build) void {
     });
 
     // Types module for WASM target
-    const wasm_types_module = stdModule(b, wasm_target, .ReleaseSmall, "src/types/main.zig", &.{});
+    const wasm_types_module = stdModule(b, wasm_target, .small, "src/types/main.zig", &.{});
 
     // Bytecode module for WASM target
-    const wasm_bytecode_module = stdModule(b, wasm_target, .ReleaseSmall, "src/bytecode/standalone.zig", &.{
+    const wasm_bytecode_module = stdModule(b, wasm_target, .small, "src/bytecode/standalone.zig", &.{
         .{ .name = "types", .module = wasm_types_module },
     });
 
@@ -232,7 +277,7 @@ pub fn build(b: *std.Build) void {
     }.make;
 
     // Create WASM entry module (separate from main library)
-    const wasm_module = stdModule(b, wasm_target, .ReleaseSmall, "src/wasm_entry.zig", &.{
+    const wasm_module = stdModule(b, wasm_target, .small, "src/wasm_entry.zig", &.{
         .{ .name = "types", .module = wasm_types_module },
         .{ .name = "bytecode", .module = wasm_bytecode_module },
         .{ .name = "wasm_config", .module = wasm_default_config.createModule() },
@@ -256,7 +301,7 @@ pub fn build(b: *std.Build) void {
     // If you need AOT, use: ./tools/wamrc --target=x86_64 -o file.aot file.wasm
 
     // Ancillary WASM modules (mvp.wasm for matrix generation)
-    const mvp_wasm_module = stdModule(b, wasm_target, .ReleaseSmall, "src/ancillary/mvp.zig", &.{});
+    const mvp_wasm_module = stdModule(b, wasm_target, .small, "src/ancillary/mvp.zig", &.{});
     const mvp_wasm = b.addExecutable(.{
         .name = "mvp",
         .root_module = mvp_wasm_module,
@@ -535,13 +580,31 @@ pub fn build(b: *std.Build) void {
         // The buffers are BSS: the data section is unchanged and only initial
         // memory moves (30 → 114 pages standard; micro stays 17). The plan's
         // +68 B forecast was arithmetic, not this build.
+        //
+        // 2026-12-22 (Zig 0.16.0 → 0.17.1 migration, `zig build executors`
+        // measured): the toolchain change moved every variant — the two
+        // compute-flavored bases grew (the wasm now IMPORTS a mutable
+        // `__stack_pointer` global instead of defining it internally, plus
+        // codegen drift), the render family shrank slightly:
+        //   core                 8867 →  9413 (+546)  cap  8868 →  9426 (+13 headroom kept)
+        //   render              12127 → 12115 (−12)  cap 12133 (unchanged;  18 B)
+        //   compute              9156 →  9702 (+546)  cap  9168 →  9714 (+12 headroom kept)
+        //   render-compute      12416 → 12404 (−12)  cap 12425 (unchanged;  21 B)
+        //   render-anim         12127 → 12115 (−12)  cap 12133 (unchanged;  18 B)
+        //   render-compute-anim 12416 → 12404 (−12)  cap 12425 (unchanged;  21 B)
+        //   render-wasm         13000 → 12988 (−12)  cap 13035 (unchanged;  47 B)
+        //   full                15801 → 15810 ( +9)  cap 15823 (unchanged;  13 B)
+        // No pngine source on the executor path changed semantics; the drift
+        // is 0.17 codegen (import-section entry + framing), measured, not
+        // estimated. The byte-difference and npm-wasm drift gates below
+        // re-pin to the same builds.
         max_bytes: u32,
     };
 
     const executor_variants = [_]ExecutorVariant{
-        .{ .name = "core", .render = false, .compute = false, .wasm = false, .animation = false, .texture = false, .max_bytes = 8868 },
+        .{ .name = "core", .render = false, .compute = false, .wasm = false, .animation = false, .texture = false, .max_bytes = 9426 },
         .{ .name = "render", .render = true, .compute = false, .wasm = false, .animation = false, .texture = false, .max_bytes = 12133 },
-        .{ .name = "compute", .render = false, .compute = true, .wasm = false, .animation = false, .texture = false, .max_bytes = 9168 },
+        .{ .name = "compute", .render = false, .compute = true, .wasm = false, .animation = false, .texture = false, .max_bytes = 9714 },
         .{ .name = "render-compute", .render = true, .compute = true, .wasm = false, .animation = false, .texture = false, .max_bytes = 12425 },
         .{ .name = "render-anim", .render = true, .compute = false, .wasm = false, .animation = true, .texture = false, .max_bytes = 12133 },
         .{ .name = "render-compute-anim", .render = true, .compute = true, .wasm = false, .animation = true, .texture = false, .max_bytes = 12425 },
@@ -565,7 +628,7 @@ pub fn build(b: *std.Build) void {
         plugin_options.addOption(bool, "animation", variant.animation);
         plugin_options.addOption(bool, "texture", variant.texture);
 
-        const executor_module = stdModule(b, wasm_target, .ReleaseSmall, "src/wasm_entry.zig", &.{
+        const executor_module = stdModule(b, wasm_target, .small, "src/wasm_entry.zig", &.{
             .{ .name = "plugins", .module = plugin_options.createModule() },
             .{ .name = "bytecode", .module = wasm_bytecode_module },
             .{ .name = "wasm_config", .module = wasm_default_config.createModule() },
@@ -609,6 +672,8 @@ pub fn build(b: *std.Build) void {
         const guard_mod = stdModule(b, target, optimize, "tools/assert_variants_differ.zig", &.{});
         const guard_exe = b.addExecutable(.{ .name = "assert-variants-differ", .root_module = guard_mod });
         const run_guard = b.addRunArtifact(guard_exe);
+        // Verdict step: must re-run on every install (0.17 warm-cache reuse, B14).
+        run_guard.has_side_effects = true;
         run_guard.addFileArg(core_bin.?);
         run_guard.addFileArg(full_bin.?);
         executors_step.dependOn(&run_guard.step);
@@ -624,6 +689,8 @@ pub fn build(b: *std.Build) void {
         const budget_mod = stdModule(b, target, optimize, "tools/assert_executor_budgets.zig", &.{});
         const budget_exe = b.addExecutable(.{ .name = "assert-executor-budgets", .root_module = budget_mod });
         const run_budget = b.addRunArtifact(budget_exe);
+        // Verdict step: must re-run on every install (B14).
+        run_budget.has_side_effects = true;
         for (executor_artifacts) |art| {
             run_budget.addArg(art.name);
             run_budget.addArg(b.fmt("{d}", .{art.max_bytes}));
@@ -912,6 +979,8 @@ pub fn build(b: *std.Build) void {
         const guard_mod = stdModule(b, target, optimize, "tools/assert_wgpu_static.zig", &.{});
         const guard_exe = b.addExecutable(.{ .name = "assert-wgpu-static", .root_module = guard_mod });
         const run_wgpu_guard = b.addRunArtifact(guard_exe);
+        // Verdict step: must re-run on every install (B14).
+        run_wgpu_guard.has_side_effects = true;
         run_wgpu_guard.addArtifactArg(cli);
         b.getInstallStep().dependOn(&run_wgpu_guard.step);
     }
@@ -919,9 +988,7 @@ pub fn build(b: *std.Build) void {
     // Run step for CLI
     const run_cmd = b.addRunArtifact(cli);
     run_cmd.step.dependOn(b.getInstallStep());
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     const run_step = b.step("run", "Run the CLI");
     run_step.dependOn(&run_cmd.step);
@@ -931,6 +998,9 @@ pub fn build(b: *std.Build) void {
         .root_module = lib_module,
     });
     const run_tests = b.addRunArtifact(tests);
+    // 0.17 reuses an earlier test run when nothing changed; a warm
+    // `zig build test` would succeed without executing anything (B14).
+    run_tests.has_side_effects = true;
     const test_step = b.step("test", "Run unit tests");
     test_step.dependOn(&run_tests.step);
 
@@ -1335,13 +1405,13 @@ pub fn build(b: *std.Build) void {
     // compiler can embed it. Isolated from the real wasm_compiler wiring.
     const wasm_sjon_mod = b.dependency("sjon", .{
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .@"plugin-exec" = false,
     }).module("sjon");
     const sjon_wasm_smoke_mod = b.createModule(.{
         .root_source_file = b.path("src/dsl_sjon/wasm_smoke.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .link_libc = false,
     });
     sjon_wasm_smoke_mod.addImport("sjon", wasm_sjon_mod);
@@ -1447,7 +1517,9 @@ pub fn build(b: *std.Build) void {
     addStandaloneTest(b, standalone_step, golden_step, "sjon-golden", golden_test_mod);
     const golden_gen_exe = b.addExecutable(.{ .name = "pngine-gen-goldens", .root_module = golden_gen_mod });
     const run_gen_goldens = b.addRunArtifact(golden_gen_exe);
-    if (b.args) |fwd| run_gen_goldens.addArgs(fwd);
+    // Verify/regen tool: writes into tests/ when asked; always re-runs (B14).
+    run_gen_goldens.has_side_effects = true;
+    run_gen_goldens.addPassthruArgs();
     const gen_goldens_step = b.step("gen-goldens", "Regenerate tests/zig/golden/*.trace (pass -- --regen to write)");
     gen_goldens_step.dependOn(&run_gen_goldens.step);
 
@@ -1686,7 +1758,9 @@ pub fn build(b: *std.Build) void {
         .root_module = bytecode_identity_mod,
     });
     const run_gen_bytecode_identity = b.addRunArtifact(bytecode_identity_gen);
-    if (b.args) |fwd| run_gen_bytecode_identity.addArgs(fwd);
+    // Verify/regen tool: always re-runs (B14).
+    run_gen_bytecode_identity.has_side_effects = true;
+    run_gen_bytecode_identity.addPassthruArgs();
     const bytecode_identity_gen_step = b.step("gen-bytecode-identity", "Print the bytecode-identity manifest from PNGBs a base compiler emitted (-- --regen <dir> --base <sha>)");
     bytecode_identity_gen_step.dependOn(&run_gen_bytecode_identity.step);
 
@@ -1843,6 +1917,8 @@ pub fn build(b: *std.Build) void {
         render_test_mod.addAnonymousImport("fixture_list", .{ .root_source_file = fixture_list });
         const render_test = b.addTest(.{ .name = "render", .root_module = render_test_mod });
         const run_render_test = b.addRunArtifact(render_test);
+        // Test execution must always run (B14).
+        run_render_test.has_side_effects = true;
         render_test_step.dependOn(&run_render_test.step);
 
         // --- gen-render-snapshots: coverage gate (default) / regen (-- --regen) ---
@@ -1855,7 +1931,7 @@ pub fn build(b: *std.Build) void {
         const render_gen_exe = b.addExecutable(.{ .name = "pngine-gen-render", .root_module = render_gen_mod });
         const run_render_gen = b.addRunArtifact(render_gen_exe);
         run_render_gen.addArtifactArg(cli); // argv[1] = built pngine path (children shell out to it)
-        if (b.args) |fwd| run_render_gen.addArgs(fwd); // argv[2..] = --regen (optional)
+        run_render_gen.addPassthruArgs(); // argv[2..] = --regen (optional)
         // It renders live (one subprocess per fixture + file writes), so it must always re-run
         // AND its stderr must reach the terminal — otherwise the drift diagnostic is
         // swallowed (infer_from_args → .ignore unless side effects are declared).
@@ -1882,12 +1958,17 @@ pub fn build(b: *std.Build) void {
         }) |imp|
             balance_mod.addAnonymousImport(imp[0], .{ .root_source_file = b.path(imp[1]) });
         const balance_test = b.addTest(.{ .name = "native-balance", .root_module = balance_mod });
-        render_test_step.dependOn(&b.addRunArtifact(balance_test).step);
+        const run_balance_test = b.addRunArtifact(balance_test);
+        // Test execution must always run (B14).
+        run_balance_test.has_side_effects = true;
+        render_test_step.dependOn(&run_balance_test.step);
     } else {
         const fail = b.addFail(
             "the native render gates require the wgpu-native backend. Rebuild on a " ++
                 "macOS host with the vendored lib (scripts/download-wgpu-native.sh); " ++
-                "npm binaries are GPU-less by design.",
+                "npm binaries are GPU-less by design. If the lib IS present, the 0.17 " ++
+                "configuration cache is holding a stale GPU-less verdict — rerun this " ++
+                "step once with --cache-poison=poisoned.",
         );
         render_test_step.dependOn(&fail.step);
         gen_render_step.dependOn(&fail.step);
@@ -1914,7 +1995,9 @@ pub fn build(b: *std.Build) void {
         .root_module = schema_export_mod,
     });
     const run_schema_export = b.addRunArtifact(schema_export_exe);
-    if (b.args) |fwd| run_schema_export.addArgs(fwd);
+    // Verify/regen tool: always re-runs (B14).
+    run_schema_export.has_side_effects = true;
+    run_schema_export.addPassthruArgs();
     const schema_export_step = b.step("schema-export", "Verify schema/pngine.{d.ts,schema.json} match the schema (pass -- --regen to write)");
     schema_export_step.dependOn(&run_schema_export.step);
     standalone_step.dependOn(&run_schema_export.step);
@@ -1935,7 +2018,9 @@ pub fn build(b: *std.Build) void {
         .root_module = capabilities_export_mod,
     });
     const run_capabilities_export = b.addRunArtifact(capabilities_export_exe);
-    if (b.args) |fwd| run_capabilities_export.addArgs(fwd);
+    // Verify/regen tool: always re-runs (B14).
+    run_capabilities_export.has_side_effects = true;
+    run_capabilities_export.addPassthruArgs();
     const capabilities_export_step = b.step("capabilities-export", "Verify schema/surface-capabilities.json and docs/capabilities.md match src/capabilities.zig (pass -- --regen to write)");
     capabilities_export_step.dependOn(&run_capabilities_export.step);
     standalone_step.dependOn(&run_capabilities_export.step);
@@ -2038,7 +2123,9 @@ pub fn build(b: *std.Build) void {
         .root_module = once_wire_mod,
     });
     const run_gen_once_wire = b.addRunArtifact(once_wire_gen);
-    if (b.args) |fwd| run_gen_once_wire.addArgs(fwd);
+    // Verify/regen tool: always re-runs (B14).
+    run_gen_once_wire.has_side_effects = true;
+    run_gen_once_wire.addPassthruArgs();
     const once_wire_gen_step = b.step("gen-once-wire-identity", "Print the VGPU-09 compute-init SHA-256 manifest from PNGBs a base compiler emitted (-- --regen <dir> --base <sha>)");
     once_wire_gen_step.dependOn(&run_gen_once_wire.step);
 
@@ -2156,7 +2243,14 @@ pub fn build(b: *std.Build) void {
     });
     cli_tests.step.dependOn(&wasm.step);
     const run_cli_tests = b.addRunArtifact(cli_tests);
+    // Test execution must always run (B14).
+    run_cli_tests.has_side_effects = true;
     test_step.dependOn(&run_cli_tests.step);
+    // The unfiltered root on its own: `cli-play` keeps one file, so a test that
+    // does not compile anywhere under `src/cli.zig` — or one only this root
+    // includes — is otherwise seen only when the whole suite runs.
+    const cli_all_step = b.step("test-cli", "Run the unfiltered CLI test root (src/cli.zig)");
+    cli_all_step.dependOn(&run_cli_tests.step);
 
     // Play tests are rooted at src/cli.zig: a module rooted at
     // src/cli/play.zig cannot compile because render.zig imports
@@ -2173,6 +2267,8 @@ pub fn build(b: *std.Build) void {
     });
     cli_play_tests.step.dependOn(&wasm.step);
     const run_cli_play_tests = b.addRunArtifact(cli_play_tests);
+    // Test execution must always run (B14).
+    run_cli_play_tests.has_side_effects = true;
     const cli_play_step = b.step("test-cli-play", "Run play-command tests (rooted at src/cli.zig)");
     cli_play_step.dependOn(&run_cli_play_tests.step);
     test_step.dependOn(&run_cli_play_tests.step);
@@ -2186,7 +2282,10 @@ pub fn build(b: *std.Build) void {
     });
     const cli_dedicated_test = b.addTest(.{ .name = "cli-dedicated", .root_module = cli_dedicated_mod });
     cli_dedicated_test.step.dependOn(&wasm.step);
-    test_step.dependOn(&b.addRunArtifact(cli_dedicated_test).step);
+    const run_cli_dedicated = b.addRunArtifact(cli_dedicated_test);
+    // Test execution must always run (B14).
+    run_cli_dedicated.has_side_effects = true;
+    test_step.dependOn(&run_cli_dedicated.step);
 
     // CLI pipe e2e — the `-` stdin/stdout convention. An executable, not a
     // test: the only way to observe what the CLI does with real file
@@ -2201,6 +2300,8 @@ pub fn build(b: *std.Build) void {
     pipe_e2e_mod.link_libc = true;
     const pipe_e2e = b.addExecutable(.{ .name = "pngine-pipe-e2e", .root_module = pipe_e2e_mod });
     const run_pipe_e2e = b.addRunArtifact(pipe_e2e);
+    // Spawns the CLI and observes real fds; always re-runs (B14).
+    run_pipe_e2e.has_side_effects = true;
     run_pipe_e2e.addArtifactArg(cli);
     const pipe_step = b.step("test-cli-pipe", "Run CLI stdin/stdout pipe e2e (spawns the built binary)");
     pipe_step.dependOn(&run_pipe_e2e.step);
@@ -2222,7 +2323,7 @@ pub fn build(b: *std.Build) void {
     // repo: tests/ is present, so the branch is dead. And it fails loudly
     // instead of reporting a green run over zero tests (pitfall 43) — a
     // reviewer who types `zig build test` gets told where the tests live.
-    const tests_present = if (b.build_root.handle.access(b.graph.io, "tests", .{})) |_| true else |_| false;
+    const tests_present = buildRootFilePresent(b, "tests");
     if (!tests_present) {
         const fail = b.addFail(
             "this is a release cut: the test suite (tests/) is not part of the " ++
@@ -2246,6 +2347,8 @@ pub fn build(b: *std.Build) void {
     });
 
     const run_bench = b.addRunArtifact(bench);
+    // Benchmarks are meaningless cached; always re-run (B14).
+    run_bench.has_side_effects = true;
     const bench_step = b.step("bench", "Run performance benchmarks");
     bench_step.dependOn(&run_bench.step);
 
@@ -2263,7 +2366,7 @@ pub fn build(b: *std.Build) void {
         micro_config.addOption(u32, "max_wgsl_modules", 16);
         micro_config.addOption(u32, "max_passes", 8);
 
-        const micro_module = stdModule(b, wasm_target, .ReleaseSmall, "src/wasm_entry.zig", &.{
+        const micro_module = stdModule(b, wasm_target, .small, "src/wasm_entry.zig", &.{
             .{ .name = "types", .module = wasm_types_module },
             .{ .name = "bytecode", .module = wasm_bytecode_module },
             .{ .name = "wasm_config", .module = micro_config.createModule() },
@@ -2299,15 +2402,15 @@ pub fn build(b: *std.Build) void {
     // unnoticed: every other gate in the tree builds a different graph.
     const wasm_wgslender_dep = b.dependency("wgslender", .{
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .lsp = false,
     });
-    const wasm_reflect_module = stdModule(b, wasm_target, .ReleaseSmall, "src/reflect.zig", &.{
+    const wasm_reflect_module = stdModule(b, wasm_target, .small, "src/reflect.zig", &.{
         .{ .name = "wgslender", .module = wasm_wgslender_dep.module("wgslender") },
     });
 
     // WASM compiler module
-    const wasm_compiler_module = stdModule(b, wasm_target, .ReleaseSmall, "src/wasm_compiler.zig", &.{
+    const wasm_compiler_module = stdModule(b, wasm_target, .small, "src/wasm_compiler.zig", &.{
         .{ .name = "types", .module = wasm_types_module },
         .{ .name = "bytecode", .module = wasm_bytecode_module },
         .{ .name = "reflect", .module = wasm_reflect_module },
@@ -2316,8 +2419,8 @@ pub fn build(b: *std.Build) void {
     // PNG module for PNG encoding and bytecode embedding. Imports the payload
     // module (02.C2): envelope.zig is pure std, so it crosses to wasm32
     // without new deps.
-    const wasm_payload_module = stdModule(b, wasm_target, .ReleaseSmall, "src/payload/main.zig", &.{});
-    const wasm_png_module = stdModule(b, wasm_target, .ReleaseSmall, "src/png/main.zig", &.{
+    const wasm_payload_module = stdModule(b, wasm_target, .small, "src/payload/main.zig", &.{});
+    const wasm_png_module = stdModule(b, wasm_target, .small, "src/png/main.zig", &.{
         .{ .name = "payload", .module = wasm_payload_module },
     });
     wasm_compiler_module.addImport("png", wasm_png_module);
@@ -2334,16 +2437,16 @@ pub fn build(b: *std.Build) void {
     // `test-sjon-wasm` only proved the bare `sjon` dep links libc-free. The four
     // vendored sub-modules import only `types`/std (+ mesh blobs) → no
     // bytecode-instance skew, same as the native block.
-    const wasm_executor_module = stdModule(b, wasm_target, .ReleaseSmall, "src/executor/standalone.zig", &.{
+    const wasm_executor_module = stdModule(b, wasm_target, .small, "src/executor/standalone.zig", &.{
         .{ .name = "bytecode", .module = wasm_bytecode_module },
     });
-    const wasm_dsl_sjon_mod = addDslSjonModule(b, wasm_target, .ReleaseSmall, "src/dsl_sjon/Compiler.zig", .{
+    const wasm_dsl_sjon_mod = addDslSjonModule(b, wasm_target, .small, "src/dsl_sjon/Compiler.zig", .{
         .types = wasm_types_module,
         .bytecode = wasm_bytecode_module,
         .reflect = wasm_reflect_module,
         .executor = wasm_executor_module,
         .sjon = wasm_sjon_mod,
-        .vendored = dslSjonVendored(b, wasm_target, .ReleaseSmall, wasm_types_module),
+        .vendored = dslSjonVendored(b, wasm_target, .small, wasm_types_module),
     });
     wasm_compiler_module.addImport("dsl_sjon", wasm_dsl_sjon_mod);
 
@@ -2426,7 +2529,7 @@ pub fn build(b: *std.Build) void {
     // placeholder. `docs/plans/` (the index) and `tests/`+`site/` (the images)
     // are stripped from the release cut, so each install is guarded.
     const gallery_index_path = "docs/plans/vgpu/15-gallery-index.json";
-    const gallery_index_present = if (b.build_root.handle.access(b.graph.io, gallery_index_path, .{})) |_| true else |_| false;
+    const gallery_index_present = buildRootFilePresent(b, gallery_index_path);
     if (gallery_index_present) {
         const install_gallery_index = b.addInstallFile(b.path(gallery_index_path), "playground/gallery.json");
         web_step.dependOn(&install_gallery_index.step);
@@ -2436,7 +2539,7 @@ pub fn build(b: *std.Build) void {
         .{ .src = "site/src/samples", .dest = "playground/gallery/site/src/samples" },
     };
     for (gallery_thumbnail_trees) |tree| {
-        const present = if (b.build_root.handle.access(b.graph.io, tree.src, .{})) |_| true else |_| false;
+        const present = buildRootFilePresent(b, tree.src);
         if (!present) continue;
         const install_gallery_thumbnails = b.addInstallDirectory(.{
             .source_dir = b.path(tree.src),
@@ -2500,10 +2603,11 @@ pub fn build(b: *std.Build) void {
     // (journal §268 — those left with the site in §302, and the gate with them:
     // an artifact this repo no longer stores cannot go stale in this repo).
     //
-    // They run in check mode UNCONDITIONALLY: `b.args` is deliberately not
-    // forwarded, so `zig build drift -- --regen` cannot talk a gate into
-    // rewriting the artifact it is supposed to be judging. Regenerating is
-    // always the sibling step's job, named in each comment.
+    // They run in check mode UNCONDITIONALLY: passthrough args are
+    // deliberately not wired (no `addPassthruArgs` on these steps), so
+    // `zig build drift -- --regen` cannot talk a gate into rewriting the
+    // artifact it is supposed to be judging. Regenerating is always the
+    // sibling step's job, named in each comment.
     //
     // Requires Node.js (all but the schema export are node scripts). That is
     // why this hangs off `test`, the full developer suite, and not off
@@ -2522,11 +2626,15 @@ pub fn build(b: *std.Build) void {
 
     // schema/pngine.{d.ts,schema.json} <- `zig build schema-export -- --regen`
     const drift_schema = b.addRunArtifact(schema_export_exe);
+    // Drift gate: a cached verdict is no verdict (B14).
+    drift_schema.has_side_effects = true;
     drift_step.dependOn(&drift_schema.step);
 
     // schema/surface-capabilities.json + docs/capabilities.md
     // <- `zig build capabilities-export -- --regen`
     const drift_capabilities = b.addRunArtifact(capabilities_export_exe);
+    // Drift gate: a cached verdict is no verdict (B14).
+    drift_capabilities.has_side_effects = true;
     drift_step.dependOn(&drift_capabilities.step);
 
     // The inventory gate: every schema form and OpCode member classified in
@@ -2602,7 +2710,7 @@ pub fn build(b: *std.Build) void {
         \\}
         \\cmp -s "$2" "$3" || {
         \\  echo "npm/pngine/schema/surface-capabilities.json is stale (committed != schema/surface-capabilities.json)." >&2
-        \\  echo "Regenerate with: zig build capabilities-export -- --regen" >&2
+        \\  echo "Regenerate with: zig build capabilities-export -- --regen, then copy schema/surface-capabilities.json over npm/pngine/schema/surface-capabilities.json (the step writes only the repository's copy)" >&2
         \\  exit 1
         \\}
     });
@@ -2963,8 +3071,8 @@ pub fn build(b: *std.Build) void {
     // not a deliberate cut, and fails loudly.
     const init_contract_source = "tests/fixtures/vgpu-init-contract/init-contract.sjon";
     const init_contract_payload = "tests/fixtures/vgpu-init-contract/init-contract.pngb";
-    const init_contract_source_present = if (b.build_root.handle.access(b.graph.io, init_contract_source, .{})) |_| true else |_| false;
-    const init_contract_payload_present = if (b.build_root.handle.access(b.graph.io, init_contract_payload, .{})) |_| true else |_| false;
+    const init_contract_source_present = buildRootFilePresent(b, init_contract_source);
+    const init_contract_payload_present = buildRootFilePresent(b, init_contract_payload);
     if (init_contract_source_present != init_contract_payload_present) {
         const fail = b.addFail("tests/fixtures/vgpu-init-contract must carry both init-contract.sjon and init-contract.pngb (or neither in a release cut)");
         drift_step.dependOn(&fail.step);
@@ -3008,8 +3116,8 @@ pub fn build(b: *std.Build) void {
         for (parity_stems) |stem| {
             const source_rel = b.fmt("{s}/{s}.sjon", .{ parity_dir, stem });
             const payload_rel = b.fmt("{s}/{s}.pngb", .{ parity_dir, stem });
-            const source_present = if (b.build_root.handle.access(b.graph.io, source_rel, .{})) |_| true else |_| false;
-            const payload_present = if (b.build_root.handle.access(b.graph.io, payload_rel, .{})) |_| true else |_| false;
+            const source_present = buildRootFilePresent(b, source_rel);
+            const payload_present = buildRootFilePresent(b, payload_rel);
             if (source_present != payload_present) {
                 const fail = b.addFail(b.fmt("{s} must carry both {s}.sjon and {s}.pngb (or neither in a release cut)", .{ parity_dir, stem, stem }));
                 drift_step.dependOn(&fail.step);
@@ -3058,8 +3166,8 @@ pub fn build(b: *std.Build) void {
         for (lifecycle_stems) |stem| {
             const source_rel = b.fmt("{s}/{s}.sjon", .{ lifecycle_dir, stem });
             const payload_rel = b.fmt("{s}/{s}.pngb", .{ lifecycle_dir, stem });
-            const source_present = if (b.build_root.handle.access(b.graph.io, source_rel, .{})) |_| true else |_| false;
-            const payload_present = if (b.build_root.handle.access(b.graph.io, payload_rel, .{})) |_| true else |_| false;
+            const source_present = buildRootFilePresent(b, source_rel);
+            const payload_present = buildRootFilePresent(b, payload_rel);
             if (source_present != payload_present) {
                 const fail = b.addFail(b.fmt("{s} must carry both {s}.sjon and {s}.pngb (or neither in a release cut)", .{ lifecycle_dir, stem, stem }));
                 drift_step.dependOn(&fail.step);
@@ -3121,24 +3229,24 @@ pub fn build(b: *std.Build) void {
         const cross_target = b.resolveTargetQuery(npm_target.query);
 
         // Create sub-modules for this cross-compile target
-        const cross_types = stdModule(b, cross_target, .ReleaseFast, "src/types/main.zig", &.{});
-        const cross_payload = stdModule(b, cross_target, .ReleaseFast, "src/payload/main.zig", &.{});
+        const cross_types = stdModule(b, cross_target, .fast, "src/types/main.zig", &.{});
+        const cross_payload = stdModule(b, cross_target, .fast, "src/payload/main.zig", &.{});
 
-        const cross_bytecode = stdModule(b, cross_target, .ReleaseFast, "src/bytecode/standalone.zig", &.{
+        const cross_bytecode = stdModule(b, cross_target, .fast, "src/bytecode/standalone.zig", &.{
             .{ .name = "types", .module = cross_types },
         });
 
         // `lsp = false`, same as the host build above: no wgslender SJON here.
         const cross_wgslender = b.dependency("wgslender", .{
             .target = cross_target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
             .lsp = false,
         }).module("wgslender");
-        const cross_reflect = stdModule(b, cross_target, .ReleaseFast, "src/reflect.zig", &.{
+        const cross_reflect = stdModule(b, cross_target, .fast, "src/reflect.zig", &.{
             .{ .name = "wgslender", .module = cross_wgslender },
         });
 
-        const cross_executor = stdModule(b, cross_target, .ReleaseFast, "src/executor/standalone.zig", &.{
+        const cross_executor = stdModule(b, cross_target, .fast, "src/executor/standalone.zig", &.{
             .{ .name = "bytecode", .module = cross_bytecode },
             .{ .name = "plugins", .module = pluginDefaultModule(b) },
         });
@@ -3150,16 +3258,16 @@ pub fn build(b: *std.Build) void {
         // types/std (+ mesh blobs), so no bytecode-instance skew.
         const cross_sjon = b.dependency("sjon", .{
             .target = cross_target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
             .@"plugin-exec" = false,
         }).module("sjon");
-        const cross_dsl_sjon = addDslSjonModule(b, cross_target, .ReleaseFast, "src/dsl_sjon/Compiler.zig", .{
+        const cross_dsl_sjon = addDslSjonModule(b, cross_target, .fast, "src/dsl_sjon/Compiler.zig", .{
             .types = cross_types,
             .bytecode = cross_bytecode,
             .reflect = cross_reflect,
             .executor = cross_executor,
             .sjon = cross_sjon,
-            .vendored = dslSjonVendored(b, cross_target, .ReleaseFast, cross_types),
+            .vendored = dslSjonVendored(b, cross_target, .fast, cross_types),
         });
 
         // Create library module for this target. `createModule`, not
@@ -3171,7 +3279,7 @@ pub fn build(b: *std.Build) void {
         const cross_lib = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = cross_target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
         });
         cross_lib.addImport("types", cross_types);
         cross_lib.addImport("bytecode", cross_bytecode);
@@ -3197,7 +3305,7 @@ pub fn build(b: *std.Build) void {
         const cross_cli_module = b.createModule(.{
             .root_source_file = b.path("src/cli.zig"),
             .target = cross_target,
-            .optimize = .ReleaseFast,
+            .optimize = .fast,
             .strip = true,
         });
         cross_cli_module.addImport("pngine", cross_lib);
@@ -3275,10 +3383,10 @@ pub fn build(b: *std.Build) void {
 
     // Run desktop viewer step
     const run_desktop_viewer = b.addRunArtifact(desktop_viewer);
+    // Interactive: writes state and reads stdin (B14).
+    run_desktop_viewer.has_side_effects = true;
     run_desktop_viewer.step.dependOn(b.getInstallStep());
-    if (b.args) |args| {
-        run_desktop_viewer.addArgs(args);
-    }
+    run_desktop_viewer.addPassthruArgs();
 
     const run_desktop_viewer_step = b.step("run-desktop-viewer", "Run the desktop viewer");
     run_desktop_viewer_step.dependOn(&run_desktop_viewer.step);
@@ -3360,7 +3468,7 @@ fn linkWamr(
 /// a generated source file; unsorted, the build hash would change per machine.
 fn sjonFixtureNames(b: *std.Build, sub_path: []const u8) []const []const u8 {
     const io = b.graph.io;
-    var dir = std.Io.Dir.cwd().openDir(io, b.pathFromRoot(sub_path), .{ .iterate = true }) catch |err|
+    var dir = b.root.openDir(io, sub_path, .{ .iterate = true }) catch |err|
         std.debug.panic("build: cannot open {s}: {s}", .{ sub_path, @errorName(err) });
     defer dir.close(io);
 
@@ -3419,6 +3527,16 @@ fn collectSjonFixtureNames(
     return names.toOwnedSlice(allocator) catch @panic("OOM");
 }
 
+/// True when `path` exists relative to the build root.
+///
+/// Zig 0.17 replaced `b.build_root` (a `Cache.Directory`) with `b.root`
+/// (a `Cache.Path`: `root_dir` + `sub_path`), and `Cache.Path.access`
+/// does the sub-path join itself (mapping row B04).
+fn buildRootFilePresent(b: *std.Build, path: []const u8) bool {
+    b.root.access(b.graph.io, path, .{}) catch return false;
+    return true;
+}
+
 /// The version the CLI reports, read from npm/pngine/package.json — the
 /// version source of truth (sync-versions.mjs keeps the platform packages in
 /// lockstep with it). Read at build time so the binary can't drift from the
@@ -3426,7 +3544,9 @@ fn collectSjonFixtureNames(
 fn npmPackageVersion(b: *std.Build) []const u8 {
     const io = b.graph.io;
     const manifest_path = "npm/pngine/package.json";
-    const json = std.Io.Dir.cwd().readFileAlloc(io, b.pathFromRoot(manifest_path), b.allocator, .limited(64 * 1024)) catch |err|
+    const manifest_rooted = b.root.joinString(b.allocator, manifest_path) catch |err|
+        std.debug.panic("build: cannot resolve {s}: {s}", .{ manifest_path, @errorName(err) });
+    const json = std.Io.Dir.cwd().readFileAlloc(io, manifest_rooted, b.allocator, .limited(64 * 1024)) catch |err|
         std.debug.panic("build: cannot read {s}: {s}", .{ manifest_path, @errorName(err) });
     const key = "\"version\": \"";
     const at = std.mem.indexOf(u8, json, key) orelse
@@ -3585,6 +3705,8 @@ fn addStandaloneTest(
 ) void {
     const t = b.addTest(.{ .name = name, .root_module = module });
     const run = b.addRunArtifact(t);
+    // Standalone test runs must always execute (B14).
+    run.has_side_effects = true;
     module_step.dependOn(&run.step);
     standalone_step.dependOn(&run.step);
 }

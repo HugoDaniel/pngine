@@ -41,6 +41,7 @@ import {
   mkdtempSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -1521,6 +1522,12 @@ function main() {
   process.exit(0);
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main();
+// Compared as the files they name: node resolves a main module's symbolic
+// links before `import.meta.url` is formed, and `process.argv[1]` stays as typed.
+if (process.argv[1]) {
+  try {
+    if (realpathSync(path.resolve(process.argv[1])) === fileURLToPath(import.meta.url)) main();
+  } catch {
+    // A first argument that names no file is not this script.
+  }
 }

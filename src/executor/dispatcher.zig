@@ -357,11 +357,11 @@ pub fn Backend(comptime T: type) type {
 
             // self + gpa + the spec tail.
             const want_len = 2 + spec.params.len;
-            if (info.params.len != want_len) {
+            if (info.param_types.len != want_len) {
                 return std.fmt.comptimePrint(
                     "backend {s}.{s} takes {d} parameter(s), contract requires {d} " ++
                         "(self, gpa, and {d} operand(s))",
-                    .{ @typeName(T), spec.name, info.params.len, want_len, spec.params.len },
+                    .{ @typeName(T), spec.name, info.param_types.len, want_len, spec.params.len },
                 );
             }
 
@@ -386,12 +386,12 @@ pub fn Backend(comptime T: type) type {
         }
 
         fn paramMismatch(
-            comptime info: std.builtin.Type.Fn,
+            comptime info: std.lang.Type.Fn,
             comptime spec: MethodSpec,
             comptime index: usize,
             comptime Want: type,
         ) ?[]const u8 {
-            const Got = info.params[index].type orelse
+            const Got = info.param_types[index] orelse
                 return std.fmt.comptimePrint(
                     "backend {s}.{s} parameter {d} is untyped (anytype); the contract requires {s}",
                     .{ @typeName(T), spec.name, index, @typeName(Want) },
@@ -555,7 +555,7 @@ pub fn Dispatcher(comptime BackendType: type) type {
                 .controls = @splat(0),
                 .control_defaults = @splat(0),
                 .declared_controls = 0,
-                .texture_descriptor_ids = [_]?u16{null} ** MAX_TEXTURES,
+                .texture_descriptor_ids = @splat(null),
                 .texture_create_seen = false,
                 .gpa = gpa,
             };
@@ -886,7 +886,7 @@ pub fn Dispatcher(comptime BackendType: type) type {
 
             for (0..MAX_TOP_LEVEL_STEPS) |_| {
                 if (self.pc >= bytecode.len) break;
-                const op: OpCode = @enumFromInt(bytecode[self.pc]);
+                const op: OpCode = @fromBackingInt(@intCast(bytecode[self.pc]));
                 if (op == .define_frame) break;
                 try self.step(gpa);
             } else {
@@ -915,7 +915,7 @@ pub fn Dispatcher(comptime BackendType: type) type {
             for (0..MAX_TOP_LEVEL_STEPS) |_| {
                 if (pc >= bytecode.len) break;
 
-                const op: OpCode = @enumFromInt(bytecode[pc]);
+                const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
                 pc += 1;
 
                 if (op != .define_frame) {
@@ -1002,7 +1002,7 @@ pub fn Dispatcher(comptime BackendType: type) type {
 
             for (0..MAX_TOP_LEVEL_STEPS) |_| {
                 if (self.pc >= bytecode.len) break;
-                const op: OpCode = @enumFromInt(bytecode[self.pc]);
+                const op: OpCode = @fromBackingInt(@intCast(bytecode[self.pc]));
                 try self.step(gpa);
                 if (op == .end_frame) break;
             } else {
@@ -1083,7 +1083,7 @@ pub fn Dispatcher(comptime BackendType: type) type {
             // operands and never rewinds.
             defer assert(self.pc > pc_start);
 
-            const op: OpCode = @enumFromInt(bytecode[self.pc]);
+            const op: OpCode = @fromBackingInt(@intCast(bytecode[self.pc]));
             self.pc += 1;
 
             // ONE question, asked once. `classOf` is the single source of truth

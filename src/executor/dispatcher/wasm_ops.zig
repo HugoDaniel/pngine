@@ -79,7 +79,7 @@ pub fn handle(
                 }
                 // Value width = the schema's own wasm_arg width (literals 4B,
                 // runtime-resolved 0B) — no duplicate size table here.
-                const value_size = @as(WasmArgType, @enumFromInt(arg_type)).valueByteSize();
+                const value_size = @as(WasmArgType, @fromBackingInt(@intCast(arg_type))).valueByteSize();
                 for (0..value_size) |_| {
                     const byte = try self.read_byte();
                     if (args_len < args_buf.len) {

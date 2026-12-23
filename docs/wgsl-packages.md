@@ -385,6 +385,38 @@ pngine validate unreached.sjon --json
 A cycle a root reaches keeps the assembly refusal at the root's `:imports`; the
 unreached one is located at the closing fragment's own `:imports`.
 
+## The first package: `@pngine/wgsl-std`
+
+`npm/wgsl-std` ships the first reviewed plain-WGSL package, extracted from
+Clock's `clock/kernels/scene_lib.wgsl` (CC0 1.0). It exports two pure,
+resource-free fragments:
+
+- `@pngine/wgsl-std/affine2d` (`wgsl/affine2d.wgsl`): `Transform2D`,
+  `transform2D(position, angle, scale)` (radians; scale along local axes, then
+  rotate, then translate), and `toParent(t, p)` (child-local to parent).
+- `@pngine/wgsl-std/surface` (`wgsl/surface.wgsl`): `Surface` (linear RGB,
+  premultiplied alpha) and `over(bg, fg)` (background first, foreground second).
+
+Neither fragment uses bindings or derivative built-ins, so both import cleanly
+into vertex, fragment, and compute shader roots. Importing from a document:
+
+```text
+(wgsl :name affine :package "@pngine/wgsl-std/affine2d")
+(wgsl :name surface :package "@pngine/wgsl-std/surface")
+```
+
+To pin an exact version and content digest, depend on `@pngine/wgsl-std` from a
+package's `pngine.package.json` `dependencies` map (a root document's `:package`
+form names a package without a version). In a `--manifest` receipt (and in a
+failed-attempt record's `read[]`), package identity is carried by `displayPath`
+(`name@version:file`) plus each file's `sha256` (including
+`pngine.package.json`); `validate --json` reports the resolver's package-level
+`integrity` (`sha256-<64 hex>`). An `integrity` key is deliberately not added
+to v1 manifest rows because the 4.5 CLI reads an existing `--manifest` file
+with a strict JSON reader that refuses any unknown key (`error.InvalidManifest`).
+See `npm/wgsl-std/README.md` for full conventions, provenance, and
+derivative-stage constraints.
+
 ## What is deliberately absent
 
 - **No version ranges and no solver.** A dependency edge is one exact version.
@@ -397,9 +429,9 @@ unreached one is located at the closing fragment's own `:imports`.
   search.
 - **No general module language.** The manifest is data-only strict JSON: no
   emitting forms, scripts, lifecycle hooks, frames, pipelines or buffers.
-- **No browser locator, packed-tarball consumer, symlink reversal or public
-  standard library.** Those are deferred slices in the plan; this page describes
-  what the CLI resolver actually does today, not the whole plan's remainder.
+- **No browser locator or symlink reversal.** Those remain deferred; offline
+  packed-tarball install and `@pngine/wgsl-std` are covered by
+  `tests/npm/wgsl-std-packed.test.js` and `tests/npm/wgsl-std.test.js`.
 
 One more boundary: a direct `(import :file …)` of another SJON document is not
 pinned by a package manifest. Only the `pngine.package.json` dependency edges

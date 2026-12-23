@@ -31,6 +31,8 @@ const bytecode = @import("bytecode");
 // emit-time diagnostics: bad-WGSL rejection + pipeline entry-point existence.
 const reflect = @import("reflect");
 const auto_uniforms_source = @import("auto_uniforms_source.zig");
+const frame_program = @import("frame_program.zig");
+const work = @import("work.zig");
 
 const Ast = sjon.Ast;
 const Expr = sjon.Expr;
@@ -1186,8 +1188,8 @@ const BindJoin = struct {
     /// hand-written list of 14 teardown calls is a list you can forget to
     /// extend, and forgetting leaks under `testing.allocator` only.
     fn deinit(self: *BindJoin, gpa: Allocator) void {
-        inline for (@typeInfo(BindJoin).@"struct".fields) |f| {
-            @field(self, f.name).deinit(gpa);
+        inline for (@typeInfo(BindJoin).@"struct".field_names) |field_name| {
+            @field(self, field_name).deinit(gpa);
         }
     }
 };
@@ -1291,6 +1293,17 @@ const Tables = struct {
     /// `warnUnreachableCases` for the same chain's advisory. Empty unless a
     /// select lowered.
     select_continuations: std.StringHashMapUnmanaged(SelectContinuation) = .empty,
+    /// `(activate :name …)` by name, source forms only — a request never
+    /// lowers. A request is not a step and reaches no wire: `emitFrameSteps`
+    /// wraps each frame site of a pass it names in the request's guard.
+    activations: std.StringHashMapUnmanaged(Activation) = .empty,
+    /// Pass name → the requests that name it, in document order, one per
+    /// DISTINCT condition (two requests with the same control and comparisons
+    /// are one). The values index `activation_order`; the lists are gpa-owned.
+    activation_chains: std.StringHashMapUnmanaged(std.ArrayListUnmanaged(u32)) = .empty,
+    /// Every request in document order: what `activation_chains` indexes, and
+    /// the order the alternatives of one pass site are tried in.
+    activation_order: std.ArrayListUnmanaged(Activation) = .empty,
     // Call name → module id. Distinct from `wasm_modules` (url-keyed): this is
     // the per-call resolution of that dedup.
     wasm_call_module_ids: StringMapU16 = .empty,
@@ -1332,11 +1345,72 @@ const Tables = struct {
     module_constants: std.ArrayList(AuthoredConstant) = .empty,
 
     fn deinit(self: *Tables, gpa: Allocator) void {
-        inline for (@typeInfo(Tables).@"struct".fields) |f| {
-            @field(self, f.name).deinit(gpa);
+        inline for (@typeInfo(Tables).@"struct".field_names) |field_name| {
+            @field(self, field_name).deinit(gpa);
         }
     }
 };
+
+/// Where a step was declared, as a diagnostic spells it.
+fn spanText(arena: Allocator, span: work.Span) error{OutOfMemory}![]const u8 {
+    if (!span.known()) return "no recorded location";
+    if (span.file.len == 0) return std.fmt.allocPrint(arena, "{d}:{d}", .{ span.line, span.col });
+    return std.fmt.allocPrint(arena, "{s}:{d}:{d}", .{ span.file, span.line, span.col });
+}
+
+/// What one hazard means for the developer: the reader, the resource, why it
+/// is left without a producer, and where the producer and the reader stand.
+fn hazardText(arena: Allocator, h: work.skip.Hazard) error{OutOfMemory}![]const u8 {
+    const producer = try std.fmt.allocPrint(arena, "'{s}' is declared at {s}", .{ h.producer.step, try spanText(arena, h.producer.origin) });
+    var site: []const u8 = producer;
+    if (h.consumer) |c| {
+        const inside = try insideText(arena, c.path);
+        site = if (sameSite(h.producer, c))
+            // The step is its own reader: one site, said once.
+            try std.fmt.allocPrint(arena, "{s} and runs at position {d} of frame '{s}' in :{s}", .{ producer, c.order, c.frame, @tagName(c.list) })
+        else
+            try std.fmt.allocPrint(arena, "{s}; '{s}' runs at position {d} of frame '{s}' in :{s}{s} and is declared at {s}", .{ producer, c.step, c.order, c.frame, @tagName(c.list), inside, try spanText(arena, c.origin) });
+    }
+    const withheld = try withheldText(arena, h.withheld);
+    // An `unknown` row's notes ARE its sentence; any other kind's qualify it.
+    const extra = if (h.kind == .unknown or h.notes.len == 0) "" else try std.fmt.allocPrint(arena, "; {s}", .{try std.mem.join(arena, "; ", h.notes)});
+    const p = h.producer.step;
+    const c = if (h.consumer) |c| c.step else "";
+    const r = h.resource;
+    const why = switch (h.kind) {
+        .undefined => try std.fmt.allocPrint(arena, "'{s}' reads '{s}', which only '{s}' initialises before it, so on a frame that skips '{s}' that content is undefined", .{ c, r, p, p }),
+        .stale => try std.fmt.allocPrint(arena, "'{s}' reads '{s}', which '{s}' updates, so on a frame that skips '{s}' it holds what an earlier frame left", .{ c, r, p, p }),
+        .resolve => try std.fmt.allocPrint(arena, "'{s}' reads '{s}', the target '{s}' resolves into, so on a frame that skips '{s}' nothing wrote it", .{ c, r, p, p }),
+        .indirect => try std.fmt.allocPrint(arena, "'{s}' takes its draw or dispatch arguments from '{s}', which '{s}' writes, so on a frame that skips '{s}' they are what an earlier frame left", .{ c, r, p, p }),
+        .feedback => try std.fmt.allocPrint(arena, "'{s}' reads '{s}' before any step of the frame defines it — content from an earlier frame, which '{s}' updates later in every frame", .{ c, r, p }),
+        .cycle => try std.fmt.allocPrint(arena, "'{s}' reads '{s}' and also produces what '{s}' reads: skipping one side of the loop leaves the other on stale input", .{ c, r, p }),
+        .present => try std.fmt.allocPrint(arena, "the browser presents the canvas, and '{s}' is a pass that writes it: a current texture starts with no defined content", .{p}),
+        .unknown => try std.mem.join(arena, "; ", h.notes),
+    };
+    return std.fmt.allocPrint(arena, "{s}{s}. {s}{s}", .{ why, extra, site, withheld });
+}
+
+/// Whether two sites are one: the same step at the same position of a frame.
+fn sameSite(a: work.skip.Site, b: work.skip.Site) bool {
+    return a.order == b.order and a.list == b.list and std.mem.eql(u8, a.step, b.step) and std.mem.eql(u8, a.frame, b.frame);
+}
+
+/// The groups a site sits inside, for a sentence that already has its comma.
+fn insideText(arena: Allocator, path: []const []const u8) error{OutOfMemory}![]const u8 {
+    if (path.len == 0) return "";
+    return std.fmt.allocPrint(arena, ", inside {s}", .{try std.mem.join(arena, " → ", path)});
+}
+
+/// The producers that would have covered a reader, each made conditional by
+/// another request: why a request safe alone is not safe beside the others.
+fn withheldText(arena: Allocator, withheld: []const work.skip.Withheld) error{OutOfMemory}![]const u8 {
+    if (withheld.len == 0) return "";
+    var out: std.ArrayList(u8) = .empty;
+    for (withheld) |w| {
+        try out.print(arena, "; '{s}' would still define it, but request '{s}' makes that pass conditional too", .{ w.producer, w.request });
+    }
+    return out.items;
+}
 
 /// One declared `(control :name … :default …)` (plan frame-program §4.1).
 /// `name`/`ref` borrow the tree (like every name the emitter holds); the
@@ -1363,6 +1437,18 @@ const GuardPoolRef = struct { res: []const u8, group: []const u8, ref: FormRef }
 /// an AUTHORED nesting level (see `Tables.step_groups`).
 const StepGroup = struct { ref: FormRef, authored: bool };
 
+/// A collected `(activate …)`: the host's request that makes the passes in its
+/// `:perform` conditional. `name` borrows the tree, like every name here; the
+/// form is the source one, and its own `:when` and comparison keys are the
+/// guard (`emitGuard` reads them exactly as it reads a step-group's).
+const Activation = struct { name: []const u8, ref: FormRef };
+
+/// Distinct requests one pass may be named by. Each is an alternative tried at
+/// the pass's site, and each adds an `exec_if` and (but for the last) an
+/// `exec_skip` around one `exec_pass`; sixteen is far past any set of looks a
+/// control selects, and keeps a site's guard chain readable in a trace.
+const MAX_ACTIVATION_ALTERNATIVES: usize = 16;
+
 /// One `x__caseN` continuation of a `(select …)`, for §8.3 diagnostics: the
 /// select's own name and the 1-based case the group holds. Both come from the
 /// lowering provenance — the source form the table's build walks IS the
@@ -1378,6 +1464,13 @@ pub const Emitter = struct {
     /// emit-time checks (buffer too small for its mapped data, undersized uniform)
     /// and structural resolution failures. Both are a subset of `Compiler.Error`.
     pub const Error = error{ OutOfMemory, EmitError, ValidationError };
+
+    /// One file the wanted-files pre-pass could not read, with the error that read
+    /// returned. `err` is never `OutOfMemory`: that aborts the pre-pass.
+    const UnreadableFile = struct {
+        path: []const u8,
+        err: file_resolver.ReadError,
+    };
 
     gpa: Allocator,
     result: *const Host.HostResult,
@@ -1399,10 +1492,11 @@ pub const Emitter = struct {
     // only to deduplicate the pre-pass: the slices borrow the tree and die with
     // this Emitter.
     wanted_files: std.ArrayList([]const u8) = .empty,
-    /// Paths `wanted_files` could not read. Borrowed tree slices, appended once
-    /// per deduplicated path. VGPU-09's one-time upload check reads this list
-    /// instead of opening every asset a second time.
-    unreadable_files: std.ArrayList([]const u8) = .empty,
+    /// Paths `wanted_files` could not read, each with the error its read
+    /// returned. Borrowed tree slices, appended once per deduplicated path.
+    /// VGPU-09's one-time upload check reads this list instead of opening every
+    /// asset a second time, and reports the reason that read gave.
+    unreadable_files: std.ArrayList(UnreadableFile) = .empty,
 
     // ---- VGPU-09 one-time `:init` -----------------------------------------
     // The frame's :init list, expanded through named groups and validated,
@@ -1435,10 +1529,28 @@ pub const Emitter = struct {
     // handed over. Null on every caller that does not ask; the CLI's
     // `validate --json` supplies one.
     dependencies: ?*file_resolver.DependencyList = null,
+    // Optional caller-owned list of every file this compile TRIED to read and
+    // could not — the half `dependencies` leaves out, so a host can watch a
+    // missing file and recover when it appears. Recorded where the read's
+    // error becomes a diagnostic (`unreadableFile`), never by a second probe.
+    // Null on every caller that does not ask; the CLI's `--manifest` supplies one.
+    unresolved: ?*file_resolver.UnresolvedList = null,
     // Optional caller-owned list of WGSL `enable` features named by the
     // assembled shader modules this payload carries. Filled per module below,
     // deduplicated; null (all other callers) pays nothing.
     features: ?*FeatureList = null,
+    // The work description's record of what the walk bound (`work.zig`):
+    // every bind-group instance's final entry list, and every `set_bind_group`
+    // a pass or bundle issued. Written only under `record_work`.
+    record_work: bool = false,
+    work_log: work.Log = .{},
+    /// Scratch of `emitFrameSteps`: the `exec_skip`s already emitted for the
+    /// alternatives of the activation chain being walked. Each jumps to the end
+    /// of the chain, a position known only when its last alternative ends, so
+    /// they are patched together there and the list is cut back to empty. A
+    /// chain holds one pass step and nothing nested, so one chain is open at a
+    /// time. Empty between frame lists.
+    activation_skips: std.ArrayListUnmanaged(usize) = .empty,
     // Optional caller-owned set of the selection facts this walk observed
     // (VGPU-02 R63). A fact selects a capability sub-class that owns no opcode
     // of its own — the 20-byte frame-inputs write, an omitted-`:size` dynamic
@@ -1678,9 +1790,13 @@ pub const Emitter = struct {
         /// Optional requirement-recording sinks. See the fields of the same
         /// names; null on every caller that does not ask.
         dependencies: ?*file_resolver.DependencyList = null,
+        unresolved: ?*file_resolver.UnresolvedList = null,
         features: ?*FeatureList = null,
         selection_facts: ?*types.SelectionFactSet = null,
         validate_shaders: bool = false,
+        /// Record what the walk binds, for the work description (`work.zig`).
+        /// Off on every caller that does not ask, so it allocates nothing.
+        record_work: bool = false,
     };
 
     pub fn init(gpa: Allocator, result: *const Host.HostResult, cfg: Config) Emitter {
@@ -1699,9 +1815,11 @@ pub const Emitter = struct {
             .resolver = cfg.resolver,
             .needs = cfg.needs,
             .dependencies = cfg.dependencies,
+            .unresolved = cfg.unresolved,
             .features = cfg.features,
             .selection_facts = cfg.selection_facts,
             .validate_shaders = cfg.validate_shaders,
+            .record_work = cfg.record_work,
             // PNGine author-position expressions (sizes, counts, dispatch) use
             // only the `core` plugin's arithmetic (`* / + ceil floor …`).
             // `HostResult.schema` deliberately omits core (it lives only in the
@@ -1740,6 +1858,10 @@ pub const Emitter = struct {
         for (self.frag_lists.items) |l| self.gpa.free(l);
         self.frag_lists.deinit(self.gpa);
         self.env_bindings.deinit(self.gpa);
+        // `Tables.deinit` frees each map, not what a map's values own: the
+        // activation chains' lists go first, while the map can still be read.
+        var chains = self.tables.activation_chains.iterator();
+        while (chains.next()) |entry| entry.value_ptr.deinit(self.gpa);
         self.tables.deinit(self.gpa);
         self.binds.deinit(self.gpa);
         self.auto_plans.deinit(self.gpa);
@@ -1755,6 +1877,8 @@ pub const Emitter = struct {
         self.guard_outside_refs.deinit(self.gpa);
         self.group_pool_refs.deinit(self.gpa);
         self.pass_pool_refs.deinit(self.gpa);
+        self.work_log.deinit(self.gpa);
+        self.activation_skips.deinit(self.gpa);
         self.* = undefined;
     }
 
@@ -1915,6 +2039,7 @@ pub const Emitter = struct {
         // same tables; only the point of collection moved earlier.
         try self.collectQueues();
         try self.collectStepGroups();
+        try self.collectActivations();
         // The one-time slot is validated as a whole (all frames, including the
         // lowered ones) before emission: every refusal is reported with no
         // opcode written, and the emission below only replays the flattened,
@@ -1972,7 +2097,12 @@ pub const Emitter = struct {
         self.warnUnimportedFragments();
 
         // Post-split phases: source passes + frames, behind the lowered outputs.
+        // The activation requests are judged once every pass is defined and
+        // before the first frame is written: their verdict decides how each
+        // frame site of a requested pass is emitted, and an unsafe request is
+        // a refusal with no artifact.
         inline for (phases[phases_split..]) |ph| {
+            if (comptime std.mem.eql(u8, ph.head, "frame")) try self.checkActivationSafety();
             try self.emitPhase(ph.head, ph.emit);
         }
         // …then the lowered frames, which `emitLowered` deferred to here so a
@@ -2195,12 +2325,12 @@ pub const Emitter = struct {
         var lowered_src: std.AutoHashMapUnmanaged(u32, void) = .empty;
         defer lowered_src.deinit(self.gpa);
         for (self.result.lowering_provenance.entries) |e| {
-            try lowered_src.put(self.gpa, @intFromEnum(e.source_form_idx), {});
+            try lowered_src.put(self.gpa, @backingInt(e.source_form_idx), {});
         }
 
         for (self.result.data_forest) |idx| {
             if (self.result.tree.tagOf(idx) != .form) continue;
-            if (lowered_src.contains(@intFromEnum(idx))) continue;
+            if (lowered_src.contains(@backingInt(idx))) continue;
             try self.forms.append(self.gpa, .{ .reader = &self.src, .idx = idx });
         }
     }
@@ -2221,7 +2351,7 @@ pub const Emitter = struct {
         // `checkDocumentForms` from calling it a child form (which it is not),
         // and `checkImportsComposed` below refuses it with the sentence that
         // names the real cause.
-        const extra = [_][]const u8{ "define", "limits", "canvas", "queue", "init", "pass-graph", "draw-graph", "step-group", "control", "select", "mip-chain", "wgsl", "import" };
+        const extra = [_][]const u8{ "define", "limits", "canvas", "queue", "init", "pass-graph", "draw-graph", "step-group", "control", "select", "mip-chain", "wgsl", "import", "activate" };
         var heads: [phases.len + extra.len][]const u8 = undefined;
         for (phases, 0..) |ph, i| heads[i] = ph.head;
         for (extra, 0..) |h, i| heads[phases.len + i] = h;
@@ -2740,7 +2870,7 @@ pub const Emitter = struct {
                 if (try self.optU32(f.reader, f.idx, p.kebab)) |limit| {
                     const value: u64 = limit;
                     const name_id = self.builder.internString(self.gpa, p.camel) catch return error.OutOfMemory;
-                    self.builder.addDeviceLimit(self.gpa, @intCast(@intFromEnum(name_id)), value) catch return error.OutOfMemory;
+                    self.builder.addDeviceLimit(self.gpa, @intCast(@backingInt(name_id)), value) catch return error.OutOfMemory;
                     if (comptime std.mem.eql(u8, p.camel, "maxComputeWorkgroupSizeX")) self.wg_limits.x = limit;
                     if (comptime std.mem.eql(u8, p.camel, "maxComputeWorkgroupSizeY")) self.wg_limits.y = limit;
                     if (comptime std.mem.eql(u8, p.camel, "maxComputeWorkgroupSizeZ")) self.wg_limits.z = limit;
@@ -2943,7 +3073,12 @@ pub const Emitter = struct {
         if (r.vectorNodes(form, "float32")) |elems| {
             for (elems) |e| {
                 const v: f32 = @floatCast(try self.elemF64(r, e, 0));
-                const le: [4]u8 = @bitCast(v);
+                // 0.17's @bitCast reinterprets logical (endian-independent)
+                // bits, which happens to match little-endian order — but this
+                // is a wire format, so say the byte order instead of implying
+                // it (mapping row L12).
+                var le: [4]u8 = undefined;
+                std.mem.writeInt(u32, &le, @bitCast(v), .little);
                 try bytes.appendSlice(self.gpa, &le);
             }
         }
@@ -3036,7 +3171,7 @@ pub const Emitter = struct {
             return error.EmitError;
         };
 
-        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, .data, e);
         defer self.gpa.free(wasm_bytes);
         const data_id = self.builder.addData(self.gpa, wasm_bytes) catch return error.OutOfMemory;
 
@@ -3070,7 +3205,7 @@ pub const Emitter = struct {
 
         const bytes: []u8 = if (r.string(form, "file")) |url|
             self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e|
-                return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e)
+                return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, .data, e)
         else if (r.string(form, "base64")) |text|
             try self.decodeBase64(r, form, name, text)
         else {
@@ -3141,7 +3276,7 @@ pub const Emitter = struct {
     /// it used to be an UNLOCATED headline, which `--json` drops from the array.
     fn emitBlobData(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, url: []const u8, mime: []const u8) Error!void {
         std.debug.assert(name.len > 0);
-        const file_data = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const file_data = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, .data, e);
         defer self.gpa.free(file_data);
 
         var bytes: std.ArrayList(u8) = .empty;
@@ -3218,7 +3353,7 @@ pub const Emitter = struct {
             const path = try self.requiredString(r, form, "file");
             const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES, .wgsl) catch |e| {
                 const node = r.authorNode(form, "file") orelse form;
-                return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, e);
+                return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, .wgsl, e);
             };
             own_owned = bytes;
             root_origin = .{ .file = path };
@@ -3436,7 +3571,7 @@ pub const Emitter = struct {
     /// pipeline). Every gated join reads through here, so "we have no reflection
     /// for this module" is a state the code names instead of an `orelse return`
     /// that silently skipped a check.
-    fn reflectionOf(self: *const Emitter, module: []const u8) ?*const reflect.ReflectionData {
+    pub fn reflectionOf(self: *const Emitter, module: []const u8) ?*const reflect.ReflectionData {
         const analysis = self.tables.shader_analysis.map.getPtr(module) orelse return null;
         if (analysis.reflection) |*rd| return rd;
         return null;
@@ -3912,7 +4047,7 @@ pub const Emitter = struct {
     /// golden/parity path (source never threaded). 1-based. F9: the source tree
     /// parses at offset 0, so a `src` span is already a user offset — no manifest
     /// prefix to subtract. Complexity: O(offset).
-    fn locate(self: *const Emitter, r: *const Reader, node: NodeIndex) ?Diag.Located {
+    pub fn locate(self: *const Emitter, r: *const Reader, node: NodeIndex) ?Diag.Located {
         if (self.user_source.len == 0) return null; // golden/parity: source not threaded
         if (r.tree != self.src.tree) {
             // A lowered tree the HOST pipeline built carries SOURCE spans:
@@ -4149,7 +4284,7 @@ pub const Emitter = struct {
     fn requiredU32(self: *Emitter, r: *const Reader, form: NodeIndex, key: []const u8) Error!u32 {
         std.debug.assert(key.len > 0);
         if (try self.optU32(r, form, key)) |v| return v;
-        if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+        if (builtin.mode.runtimeSafety()) {
             std.debug.panic("schema invariant broken: `:{s}` is neither required nor defaulted", .{key});
         }
         self.diagnose(.sjon, self.locate(r, form), "", "internal: required numeric key ':{s}' is missing after validation", .{key});
@@ -4162,7 +4297,7 @@ pub const Emitter = struct {
     fn requiredSymbol(self: *Emitter, r: *const Reader, form: NodeIndex, key: []const u8) Error![]const u8 {
         std.debug.assert(key.len > 0);
         if (r.symbol(form, key)) |v| return v;
-        if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+        if (builtin.mode.runtimeSafety()) {
             std.debug.panic("schema invariant broken: `:{s}` is neither required nor exclusive-group-guaranteed", .{key});
         }
         self.diagnose(.sjon, self.locate(r, form), "", "internal: required symbol key ':{s}' is missing after validation", .{key});
@@ -4176,7 +4311,7 @@ pub const Emitter = struct {
     fn requiredString(self: *Emitter, r: *const Reader, form: NodeIndex, key: []const u8) Error![]const u8 {
         std.debug.assert(key.len > 0);
         if (r.string(form, key)) |v| return v;
-        if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+        if (builtin.mode.runtimeSafety()) {
             std.debug.panic("schema invariant broken: `:{s}` is neither required nor exclusive-group-guaranteed", .{key});
         }
         self.diagnose(.sjon, self.locate(r, form), "", "internal: required string key ':{s}' is missing after validation", .{key});
@@ -4187,7 +4322,7 @@ pub const Emitter = struct {
     fn requiredVector(self: *Emitter, r: *const Reader, form: NodeIndex, key: []const u8) Error![]const NodeIndex {
         std.debug.assert(key.len > 0);
         if (r.vectorNodes(form, key)) |v| return v;
-        if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+        if (builtin.mode.runtimeSafety()) {
             std.debug.panic("schema invariant broken: `:{s}` is neither required nor exclusive-group-guaranteed", .{key});
         }
         self.diagnose(.sjon, self.locate(r, form), "", "internal: required list key ':{s}' is missing after validation", .{key});
@@ -4201,7 +4336,7 @@ pub const Emitter = struct {
     fn requiredChild(self: *Emitter, r: *const Reader, form: NodeIndex, head: []const u8) Error!NodeIndex {
         std.debug.assert(head.len > 0);
         if (r.child(form, head)) |c| return c;
-        if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+        if (builtin.mode.runtimeSafety()) {
             std.debug.panic("schema invariant broken: head `{s}` is not floored at 1 by its head-set", .{head});
         }
         self.diagnose(.sjon, self.locate(r, form), "", "internal: required ({s} …) sub-form is missing after validation", .{head});
@@ -4245,20 +4380,33 @@ pub const Emitter = struct {
     /// covered "you typoed the name", "you tried to climb out of your own
     /// directory" and "this host has no filesystem at all". The resolver's
     /// error set was made sentence-shaped for exactly this switch.
-    fn unreadableFile(self: *Emitter, r: *const Reader, node: NodeIndex, path: []const u8, limit: u32, err: file_resolver.ReadError) Error {
+    fn unreadableFile(self: *Emitter, r: *const Reader, node: NodeIndex, path: []const u8, limit: u32, kind: file_resolver.DependencyKind, err: file_resolver.ReadError) Error {
         const loc = self.locate(r, node);
+        // The attempt is a fact about this compile: record it before the
+        // diagnostic, from the error the read returned. `OutOfMemory` is the
+        // one read failure that is not a fact about the file.
+        if (file_resolver.UnresolvedReason.fromReadError(err)) |reason| {
+            if (self.unresolved) |list| {
+                const line = if (loc) |l| l.line else 0;
+                const col = if (loc) |l| l.col else 0;
+                list.add(self.gpa, kind, path, reason, line, col, if (loc) |l| l.file else "") catch return error.OutOfMemory;
+            }
+        }
+        // One spelling for the sink and for the attempt record.
+        var display_buf: [file_resolver.MAX_PATH]u8 = undefined;
+        const requested = file_resolver.displayPath(path, &display_buf);
         switch (err) {
             error.NotFound => if (self.resolver != null) {
                 // An injected resolver is the browser's table: the file is not
                 // missing from a disk, it was never handed in.
-                self.diagnose(.sjon, loc, "", "cannot read '{s}': it is not in the file table given to the compiler — a host with no filesystem must supply every file the document names", .{path});
+                self.diagnoseRequested(file_resolver.UnresolvedReason.not_found.code(), requested, .sjon, loc, "", "cannot read '{s}': it is not in the file table given to the compiler — a host with no filesystem must supply every file the document names", .{path});
             } else {
-                self.diagnose(.sjon, loc, "", "cannot read '{s}': no such file — the path is resolved against the document's directory (the cwd for piped source)", .{path});
+                self.diagnoseRequested(file_resolver.UnresolvedReason.not_found.code(), requested, .sjon, loc, "", "cannot read '{s}': no such file — the path is resolved against the document's directory (the cwd for piped source)", .{path});
             },
-            error.InvalidPath => self.diagnose(.sjon, loc, "", "cannot read '{s}': the path must be relative and stay inside the document's directory — no leading '/', no drive letter, no '..' that climbs out", .{path}),
-            error.Symlink => self.diagnose(.sjon, loc, "", "cannot read '{s}': a directory or file on that path is a symbolic link — the path rules are text-only, so a link is refused rather than followed out of the document's directory", .{path}),
-            error.TooLarge => self.diagnose(.sjon, loc, "", "cannot read '{s}': the file reaches the {d} byte limit for a referenced file", .{ path, limit }),
-            error.ReadFailed => self.diagnose(.sjon, loc, "", "cannot read '{s}': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)", .{path}),
+            error.InvalidPath => self.diagnoseRequested(file_resolver.UnresolvedReason.invalid_path.code(), requested, .sjon, loc, "", "cannot read '{s}': the path must be relative and stay inside the document's directory — no leading '/', no drive letter, no '..' that climbs out", .{path}),
+            error.Symlink => self.diagnoseRequested(file_resolver.UnresolvedReason.symlink.code(), requested, .sjon, loc, "", "cannot read '{s}': a directory or file on that path is a symbolic link — the path rules are text-only, so a link is refused rather than followed out of the document's directory", .{path}),
+            error.TooLarge => self.diagnoseRequested(file_resolver.UnresolvedReason.too_large.code(), requested, .sjon, loc, "", "cannot read '{s}': the file reaches the {d} byte limit for a referenced file", .{ path, limit }),
+            error.ReadFailed => self.diagnoseRequested(file_resolver.UnresolvedReason.read_failed.code(), requested, .sjon, loc, "", "cannot read '{s}': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all (the browser compiler without a file table)", .{path}),
             error.OutOfMemory => return error.OutOfMemory,
         }
         return error.EmitError;
@@ -4315,6 +4463,28 @@ pub const Emitter = struct {
         if (builtin.target.os.tag != .freestanding and self.diag == null)
             std.debug.print("\n" ++ fmt ++ "\n", args);
         if (self.diag) |sink| sink.reportAtCode(domain, loc, code, shader, fmt, args);
+    }
+
+    /// `diagnoseCode` for a refusal ABOUT a file the document names. The human
+    /// line is `diagnoseCode`'s, byte for byte — the path is already in the
+    /// sentence. The sink's located entry additionally carries `requestedPath`,
+    /// so a watcher learns where to look without parsing the sentence.
+    fn diagnoseRequested(
+        self: *Emitter,
+        code: []const u8,
+        requested: []const u8,
+        domain: Diag.Domain,
+        loc: ?Diag.Located,
+        shader: []const u8,
+        comptime fmt: []const u8,
+        args: anytype,
+    ) void {
+        comptime std.debug.assert(fmt.len > 0);
+        std.debug.assert(requested.len > 0);
+        if (loc) |l| std.debug.assert(l.line >= 1 and l.col >= 1);
+        if (builtin.target.os.tag != .freestanding and self.diag == null)
+            std.debug.print("\n" ++ fmt ++ "\n", args);
+        if (self.diag) |sink| sink.reportAtCodeRequested(domain, loc, code, requested, shader, fmt, args);
     }
 
     /// `diagnoseCode` for a refusal whose evidence is a field path in another
@@ -4972,7 +5142,7 @@ pub const Emitter = struct {
     /// IO unavailable → emit error.
     fn emitWasmDataBuffer(self: *Emitter, r: *const Reader, form: NodeIndex, name: []const u8, wasm_path: []const u8, usage: BufferUsage) Error!void {
         std.debug.assert(name.len > 0);
-        const wasm_bytes = self.readFile(wasm_path, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, wasm_path, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(wasm_path, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, wasm_path, MAX_DATA_FILE_BYTES, .data, e);
         defer self.gpa.free(wasm_bytes);
         const info = wasm_data.parseWasmDataInfo(wasm_bytes) orelse {
             self.diagnose(.sjon, self.locate(r, form), "", "'{s}' is not a data WASM the compiler can read — it needs an exported `l` (byte length) and a data segment, and may export `gen`", .{wasm_path});
@@ -5074,7 +5244,7 @@ pub const Emitter = struct {
         }
         // Registered under the file path, which is what the dedup above looks up.
         const module_id = try self.reserveId(r, form, .wasm_modules, url);
-        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, e);
+        const wasm_bytes = self.readFile(url, MAX_DATA_FILE_BYTES, .data) catch |e| return self.unreadableFile(r, form, url, MAX_DATA_FILE_BYTES, .data, e);
         defer self.gpa.free(wasm_bytes);
         const data_id = self.builder.addData(self.gpa, wasm_bytes) catch return error.OutOfMemory;
         self.builder.getEmitter().initWasmModule(self.gpa, module_id, data_id.toInt()) catch return error.OutOfMemory;
@@ -5143,7 +5313,7 @@ pub const Emitter = struct {
                     self.diagnose(.sjon, self.locate(r, form), "", "internal: wasm-call ':args' builtin '{s}' passed validation but the emitter has no encoding for it", .{sym});
                     return error.ValidationError;
                 };
-                buf[off] = @intFromEnum(t);
+                buf[off] = @backingInt(t);
                 off += 1;
                 count += 1;
                 const vb = t.valueByteSize();
@@ -5156,7 +5326,7 @@ pub const Emitter = struct {
                 // a negative) as f32 — `@intFromFloat` into u32 would trap on -1.
                 const is_int = num >= 0 and num == @floor(num) and num <= @as(f64, std.math.maxInt(u32));
                 const t: opcodes.WasmArgType = if (is_int) .literal_u32 else .literal_f32;
-                buf[off] = @intFromEnum(t);
+                buf[off] = @backingInt(t);
                 off += 1;
                 count += 1;
                 if (is_int) {
@@ -5582,7 +5752,7 @@ pub const Emitter = struct {
             .mip_level_count = mip_level_count,
             .base_array_layer = base_array_layer,
             .array_layer_count = array_layer_count,
-            .format = if (view_format) |f| @intFromEnum(f) else null,
+            .format = if (view_format) |f| @backingInt(f) else null,
         }) catch return error.OutOfMemory;
         defer self.gpa.free(desc);
         const desc_id = self.builder.addData(self.gpa, desc) catch return error.OutOfMemory;
@@ -6534,6 +6704,10 @@ pub const Emitter = struct {
             self.diagnose(.sjon, self.locate(r, form), "", "bind-group '{s}' has {d} entries, but the descriptor encodes its count in ONE byte — at most 255 fit", .{ name, group_entries.len });
             return error.ValidationError;
         }
+        // The work description reads the entries HERE, after every prune and
+        // every derived instance settled them: the form alone cannot say what
+        // a pipeline reaches or what `:auto-uniforms` inferred.
+        if (self.record_work) try self.noteGroupEntries(r, name, group_index, base, group_entries);
         for (0..pool_size) |i| {
             const pool_idx: u8 = @intCast(i);
             const group_id = base + @as(u16, pool_idx);
@@ -7049,7 +7223,7 @@ pub const Emitter = struct {
                 .layout_signature = row.layout_signature,
                 .uniform_type = row.uniform_type,
                 .elem_count = row.elem_count,
-                .lowerer = @enumFromInt(@intFromEnum(row.lowerer)),
+                .lowerer = @fromBackingInt(@intCast(@backingInt(row.lowerer))),
             }) catch return error.OutOfMemory;
         }
     }
@@ -7308,8 +7482,8 @@ pub const Emitter = struct {
                     .size = f.size,
                     .slice_offset = cand.slice_offset,
                     .slice_size = cand.slice_size,
-                    .layout_signature = identity.layoutSignature(shape_hash, @intFromEnum(f.uniform_type), f.elem_count),
-                    .uniform_type = @intFromEnum(f.uniform_type),
+                    .layout_signature = identity.layoutSignature(shape_hash, @backingInt(f.uniform_type), f.elem_count),
+                    .uniform_type = @backingInt(f.uniform_type),
                     .elem_count = f.elem_count,
                     .pool = pool,
                     .lowerer = ref.lowerer,
@@ -7947,7 +8121,7 @@ pub const Emitter = struct {
             const path = try self.requiredString(r, ref.idx, "file");
             const bytes = self.readFile(path, MAX_WGSL_FILE_BYTES, .wgsl) catch |e| {
                 const node = r.authorNode(ref.idx, "file") orelse ref.idx;
-                return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, e);
+                return self.unreadableFile(r, node, path, MAX_WGSL_FILE_BYTES, .wgsl, e);
             };
             owns = true;
             origin = .{ .file = path };
@@ -8000,7 +8174,15 @@ pub const Emitter = struct {
         }
         const spec_text = try self.requiredString(r, form, "package");
 
-        var issue: packages.Issue = .{};
+        // The resolver records the package files it TRIES to read into the
+        // same attempt list as every other read, when the caller asked for one,
+        // each at the position of this `:package` form.
+        var issue: packages.Issue = .{ .unresolved = self.unresolved, .gpa = self.gpa };
+        if (self.locate(r, r.authorNode(form, "package") orelse form)) |at| {
+            issue.line = at.line;
+            issue.col = at.col;
+            issue.referrer = at.file;
+        }
         const spec = packages.parseSpecifier(spec_text, &issue) orelse {
             self.reportPackageIssue(r, form, &issue);
             return error.ValidationError;
@@ -8028,7 +8210,7 @@ pub const Emitter = struct {
             null,
             null,
             context,
-            @intFromEnum(form),
+            @backingInt(form),
             &issue,
         ) catch |e| switch (e) {
             error.OutOfMemory, error.WriteFailed => return error.OutOfMemory,
@@ -8052,11 +8234,11 @@ pub const Emitter = struct {
             self.reportPackageIssue(r, form, &issue);
             return error.ValidationError;
         };
-        const canonical = self.frags.find(internal_name) orelse unreachable;
-
         // The consumer's `:name` is the alias; it shares the canonical entry's
         // dedupe id, so two aliases of one instance+entry contribute the text
-        // once, while two instances never deduplicate.
+        // once, while two instances never deduplicate. Copied BY VALUE: the add
+        // below may reallocate the table, and a pointer into it would dangle.
+        const canonical: fragments.Fragment = (self.frags.find(internal_name) orelse unreachable).*;
         self.frags.add(self.gpa, .{
             .name = name,
             .text = canonical.text,
@@ -8130,7 +8312,7 @@ pub const Emitter = struct {
         for (self.frags.items.items[before..]) |*f| {
             std.debug.assert(f.pkg_instance != packages.no_instance);
             const intro_node = self.package_registry.instance(f.pkg_instance).intro_node;
-            const intro = FormRef{ .reader = &self.src, .idx = @enumFromInt(intro_node) };
+            const intro = FormRef{ .reader = &self.src, .idx = @fromBackingInt(@intCast(intro_node)) };
             self.frag_forms.append(self.gpa, intro) catch return error.OutOfMemory;
             try self.checkFragmentAlone(intro.reader, intro.idx, f.name, f.text);
         }
@@ -8143,7 +8325,22 @@ pub const Emitter = struct {
 
     fn reportPackageIssue(self: *Emitter, r: *const Reader, form: NodeIndex, issue: *const packages.Issue) void {
         const node = r.authorNode(form, "package") orelse form;
-        self.diagnoseCodePath(issue.code, .sjon, self.locate(r, node), issue.field(), "", "{s}", .{issue.message()});
+        const loc = self.locate(r, node);
+        if (issue.requestedPath().len == 0) {
+            self.diagnoseCodePath(issue.code, .sjon, loc, issue.field(), "", "{s}", .{issue.message()});
+            return;
+        }
+        // A read refusal is also about a file. The stderr line is
+        // `diagnoseCodePath`'s, word for word; the entry additionally carries
+        // the path the resolver tried, as structure.
+        if (builtin.target.os.tag != .freestanding and self.diag == null) {
+            std.debug.print("\n{s} [{s}]\n", .{ issue.message(), issue.field() });
+        }
+        if (self.diag) |sink| {
+            const before = sink.count;
+            sink.reportAtCodePath(.sjon, loc, issue.code, issue.field(), "", "{s}", .{issue.message()});
+            sink.tagRequested(before, issue.requestedPath());
+        }
     }
 
     /// Read a vector-of-symbols key into a `gpa`-owned slice of borrowed names.
@@ -8792,7 +8989,7 @@ pub const Emitter = struct {
         std.debug.assert(keys.len > 0);
         const node_count = tree.nodes.len;
         for (0..node_count) |i| {
-            const idx: NodeIndex = @enumFromInt(@as(u32, @intCast(i)));
+            const idx: NodeIndex = @fromBackingInt(@intCast(@as(u32, @intCast(i))));
             if (tree.tagOf(idx) != .form) continue;
             const head = r.head(idx);
             for (keys) |k| {
@@ -8826,7 +9023,7 @@ pub const Emitter = struct {
             // Remembered for VGPU-09's one-time upload check: a queue in
             // `:init` must name an asset whose bytes the compiler already has,
             // and this is the one pass that tried to read them.
-            self.unreadable_files.append(self.gpa, path) catch return error.OutOfMemory;
+            self.unreadable_files.append(self.gpa, .{ .path = path, .err = e }) catch return error.OutOfMemory;
             if (self.needs) |n| n.add(path, e);
             return;
         };
@@ -9009,7 +9206,7 @@ pub const Emitter = struct {
                 if (self.result.lowering_provenance.lookup(idx)) |prov| {
                     const src_idx = prov.source_form_idx;
                     if (std.mem.eql(u8, self.src.head(src_idx), "select")) {
-                        const gop = try case_counter.getOrPut(self.gpa, @intFromEnum(src_idx));
+                        const gop = try case_counter.getOrPut(self.gpa, @backingInt(src_idx));
                         if (!gop.found_existing) gop.value_ptr.* = 0;
                         gop.value_ptr.* += 1;
                         if (!authored) {
@@ -9021,6 +9218,210 @@ pub const Emitter = struct {
                         }
                     }
                 }
+            }
+        }
+    }
+
+    /// Collect `(activate :name … :perform […])`, source forms only — a request
+    /// never lowers. Two tables come out of one walk:
+    ///
+    /// - `activations`, by name, for the reflection and for a verdict's squiggle;
+    /// - `activation_chains`, pass name → the requests naming it, in document
+    ///   order and one per DISTINCT condition. Two requests with the same control
+    ///   and the same comparisons select the same frames, so the second would be
+    ///   an alternative that can never run: it is dropped here, and a duplicated
+    ///   request compiles to the bytes a single one does. The same holds for a
+    ///   pass a request names twice.
+    ///
+    /// A request makes the work description necessary: whether a frame may skip
+    /// a pass is decided from what every other step reads and writes
+    /// (`checkActivationSafety`), so from here the walk records what it binds,
+    /// whether or not a caller asked for the table.
+    fn collectActivations(self: *Emitter) Error!void {
+        for (self.forms.items) |ref| {
+            if (!std.mem.eql(u8, ref.reader.head(ref.idx), "activate")) continue;
+            const name = ref.reader.symbol(ref.idx, "name") orelse continue;
+            try self.tables.activations.put(self.gpa, name, .{ .name = name, .ref = ref });
+            const index: u32 = @intCast(self.tables.activation_order.items.len);
+            try self.tables.activation_order.append(self.gpa, .{ .name = name, .ref = ref });
+            self.record_work = true;
+            const passes = ref.reader.vectorNodes(ref.idx, "perform") orelse continue;
+            for (passes) |elem| {
+                const pass = ref.reader.elemSymbol(elem) orelse continue;
+                const gop = try self.tables.activation_chains.getOrPut(self.gpa, pass);
+                if (!gop.found_existing) gop.value_ptr.* = .empty;
+                if (try self.repeatsARequest(gop.value_ptr.items, ref)) continue;
+                if (gop.value_ptr.items.len == MAX_ACTIVATION_ALTERNATIVES) {
+                    self.diagnose(.sjon, self.locate(ref.reader, ref.idx), "", "activation request '{s}': '{s}' is already named by {d} requests with other conditions — a pass takes at most {d} alternatives", .{ name, pass, MAX_ACTIVATION_ALTERNATIVES, MAX_ACTIVATION_ALTERNATIVES });
+                    return error.ValidationError;
+                }
+                try gop.value_ptr.append(self.gpa, index);
+            }
+        }
+    }
+
+    /// Whether one of `chain`'s requests reads the same condition as the form
+    /// `ref`, so `ref` adds no alternative.
+    fn repeatsARequest(self: *const Emitter, chain: []const u32, ref: FormRef) Error!bool {
+        for (chain) |index| {
+            if (try self.sameCondition(self.tables.activation_order.items[index].ref, ref)) return true;
+        }
+        return false;
+    }
+
+    /// The `n`-th comparison key of a guard form, in authored order: the order
+    /// the wire spells them.
+    fn nthComparison(form: FormRef, n: usize) ?struct { op: []const u8, value: NodeIndex } {
+        var seen: usize = 0;
+        for (form.reader.children(form.idx)) |c| {
+            if (form.reader.tree.tagOf(c) != .kvpair) continue;
+            const kv = form.reader.tree.kvpairHeader(c);
+            if (comparisonOfKey(kv.key) == null) continue;
+            if (seen == n) return .{ .op = kv.key, .value = kv.value };
+            seen += 1;
+        }
+        return null;
+    }
+
+    /// Whether two guard forms read the same control through the same
+    /// comparisons, in the same order — two such guards are the same bytes. A
+    /// comparand that does not evaluate makes the two different: the one that is
+    /// emitted is refused there, on its own span.
+    fn sameCondition(self: *const Emitter, a: FormRef, b: FormRef) Error!bool {
+        const when_a = a.reader.symbol(a.idx, "when") orelse return false;
+        const when_b = b.reader.symbol(b.idx, "when") orelse return false;
+        if (!std.mem.eql(u8, when_a, when_b)) return false;
+        var n: usize = 0;
+        while (nthComparison(a, n)) |ca| : (n += 1) {
+            const cb = nthComparison(b, n) orelse return false;
+            if (!std.mem.eql(u8, ca.op, cb.op)) return false;
+            const va = (try self.comparand(a, ca.value)) orelse return false;
+            const vb = (try self.comparand(b, cb.value)) orelse return false;
+            if (va != vb) return false;
+        }
+        return nthComparison(b, n) == null;
+    }
+
+    /// One comparand as the wire carries it; null when it does not evaluate to a
+    /// finite f32. Out of memory unwinds as itself.
+    fn comparand(self: *const Emitter, form: FormRef, node: NodeIndex) Error!?f32 {
+        const n = values.evalNodeF64(self.gpa, form.reader.tree, self.schema, &self.env, node) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => return null,
+        };
+        const f: f32 = @floatCast(n);
+        return if (std.math.isFinite(f)) f else null;
+    }
+
+    /// The request `activation_chains` indexes.
+    fn activation(self: *const Emitter, index: u32) Activation {
+        return self.tables.activation_order.items[index];
+    }
+
+    /// Judge every activation request once every pass is defined and before the
+    /// first frame is written (`run`, ahead of the frame phase).
+    ///
+    /// Each request is read against the work description of the document as
+    /// written: what every step reads, writes and defines (`skip.zig`). A
+    /// request is REFUSED — with the producer, the consumer, the resource and
+    /// where each stands — when a frame that skips its passes would leave a
+    /// reader without a producer, or when it names a pass no frame performs
+    /// outside `:init`. A request the description cannot decide about is KEPT:
+    /// its passes stay unconditional, the warning says what was not stated, and
+    /// the frame program reports the request as not applied.
+    fn checkActivationSafety(self: *Emitter) Error!void {
+        if (self.tables.activation_order.items.len == 0) return;
+        var program: frame_program.Table = try frame_program.build(self.gpa, self);
+        defer program.deinit();
+        program.work = try work.build(self.gpa, self, &program);
+        var arena = std.heap.ArenaAllocator.init(self.gpa);
+        defer arena.deinit();
+        const a = arena.allocator();
+
+        // One row per request, in `program.activations` order.
+        var requests: std.ArrayList(work.skip.Request) = .empty;
+        var refused = false;
+        for (self.tables.activation_order.items, program.activations) |request, row| {
+            refused = (try self.checkActivationWork(&program.work, request.ref)) or refused;
+            const steps = try a.alloc([]const u8, row.perform.len);
+            for (row.perform, steps) |step, *id| id.* = step.id;
+            try requests.append(a, .{ .name = request.name, .steps = steps, .condition = .{ .control = row.control, .when = row.when } });
+        }
+        const judged = try work.skip.judge(a, &program, &program.work, requests.items);
+        // Unsafe with every other step running as written: refused, whatever
+        // the other requests would have made of it.
+        for (judged, self.tables.activation_order.items) |j, request| {
+            if (j.alone != .unsafe) continue;
+            refused = true;
+            try self.reportHazards(a, request.ref, j.report.hazards, false);
+        }
+        if (refused) return error.ValidationError;
+        // The rest that was not applied is kept: a question the description
+        // cannot answer, or a producer another request makes conditional.
+        for (judged, self.tables.activation_order.items, 0..) |j, request, index| {
+            if (j.applied) continue;
+            try self.reportHazards(a, request.ref, j.report.hazards, true);
+            try self.unrequest(@intCast(index));
+        }
+    }
+
+    /// Whether a request names a pass no frame performs outside `:init`: work a
+    /// request cannot reach, because one-time work is unconditional. Reports it
+    /// on the pass's own `:perform` element.
+    fn checkActivationWork(self: *Emitter, described: *const work.Table, ref: FormRef) Error!bool {
+        const passes = ref.reader.vectorNodes(ref.idx, "perform") orelse return false;
+        const name = ref.reader.symbol(ref.idx, "name") orelse "";
+        var refused = false;
+        for (passes) |elem| {
+            const pass = ref.reader.elemSymbol(elem) orelse continue;
+            var performed = false;
+            for (described.authored) |o| {
+                if (o.list != .init and std.mem.eql(u8, o.id, pass)) performed = true;
+            }
+            if (performed) continue;
+            refused = true;
+            self.diagnose(.sjon, self.locate(ref.reader, elem), "", "activation request '{s}': ':perform' names '{s}', but no frame performs it outside ':init' — one-time work runs once per loaded payload and unconditionally, so a request cannot reach it", .{ name, pass });
+        }
+        return refused;
+    }
+
+    /// One request's hazards, each located at the request's own form: errors
+    /// for a refusal, warnings for a request being kept.
+    fn reportHazards(self: *Emitter, arena: Allocator, ref: FormRef, hazards: []const work.skip.Hazard, warn: bool) Error!void {
+        const name = ref.reader.symbol(ref.idx, "name") orelse "";
+        const where = self.locate(ref.reader, ref.idx);
+        for (hazards) |h| {
+            const why = try hazardText(arena, h);
+            if (warn) {
+                self.diagnoseWarn(.sjon, where, "", "activation request '{s}': kept unconditional, so '{s}' runs every frame — {s}", .{ name, h.producer.step, why });
+            } else if (h.kind == .unknown) {
+                // Reported with a refusal, and not itself one: the description
+                // says no more about this reader than that it may be one.
+                self.diagnose(.sjon, where, "", "activation request '{s}': whether a frame may skip '{s}' is not stated — {s}", .{ name, h.producer.step, why });
+            } else {
+                self.diagnose(.sjon, where, "", "activation request '{s}': skipping '{s}' is not safe — {s}", .{ name, h.producer.step, why });
+            }
+        }
+    }
+
+    /// Take request `index` out of every chain: the sites it named emit the
+    /// bare pass. An empty chain is removed, since the frame walk reads one.
+    fn unrequest(self: *Emitter, index: u32) Error!void {
+        var empty: std.ArrayList([]const u8) = .empty;
+        defer empty.deinit(self.gpa);
+        var chains = self.tables.activation_chains.iterator();
+        while (chains.next()) |entry| {
+            const chain = entry.value_ptr;
+            var n: usize = 0;
+            for (chain.items) |i| {
+                if (i == index) _ = chain.orderedRemove(n) else n += 1;
+            }
+            if (chain.items.len == 0) try empty.append(self.gpa, entry.key_ptr.*);
+        }
+        for (empty.items) |key| {
+            if (self.tables.activation_chains.fetchRemove(key)) |kv| {
+                var list = kv.value;
+                list.deinit(self.gpa);
             }
         }
     }
@@ -9071,7 +9472,7 @@ pub const Emitter = struct {
     /// Null is the conservative SKIP every existing attachment check already
     /// takes for an unresolvable/canvas name; no caller silently treats it as
     /// the base texture.
-    fn attachmentInfo(self: *const Emitter, name: []const u8) ?AttachmentInfo {
+    pub fn attachmentInfo(self: *const Emitter, name: []const u8) ?AttachmentInfo {
         if (name.len == 0) return null;
         if (std.mem.eql(u8, name, "context-current-texture")) return null;
         if (self.tables.textures.get(name)) |tid| {
@@ -10177,17 +10578,17 @@ pub const Emitter = struct {
     // have no budget, no cap check and no diagnostic — the exact state four id
     // spaces were in before r3-03, silently, for two releases.
     comptime {
-        for (@typeInfo(Tables).@"struct".fields) |f| {
-            if (f.type != IdTable(u16)) continue;
-            if (!@hasField(limits.IdSpace, f.name)) @compileError(
-                "Emitter.Tables." ++ f.name ++ " is an id registry with no `IdSpace` in " ++
+        for (@typeInfo(Tables).@"struct".field_names, @typeInfo(Tables).@"struct".field_types) |field_name, field_type| {
+            if (field_type != IdTable(u16)) continue;
+            if (!@hasField(limits.IdSpace, field_name)) @compileError(
+                "Emitter.Tables." ++ field_name ++ " is an id registry with no `IdSpace` in " ++
                     "bytecode/resource_limits.zig — declare its budget there, so the walk " ++
                     "refuses an over-cap document at its source line instead of at render",
             );
         }
-        for (@typeInfo(limits.IdSpace).@"enum".fields) |f| {
-            if (!@hasField(Tables, f.name)) @compileError(
-                "resource_limits.IdSpace." ++ f.name ++ " names no `Tables` registry — " ++
+        for (@typeInfo(limits.IdSpace).@"enum".field_names) |field_name| {
+            if (!@hasField(Tables, field_name)) @compileError(
+                "resource_limits.IdSpace." ++ field_name ++ " names no `Tables` registry — " ++
                     "either the emitter lost a table or the id space is not the compiler's to cap",
             );
         }
@@ -10919,13 +11320,13 @@ pub const Emitter = struct {
             try desc.append(self.gpa, @intCast(cfs.len));
             for (cfs) |c| {
                 const sym = try self.descListSymbol(r, c);
-                try desc.append(self.gpa, @intFromEnum(values.mapTextureFormat(sym)));
+                try desc.append(self.gpa, @backingInt(values.mapTextureFormat(sym)));
             }
         } else try desc.append(self.gpa, 0);
 
         // depthStencilFormat (u8, 0xFF = none).
         if (r.symbol(form, "depth-stencil-format")) |ds| {
-            try desc.append(self.gpa, @intFromEnum(values.mapTextureFormat(ds)));
+            try desc.append(self.gpa, @backingInt(values.mapTextureFormat(ds)));
         } else try desc.append(self.gpa, 0xFF);
 
         // sampleCount (u8, default 1).
@@ -10961,7 +11362,7 @@ pub const Emitter = struct {
         // `:first-vertex` nor `:base-vertex`. Now the recorded draw is the same
         // form, with the same keys, that the pass issues.
         const draw = r.child(form, "draw-indexed") orelse r.child(form, "draw") orelse {
-            if (builtin.mode == .Debug or builtin.mode == .ReleaseSafe) {
+            if (builtin.mode.runtimeSafety()) {
                 std.debug.panic("schema invariant broken: `render-bundle-command` does not floor its head-set at 1", .{});
             }
             self.diagnose(.sjon, self.locate(r, form), "", "internal: render-bundle '{s}' has no (draw …) / (draw-indexed …) child after validation", .{name});
@@ -12037,12 +12438,23 @@ pub const Emitter = struct {
         image: ?[]const u8,
     ) Error!void {
         const src = ctx.source_files.get(source) orelse return;
-        if (!try self.onceInitFileUnreadable(src.path)) return;
+        const read_err = (try self.onceInitFileReadError(src.path)) orelse return;
         const loc = self.locate(src.reader, src.node);
+        var display_buf: [file_resolver.MAX_PATH]u8 = undefined;
+        const requested = file_resolver.displayPath(src.path, &display_buf);
+        // A lazy `(data … :file …)` is first tried HERE, so this probe is the
+        // attempt a record must name — and its reason is this read's own.
+        if (file_resolver.UnresolvedReason.fromReadError(read_err)) |reason| {
+            if (self.unresolved) |list| {
+                const line = if (loc) |l| l.line else 0;
+                const col = if (loc) |l| l.col else 0;
+                list.add(self.gpa, .data, src.path, reason, line, col, if (loc) |l| l.file else "") catch return error.OutOfMemory;
+            }
+        }
         if (image) |image_name| {
-            self.diagnoseCode("once_unresolved_asset", .sjon, loc, "", "one-time upload '{s}': :image '{s}' (data '{s}') is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, image_name, source, src.owner, src.path });
+            self.diagnoseRequested("once_unresolved_asset", requested, .sjon, loc, "", "one-time upload '{s}': :image '{s}' (data '{s}') is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, image_name, source, src.owner, src.path });
         } else {
-            self.diagnoseCode("once_unresolved_asset", .sjon, loc, "", "one-time upload '{s}': :{s} '{s}' is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, key, source, src.owner, src.path });
+            self.diagnoseRequested("once_unresolved_asset", requested, .sjon, loc, "", "one-time upload '{s}': :{s} '{s}' is a ({s} …) source naming file '{s}', which the compiler could not read — a one-time step needs its bytes before recurring work starts", .{ queue, key, source, src.owner, src.path });
         }
         return error.ValidationError;
     }
@@ -12088,25 +12500,29 @@ pub const Emitter = struct {
     /// A one-time upload's file must be readable now, not when the data phase
     /// reaches it: reading here lets the refusal name the queue. The probe
     /// records no dependency and fills no `needs` list (the data phase's own
-    /// read is the one that owns those); it only answers yes/no.
-    fn onceInitFileUnreadable(self: *const Emitter, path: []const u8) Error!bool {
+    /// read is the one that owns those). It answers with the error the read
+    /// returned — null when the file is readable — so a caller that records
+    /// the attempt does it from this one read, not a second.
+    fn onceInitFileReadError(self: *const Emitter, path: []const u8) Error!?file_resolver.ReadError {
         for (self.unreadable_files.items) |failed| {
-            if (std.mem.eql(u8, failed, path)) return true;
+            // An error VALUE handed back as data, not this function failing.
+            if (std.mem.eql(u8, failed.path, path)) return @as(?file_resolver.ReadError, failed.err);
         }
         const read = if (self.resolver) |res|
             res.read(self.gpa, path, MAX_DATA_FILE_BYTES)
         else blk: {
-            const base = self.base_dir orelse return true;
-            const io = self.io orelse return true;
+            // No filesystem to read through is the host declining the bytes.
+            const base = self.base_dir orelse return @as(?file_resolver.ReadError, error.ReadFailed);
+            const io = self.io orelse return @as(?file_resolver.ReadError, error.ReadFailed);
             var fs = file_resolver.FilesystemResolver{ .base_dir = base, .io = io };
             break :blk fs.resolver().read(self.gpa, path, MAX_DATA_FILE_BYTES);
         };
         const bytes = read catch |e| {
             if (e == error.OutOfMemory) return error.OutOfMemory;
-            return true;
+            return @as(?file_resolver.ReadError, e);
         };
         self.gpa.free(bytes);
-        return false;
+        return null;
     }
 
     /// The authored guard key a group carries: `:on` for a select's lowered
@@ -12356,6 +12772,23 @@ pub const Emitter = struct {
     /// overcount is deliberate and simple (§8.3): the cap guards the command
     /// buffer's shape, and no real document has met it — worst-path accounting
     /// is the plan's named "only when a real document hits it" change.
+    ///
+    /// An activation request wraps a pass where each frame site names it, as the
+    /// guard of a one-step list — the bytes the same site wrapped by hand in a
+    /// `(step-group :when … :perform [pass])` emits:
+    ///
+    /// ```text
+    /// :for each request naming the pass, in document order   (alternatives)
+    ///   exec_if slot, cmp, const, skip→ARM_END               (as any guard)
+    ///   exec_pass
+    ///   [unless last] exec_skip skip→CHAIN_END               (it ran: skip the rest)
+    /// ARM_END:  the next alternative, or, after the last, CHAIN_END
+    /// ```
+    ///
+    /// so a frame runs the pass at most once per reference site, on the first
+    /// request that holds, and not at all when none does. A request the safety
+    /// check left unconditional is not in the pass's chain, and the site emits
+    /// the bare `exec_pass`.
     fn emitFrameSteps(self: *Emitter, r: *const Reader, form: NodeIndex, key: []const u8) Error!void {
         const steps = r.vectorNodes(form, key) orelse return;
         const em = self.builder.getEmitter();
@@ -12373,15 +12806,54 @@ pub const Emitter = struct {
             /// The guard this frame's list sits inside, null on the root, on
             /// unguarded groups, and once the tail below has run.
             guard: ?Guard = null,
+            /// The activation chain this frame is one alternative of: the
+            /// requests naming the pass, and which of them this is. Such a
+            /// frame holds exactly one step — the pass — and stands where the
+            /// frame that named the pass paused. Not a group: no depth, no cycle.
+            activation: ?struct { chain: []const u32, at: usize } = null,
         };
         var stack: std.ArrayList(Frame) = .empty;
         defer stack.deinit(self.gpa);
         try stack.append(self.gpa, .{ .reader = r, .steps = steps });
+        std.debug.assert(self.activation_skips.items.len == 0); // pre: no chain is open
 
         var emitted: usize = 0;
-        for (0..MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2) |_| {
+        // Twice the step cap: an alternative of an activation chain costs its
+        // step's iteration and the one that moves the chain on.
+        for (0..2 * MAX_FRAME_STEPS + 2 * MAX_EXPANSION_DEPTH + 2) |_| {
             const top = &stack.items[stack.items.len - 1];
             if (top.at == top.steps.len) {
+                // An alternative of an activation chain. Having run the pass it
+                // skips the rest; its guard fails onto the next request, which
+                // takes over this frame; the last patches the whole chain shut.
+                if (top.activation) |act| {
+                    if (act.at + 1 < act.chain.len) {
+                        const skip_pos = em.emitExecSkip(self.gpa) catch return error.OutOfMemory;
+                        try self.activation_skips.append(self.gpa, skip_pos);
+                        try self.patchGuardSkips(top.guard.?, skip_pos + 2);
+                        const next = self.activation(act.chain[act.at + 1]);
+                        stack.items[stack.items.len - 1] = .{
+                            .reader = top.reader,
+                            .steps = top.steps,
+                            .guard = try self.emitGuard(next.ref, next.name, .activation),
+                            .activation = .{ .chain = act.chain, .at = act.at + 1 },
+                        };
+                        continue;
+                    }
+                    const chain_end = em.len();
+                    try self.patchGuardSkips(top.guard.?, chain_end);
+                    for (self.activation_skips.items) |skip_pos| {
+                        // Each skip spans the alternatives after it: at most
+                        // fifteen guards and passes, far inside 16 bits.
+                        const dist = chain_end - (skip_pos + 2); // skip counts from the instruction's end
+                        std.debug.assert(dist <= std.math.maxInt(u16));
+                        em.patchSkip(skip_pos, @intCast(dist));
+                    }
+                    self.activation_skips.clearRetainingCapacity();
+                    _ = stack.pop();
+                    if (stack.items.len == 0) return;
+                    continue;
+                }
                 // The list is exhausted. A plain frame pops; a guarded one
                 // runs its tail first — patch what was promised when the
                 // guard was emitted, then either pop (no `:else`) or swap
@@ -12399,7 +12871,7 @@ pub const Emitter = struct {
                     // is its skip_lo byte, so the instruction ends at +2): a
                     // failed guard runs the :else steps, and landing on the
                     // exec_skip itself would skip over them too.
-                    try self.patchGuardSkips(top.reader, guard, skip_pos + 2);
+                    try self.patchGuardSkips(guard, skip_pos + 2);
                     // The arm that just ended owns `exec_skip`; the else list
                     // inherits the frame with a tail of its own.
                     stack.items[stack.items.len - 1] = .{
@@ -12408,8 +12880,9 @@ pub const Emitter = struct {
                         .group_name = top.group_name,
                         .authored = top.authored,
                         .guard = .{
-                            .group = guard.group,
+                            .form = guard.form,
                             .name = guard.name,
+                            .subject = guard.subject,
                             .if_pos = guard.if_pos,
                             .if_count = 0, // the exec_ifs are patched already
                             .skip_pos = skip_pos,
@@ -12418,13 +12891,13 @@ pub const Emitter = struct {
                     };
                     continue;
                 }
-                try self.patchGuardSkips(top.reader, guard, arm_end);
+                try self.patchGuardSkips(guard, arm_end);
                 if (guard.skip_pos) |skip_pos| {
                     const after_else = em.len();
                     const dist = after_else - (skip_pos + 2); // skip counts from the instruction's end
                     if (dist > std.math.maxInt(u16)) {
                         var nbuf: [96]u8 = undefined;
-                        self.diagnose(.sjon, self.locate(top.reader, guard.group), "", "step group '{s}': its :else arm is {d} bytes long, but a guard's skip distance is 16 bits — an arm longer than 65,535 bytes cannot be skipped over", .{ self.authorGroupName(guard.name, &nbuf), dist });
+                        self.diagnose(.sjon, self.locate(top.reader, guard.form.idx), "", "{s} '{s}': its :else arm is {d} bytes long, but a guard's skip distance is 16 bits — an arm longer than 65,535 bytes cannot be skipped over", .{ guard.subject.noun(), self.authorGroupName(guard.name, &nbuf), dist });
                         return error.ValidationError;
                     }
                     em.patchSkip(skip_pos, @intCast(dist));
@@ -12453,6 +12926,26 @@ pub const Emitter = struct {
             self.frame_arm = in_arm;
 
             if (self.tables.passes.get(sname)) |pid| {
+                // A request the safety check applied names this pass: the site
+                // becomes the chain's first alternative, a one-step list that
+                // is this very reference. `:before` names queues only, so the
+                // lookup is made for `:perform` alone — and an alternative's
+                // own frame is already inside its chain, so it emits the pass.
+                if (top.activation == null and std.mem.eql(u8, key, "perform")) {
+                    if (self.tables.activation_chains.getPtr(sname)) |chain| {
+                        std.debug.assert(chain.items.len > 0); // pre: an emptied chain is removed
+                        const first = self.activation(chain.items[0]);
+                        const site = top.steps[top.at - 1 .. top.at];
+                        const guard = try self.emitGuard(first.ref, first.name, .activation);
+                        try stack.append(self.gpa, .{
+                            .reader = sr,
+                            .steps = site,
+                            .guard = guard,
+                            .activation = .{ .chain = chain.items, .at = 0 },
+                        });
+                        continue;
+                    }
+                }
                 em.execPass(self.gpa, pid) catch return error.OutOfMemory;
                 emitted += 1;
                 try self.notePassPoolUse(sname, in_arm, sr, node);
@@ -12514,7 +13007,7 @@ pub const Emitter = struct {
                     .authored = group.authored,
                 };
                 if (group.ref.reader.symbol(group.ref.idx, "when") != null) {
-                    frame.guard = try self.emitGuard(group.ref, sname);
+                    frame.guard = try self.emitGuard(group.ref, sname, .step_group);
                 }
                 try stack.append(self.gpa, frame);
             }
@@ -12531,13 +13024,29 @@ pub const Emitter = struct {
         }
     }
 
+    /// What a guard wraps: a `(step-group …)` the author wrote, or an
+    /// `(activate …)` a host sent. Only the wording of a refusal differs.
+    const GuardSubject = enum {
+        step_group,
+        activation,
+
+        /// How a refusal names it.
+        fn noun(self: GuardSubject) []const u8 {
+            return switch (self) {
+                .step_group => "step group",
+                .activation => "activation request",
+            };
+        }
+    };
+
     /// One guarded group's in-flight state: what `emitFrameSteps` owes the
     /// guard between pushing the group's frame and the frame exhausting.
     const Guard = struct {
-        /// The step-group form (in the owning frame's reader) — the squiggle
-        /// for the arm-size refusals.
-        group: NodeIndex,
+        /// The guarded form and the tree it lives in — the squiggle for the
+        /// arm-size refusals: a step-group's, or an activation request's.
+        form: FormRef,
         name: []const u8,
+        subject: GuardSubject = .step_group,
         /// The `skip_lo` positions of this guard's `exec_if`s (at most one
         /// per comparison key, and the schema allows each key once), all
         /// patched to the same `ARM_END`.
@@ -12767,8 +13276,12 @@ pub const Emitter = struct {
     /// Emit a guarded group's `exec_if`s (placeholders) and read its `:else`
     /// list, returning the tail state the worklist carries until the arm
     /// exhausts. Called where the group is named, BEFORE its `:perform` steps
-    /// — that ordering is what makes the skip distances forward-only.
-    fn emitGuard(self: *Emitter, group: FormRef, name: []const u8) Error!Guard {
+    /// — that ordering is what makes the skip distances forward-only. An
+    /// activation request's form is read the same way (`subject`): its `:when`
+    /// and comparison keys are a guard, which is why a requested pass is emitted
+    /// exactly as a hand-written guarded group.
+    fn emitGuard(self: *Emitter, group: FormRef, name: []const u8, subject: GuardSubject) Error!Guard {
+        const noun = subject.noun();
         const r = group.reader;
         std.debug.assert(r.symbol(group.idx, "when") != null); // pre: the caller checked
         // Continuations render as their select + case in every refusal below
@@ -12782,7 +13295,7 @@ pub const Emitter = struct {
         // spelling (`step-group` declares no `:init`); this covers a lowered
         // group a hook might emit.
         if (r.authorNode(group.idx, "init") != null) {
-            self.diagnose(.sjon, self.locate(r, group.idx), "", "step group '{s}': ':init' is one-shot and unconditional, so it cannot sit inside a guarded arm — move it to the (frame …) that performs this group", .{shown});
+            self.diagnose(.sjon, self.locate(r, group.idx), "", "{s} '{s}': ':init' is one-shot and unconditional, so it cannot sit inside a guarded arm — move it to the (frame …) that performs this group", .{ noun, shown });
             return error.ValidationError;
         }
 
@@ -12796,11 +13309,11 @@ pub const Emitter = struct {
             // The schema's union refuses the authored spelling; this is the
             // lowered-tree defense (a hook naming a control that does not
             // exist must never quietly read slot 0, which is `time`).
-            self.diagnose(.sjon, self.locate(r, group.idx), "", "step group '{s}': ':when' names '{s}', but no (control …) declares it and it is not `time`", .{ shown, when_name });
+            self.diagnose(.sjon, self.locate(r, group.idx), "", "{s} '{s}': ':when' names '{s}', but no (control …) declares it and it is not `time`", .{ noun, shown, when_name });
             return error.ValidationError;
         };
 
-        var guard = Guard{ .group = group.idx, .name = name };
+        var guard = Guard{ .form = group, .name = name, .subject = subject };
         // One exec_if per comparison key, in the order the author wrote them:
         // the children of a form are kvpairs and positional sub-forms in
         // document order, and a comparison key is a kvpair.
@@ -12813,7 +13326,7 @@ pub const Emitter = struct {
                 // Each key may appear once (a form's kvpairs are a map), so
                 // this is reachable only from a hand-built lowered tree —
                 // refuse rather than write past the six slots.
-                self.diagnose(.sjon, self.locate(r, group.idx), "", "step group '{s}': a guard carries at most the six comparison keys", .{shown});
+                self.diagnose(.sjon, self.locate(r, group.idx), "", "{s} '{s}': a guard carries at most the six comparison keys", .{ noun, shown });
                 return error.ValidationError;
             }
             // A guard comparison is an EVALUATED slot (literal, define ref or
@@ -12845,15 +13358,16 @@ pub const Emitter = struct {
     }
 
     /// Patch a guard's `exec_if`s to `arm_end`, refusing an arm whose distance
-    /// does not fit the wire's 16 bits (§7.1's located compile error).
-    fn patchGuardSkips(self: *Emitter, r: *const Reader, guard: Guard, arm_end: usize) Error!void {
+    /// does not fit the wire's 16 bits (§7.1's located compile error). The
+    /// squiggle is the guarded form's own, from the tree it was read in.
+    fn patchGuardSkips(self: *Emitter, guard: Guard, arm_end: usize) Error!void {
         const em = self.builder.getEmitter();
         var i: usize = 0;
         while (i < guard.if_count) : (i += 1) {
             const dist = arm_end - (guard.if_pos[i] + 2); // skip counts from the instruction's end
             if (dist > std.math.maxInt(u16)) {
                 var nbuf: [96]u8 = undefined;
-                self.diagnose(.sjon, self.locate(r, guard.group), "", "step group '{s}': its guarded arm is {d} bytes long, but a guard's skip distance is 16 bits — an arm longer than 65,535 bytes cannot be skipped over", .{ self.authorGroupName(guard.name, &nbuf), dist });
+                self.diagnose(.sjon, self.locate(guard.form.reader, guard.form.idx), "", "{s} '{s}': its guarded arm is {d} bytes long, but a guard's skip distance is 16 bits — an arm longer than 65,535 bytes cannot be skipped over", .{ guard.subject.noun(), self.authorGroupName(guard.name, &nbuf), dist });
                 return error.ValidationError;
             }
             em.patchSkip(guard.if_pos[i], @intCast(dist));
@@ -13150,8 +13664,8 @@ pub const Emitter = struct {
                     return self.refuseSubresourceCopy(r, ctt, src_form, dst_form, src_name, dst_name, copy, .{
                         .code = .invalid_aspect,
                         .field = .aspect,
-                        .actual = @intFromEnum(copy.source.aspect),
-                        .limit = @intFromEnum(texture_layout.Aspect.all),
+                        .actual = @backingInt(copy.source.aspect),
+                        .limit = @backingInt(texture_layout.Aspect.all),
                     });
                 }
                 try self.checkCanvasSourceSampleCount(r, src_name, dst_form, dst_name, dst_meta.?);
@@ -13262,8 +13776,8 @@ pub const Emitter = struct {
             return self.refuseSubresourceEndpoint(r, form, name, .{
                 .code = .invalid_aspect,
                 .field = .aspect,
-                .actual = @intFromEnum(endpoint.aspect),
-                .limit = @intFromEnum(texture_layout.Aspect.all),
+                .actual = @backingInt(endpoint.aspect),
+                .limit = @backingInt(texture_layout.Aspect.all),
             });
         }
         const dynamic = meta.dynamic orelse return;
@@ -13292,8 +13806,8 @@ pub const Emitter = struct {
                 return self.refuseSubresourceEndpoint(r, form, name, .{
                     .code = .invalid_format,
                     .field = .format,
-                    .actual = @intFromEnum(meta.format),
-                    .limit = @intFromEnum(other_meta.format),
+                    .actual = @backingInt(meta.format),
+                    .limit = @backingInt(other_meta.format),
                 });
             }
         }
@@ -13342,8 +13856,8 @@ pub const Emitter = struct {
             return self.refuseSubresourceCopy(r, ctt, src_form, dst_form, src_name, dst_name, copy, .{
                 .code = .invalid_format,
                 .field = .format,
-                .actual = @intFromEnum(src.format),
-                .limit = @intFromEnum(dst.format),
+                .actual = @backingInt(src.format),
+                .limit = @backingInt(dst.format),
             });
         }
     }
@@ -14116,6 +14630,7 @@ pub const Emitter = struct {
             // An omitted instance sets nothing at its slot: the pipeline reaches
             // no group index that high, so there is no layout to bind against.
             const g = (try self.boundGroup(r, form, gname, pass_pid)) orelse continue;
+            if (self.record_work) try self.notePassGroup(form, r, slot, gname, g);
             const off = try self.poolOffset(r, offsets, slot_usize);
             if (g.size > 1) {
                 try self.checkPoolOffsetFits(r, offsets, slot_usize, "bind-groups-pool-offsets", gname, off, g.size);
@@ -14127,6 +14642,85 @@ pub const Emitter = struct {
     }
 
     const BoundGroup = struct { base: u16, size: u8 };
+
+    /// Record one bind-group instance's final entry list for the work
+    /// description. `pool_idx` is not a parameter on purpose: an entry names
+    /// its POOL, and which member a submission binds is run-time state.
+    fn noteGroupEntries(self: *Emitter, r: *const Reader, name: []const u8, group_index: u8, base: u16, group_entries: []const GroupEntry) Error!void {
+        std.debug.assert(self.record_work); // pre: the caller asked
+        std.debug.assert(group_entries.len <= 255); // pre: the cap above held
+        const entries = self.gpa.alloc(work.BoundEntry, group_entries.len) catch return error.OutOfMemory;
+        errdefer self.gpa.free(entries);
+        for (group_entries, entries) |e, *out| {
+            const kind: @TypeOf(out.kind) = switch (e) {
+                .auto => .buffer,
+                .authored => |node| if (r.symbol(node, "buffer") != null)
+                    .buffer
+                else if (r.symbol(node, "texture") != null)
+                    .texture
+                else if (r.symbol(node, "texture-view") != null)
+                    .texture_view
+                else
+                    .sampler,
+            };
+            const resource = switch (e) {
+                .auto => |a| a.buffer_name,
+                .authored => |node| r.symbol(node, switch (kind) {
+                    .buffer => "buffer",
+                    .texture => "texture",
+                    .texture_view => "texture-view",
+                    .sampler => "sampler",
+                }) orelse "",
+            };
+            out.* = .{
+                .binding = try self.groupEntryBinding(r, e),
+                .kind = kind,
+                .resource = resource,
+                .inferred = e == .auto,
+            };
+        }
+        std.debug.assert(entries.len == group_entries.len); // post: one row per entry
+        self.work_log.groups.append(self.gpa, .{ .name = name, .group_index = group_index, .base = base, .entries = entries }) catch return error.OutOfMemory;
+    }
+
+    /// Record one `set_bind_group` for the work description: which named
+    /// group the pass or bundle `form` sets at `slot`, and which instance.
+    fn notePassGroup(self: *Emitter, form: NodeIndex, r: *const Reader, slot: u8, gname: []const u8, g: BoundGroup) Error!void {
+        std.debug.assert(self.record_work); // pre: the caller asked
+        const owner = r.symbol(form, "name") orelse return; // a lowered form with no name is no step
+        try self.work_log.pass_groups.append(self.gpa, .{ .owner = owner, .slot = slot, .group = gname, .base = g.base, .members = g.size });
+    }
+
+    // ---- what the work description reads (work.zig) -----------------------
+
+    /// The id a declared `(buffer …)` reserved, at its pool's base.
+    pub fn bufferId(self: *const Emitter, name: []const u8) ?u16 {
+        return self.tables.buffers.get(name);
+    }
+
+    /// A declared buffer's byte size, as the emitter resolved it (`:size`, a
+    /// `:data` source's length, or a WASM data segment).
+    pub fn bufferSize(self: *const Emitter, name: []const u8) ?u32 {
+        const id = self.tables.buffers.get(name) orelse return null;
+        const meta = self.binds.buffer_meta.get(id) orelse return null;
+        return meta.size;
+    }
+
+    /// The byte length of a `(data …)`, for the queue writes the work
+    /// description reads. Null for a name the table does not know.
+    pub fn declaredDataBytes(self: *const Emitter, name: []const u8) ?u32 {
+        return self.tables.data_byte_len.get(name);
+    }
+
+    /// The id a declared `(texture …)` reserved, at its pool's base.
+    pub fn textureId(self: *const Emitter, name: []const u8) ?u16 {
+        return self.tables.textures.get(name);
+    }
+
+    /// The id a `(render-pipeline …)` or `(compute-pipeline …)` reserved.
+    pub fn pipelineId(self: *const Emitter, name: []const u8) ?u16 {
+        return self.tables.pipelines.get(name);
+    }
 
     /// Resolve a name in a `:bind-groups` list to the wire group it sets under
     /// `pass_pid`: an authored group (one registry entry, whatever the

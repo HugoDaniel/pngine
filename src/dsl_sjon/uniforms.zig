@@ -177,7 +177,7 @@ pub fn shapeHashOf(fields: []const FlattenedField) u64 {
         h.update(&[_]u8{0}); // path terminator (paths never contain NUL)
         h.update(std.mem.asBytes(&f.offset));
         h.update(std.mem.asBytes(&f.size));
-        const ut: u8 = @intFromEnum(f.uniform_type);
+        const ut: u8 = @backingInt(f.uniform_type);
         h.update(std.mem.asBytes(&ut));
         h.update(std.mem.asBytes(&f.elem_count));
     }

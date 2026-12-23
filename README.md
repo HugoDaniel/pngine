@@ -24,7 +24,7 @@ runtime to hand it to WebGPU.
 
 ## Requirements
 
-- **CLI / build from source**: [Zig](https://ziglang.org/) 0.16
+- **CLI / build from source**: [Zig](https://ziglang.org/) 0.17.1 (e.g. via [zigup](https://github.com/mlugg/zigup))
 - **npm package**: Node.js 18+
 - **Browser runtime**: any browser with [WebGPU support](https://caniuse.com/webgpu)
 
@@ -34,11 +34,12 @@ runtime to hand it to WebGPU.
 npm install pngine
 ```
 
-Or build from source. `build.zig.zon` declares two path dependencies,
-`../wgslender` and `../SJON` (SJON 1.7.0 or newer), so clone all three side by side:
+Or build from source. Zig fetches the WGSLender revision pinned in
+`build.zig.zon`. Clone SJON and WAMR beside PNGine.
 
 ```bash
-git clone https://github.com/HugoDaniel/wgslender.git
+git clone https://github.com/bytecodealliance/wasm-micro-runtime.git
+git -C wasm-micro-runtime checkout f5324c182fae0a6eaa14aa23ec886f0ba40d40e1
 git clone --branch v1.7.1 https://github.com/HugoDaniel/SJON.git
 git clone https://github.com/HugoDaniel/pngine.git
 cd pngine
@@ -192,7 +193,7 @@ https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/llms.txt
 | `pngine <input>` | Compile to PNG with embedded bytecode + executor |
 | `pngine play <input.sjon\|input.png>` | Generate a self-contained offline HTML player (`-o` default `<input>.html`, `--duration` default `10`) |
 | `pngine compile <input>` | Compile to `.pngb` bytecode only |
-| `pngine validate <input>` | Check source: syntax, semantics, WGSL; `--target <surface>` (repeatable) checks whether a named surface can execute it |
+| `pngine validate <input>` | Check source: syntax, semantics, WGSL; `--target <surface>` (repeatable) checks whether a named surface can execute it; `--json` also states the document's controls, guards and frames (`frameProgram`) |
 | `pngine inspect <input>` | Inspect bytecode (`--deep` for runtime analysis) |
 | `pngine embed <png> <pngb>` | Embed bytecode into existing PNG |
 | `pngine extract <png>` | Extract bytecode from PNG |
@@ -215,6 +216,15 @@ https://raw.githubusercontent.com/HugoDaniel/pngine/main/docs/llms.txt
 | `--unpack` | With `--html`: skip the deflate pass — bigger, readable | Off |
 | `--no-executor` | Don't embed executor (smaller, needs shared runtime) | Off |
 | `--manifest <path>` | Write a JSON manifest of every input read, the options, compiler version and final PNG (`-` = stdout; default PNG path only) | Off |
+
+**A failed `--manifest` compile is still machine-readable.** The manifest is
+written only when the compile succeeds, so it always describes the artifact
+beside it. A failure prints one JSON object to stdout instead: `status:
+"failed"`, every input the attempt did `read`, and each `unresolved` path with
+a `code` and the `referrer` form that named it — what a watcher needs to learn
+which file to wait for. Exit codes are unchanged. The shape of both records is
+documented in
+[the SJON reference](docs/sjon-reference.md#a-file-the-compile-could-not-read).
 
 **Examples:**
 

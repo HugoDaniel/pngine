@@ -89,7 +89,10 @@ Notes:
 - `source` can be URL or byte data.
 - `wasmUrl`, selector strings, and `HTMLImageElement` sources are dev-only features.
 - Viewer keeps wasm-in-wasm runtime support enabled by default.
-- Viewer supports runtime interactivity via `draw(p, { time, frame, uniforms, buffers })`, `setUniform` /
+- Viewer supports runtime interactivity via `draw(p, { time, frame, uniforms, buffers })`, `captureFrame(p, opts)`
+  (draws at a fixed time with the same overrides, copies the canvas in the same worker task, and resolves
+  `{ width, height, format, alphaMode, data }` with tightly packed `width * height * 4` bytes, or rejects
+  with `PngineReadbackError`), `setUniform` /
   `setUniforms` (`{ redraw: false }` stores for the next draw instead of drawing now) and `getUniforms`,
   which describes every reflected field by name: its type as WGSL spells it (`vec4f`), the
   `(buffer :name …)` it lives in, its offset, size and array length.
@@ -244,6 +247,99 @@ Dev profile keeps the full feature set:
 ```js
 import { pngine, parsePayload } from 'pngine/dev';
 ```
+
+### Pass profiling: `setPassProfile` and `getPassProfile`
+
+The dev profile can report what a frame's passes cost, pass by pass. It is
+**opt-in and off by default**, and diagnostic only: no result is ever fed back
+into a control, a uniform or a quality decision (VGPU-18). The viewer, core and
+mini bundles carry none of it.
+
+```js
+import { pngine, draw, getStats, setPassProfile, getPassProfile } from 'pngine/dev';
+
+const p = await pngine('/assets/piece.png', { canvas });
+setPassProfile(p, {
+  mode: 'gpu', // 'summary' | 'cpu' | 'gpu' (the default)
+  onReport: (report) => console.log(report.sequence, report.rows),
+});
+await draw(p, { time: 12.5 });
+await getStats(p); // a FIFO barrier: every draw posted before it has executed
+setPassProfile(p, null); // stop; pending rows are flushed, not dropped
+const state = await getPassProfile(p); // mode, retained batches, counts — or null
+```
+
+`mode` is the collection level, so a collection-disabled run and a
+collection-enabled run can be compared: `'summary'` reports a submission's CPU
+totals and no rows, `'cpu'` adds one row per pass without GPU timestamps, and
+`'gpu'` adds a begin/end timestamp pair per pass where the device can write
+one. The other options bound the work: `maxInFlight` (query sets retained and
+in flight, default 4), `passesPerBatch` (begin/end pairs per query set,
+default 16), `expiryMs` (a batch not complete after this is `expired`, default
+1000) and `queueDelayWindow` (samples the queue-delay minimum is taken over,
+default 64). `setPassProfile` returns the instance; on a destroyed instance it
+returns the instance and posts nothing.
+
+**One report per submission.** A submission is one executed command buffer: a
+frame's command stream, or a load's init stream. The report is posted once,
+when every row in it is final — at once when no row waits on the GPU, otherwise
+when its timestamp batch completes. A late report still names its `sequence`,
+so reports of different sequences can arrive out of order. `report.frame`
+carries the frame's define-order `index`, the executor's `counter` and the
+`time` the frame was drawn at — the piece time a host joins its own timeline to;
+`report.cpu.encodeStart` and `submitEnd` say when, on the worker's
+`performance.now()` clock (its origin is the summary's `clockOrigin`).
+
+**One row per pass.** The stream names no pass, so a row is identified by
+position and by what it did:
+
+| Field | Meaning |
+| --- | --- |
+| `sequence` | The dispatcher's own 1-based count of command buffers executed (`getStats().gpu.executed`). A load's init stream is `1`, its first frame `2`. |
+| `generation` | The dispatcher's creation ordinal in its thread, from `1`. A reload or a device-loss recovery builds a new dispatcher, so a row names the stack that submitted it. |
+| `passIndex` | With the frame program read: the pass's 0-based ordinal among the frame's **declared** passes (`prepare` 0, `drawHats` 1, `picture` 2 for Clock's `:perform [prepare drawHats picture]`). It is stable across submissions, so a skipped pass keeps its number. Without a match: the pass's position among the submission's passes. |
+| `streamIndex` | The pass's position among the submission's begin-pass commands; `null` for a skipped pass. |
+| `kind`, `state` | `"render"` or `"compute"`; `"selected"` (encoded in this submission) or `"skipped"` — a declared frame step that emitted no commands in this submission. |
+| `cpuEncodeMs` | The pass's own encode span on the worker's clock, begin-pass to end-pass. `null` for a skipped pass. |
+| `cpuSubmitMs` | The submission's `queue.submit` call (finish included); the same on every row of one `sequence`. `null` when nothing was submitted. |
+| `work` | What the pass recorded off the stream: draws (indirect ones counted apart), dispatches, colour attachments, depth, resolve, and how many attachments were cleared or discarded. A zero-vertex indirect draw still reads `draws: 1, indirect: 1` over a cleared attachment. |
+| `gpu` | `{ status, begin, end, durationMs, reason }`, below. |
+
+`steps.status` on the report says how the stream was matched to the frame's
+declaration: `"matched"` (every begin-pass command equals the prediction for it
+in kind, colour attachments, draws and dispatches), `"mismatch"` (the stream
+opened something else: rows are positional and nothing is called skipped),
+`"unavailable"` (the frame program could not be read) or `"not-a-frame"`.
+
+**`gpu.status` is never a disguised zero.** `"measured"` carries numbers, and
+a real zero reads `begin === end !== 0`. Every other status carries `null`s and
+a `reason`: `"unsupported"` (the device lacks `timestamp-query`, or the
+implementation wrote no timestamp for this pass — a `0/0` pair), `"expired"`
+(the result could not be kept), `"device-lost"`, and `"not-requested"` (a
+skipped pass, the in-flight cap, or a pass whose `timestampWrites` the payload
+authors itself, which the collector never overwrites).
+
+**Queue delay is an estimate, and says so.** `queueDelay` is present only when
+the submission timed its first pass: the extra wait before its first pass began,
+beyond the fastest submission in the window. Both clocks are assumed to advance
+at one rate; their offset is not observable without a calibration the runtime
+does not perform, so it is not an absolute queue time. `method` restates this
+on every report that carries one.
+
+**Cost.** The collector is dev-only: under `EMBEDDED_ONLY` the dispatcher's
+seam compiles away, and `tests/npm/pass-profile.test.js` pins that the viewer,
+core and mini bundles carry none of it. `dev.mjs` grows by 18,343 B, which every
+`pngine play` page inherits (dev.mjs is the committed play runtime). CPU encode
+overhead, measured in Node on a silent device with a three-pass frame (7
+interleaved runs of 30,000 frames, medians): 1.76 µs per frame with collection
+disabled, +0.37 µs in `'summary'`, +1.28 µs in `'cpu'`, +3.08 µs in `'gpu'` —
+the last without the GPU-side cost of the timestamp writes. In real Chrome on
+Apple M4 Pro (Metal 3) over the 29-sample Clock window (5 interleaved sweeps of
+29 seeks per mode), main-thread `draw()`-to-barrier sweep time was 1.16 ms/frame
+with collection disabled and 1.12–1.13 ms/frame with `'summary'`/`'cpu'`/`'gpu'`
+enabled (the µs-level encode cost sits below the ~30 µs worker round-trip noise
+floor; async GPU report delay 2.1 ms median, 3.0 ms p95). Full numbers live in
+[`tests/fixtures/clock-production/pass-profile-evidence-v1.json`](https://github.com/HugoDaniel/pngine/blob/main/tests/fixtures/clock-production/pass-profile-evidence-v1.json).
 
 ## Core API
 

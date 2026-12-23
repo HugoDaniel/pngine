@@ -301,7 +301,7 @@ pub const ViewAttachmentParams = struct {
 /// bytes. `count` is bridged from the wire byte and bounded to 8 by the parser.
 pub const BeginRenderPassViewsParams = struct {
     count: u8 = 0,
-    attachments: [8]ViewAttachmentParams = [_]ViewAttachmentParams{.{}} ** 8,
+    attachments: [8]ViewAttachmentParams = @splat(.{}),
     depth_target: u16 = 0xFFFF,
 };
 pub const SetPipelineParams = struct { id: u16 };
@@ -375,7 +375,7 @@ pub const WriteTextureParams = struct {
             .rows_per_image = if (self.hasRowsPerImage()) self.rows_per_image else null,
             .origin = .{ .x = self.origin_x, .y = self.origin_y, .z = self.origin_z },
             .mip_level = self.mip_level,
-            .aspect = @enumFromInt(self.aspect),
+            .aspect = @fromBackingInt(@intCast(self.aspect)),
             .size = if (self.hasSize()) .{
                 .width = self.size_width,
                 .height = self.size_height,
@@ -426,7 +426,7 @@ pub const CopyTextureSubresourceParams = struct {
                     .y = self.source_origin_y,
                     .z = self.source_origin_z,
                 },
-                .aspect = @enumFromInt(self.source_aspect),
+                .aspect = @fromBackingInt(@intCast(self.source_aspect)),
             },
             .destination = .{
                 .texture_id = self.destination_id,
@@ -436,7 +436,7 @@ pub const CopyTextureSubresourceParams = struct {
                     .y = self.destination_origin_y,
                     .z = self.destination_origin_z,
                 },
-                .aspect = @enumFromInt(self.destination_aspect),
+                .aspect = @fromBackingInt(@intCast(self.destination_aspect)),
             },
             .size = if (self.hasSize()) .{
                 .width = self.size_width,

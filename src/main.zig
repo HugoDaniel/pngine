@@ -349,6 +349,12 @@ pub const dsl_sjon = struct {
     /// The compile-time uniform identity table (VGPU-05 Task 1). Public so
     /// CLI code can name `dsl_sjon.identity.Table`.
     pub const identity = mod.identity;
+    /// The compile-time frame-program table (the Clock production-fixture
+    /// plan, §1 item 4), public for the same reason.
+    pub const frame_program = mod.frame_program;
+    /// The work description built beside it (the Tide plan's step 1): what each
+    /// step reads, writes or defines.
+    pub const work = mod.work;
 };
 
 // DescriptorEncoder — the single canonical export. Sources the vendored

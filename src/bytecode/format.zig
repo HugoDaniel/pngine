@@ -772,7 +772,7 @@ fn bytecodeHasFrameProgramOps(bc: []const u8) bool {
     const wire_schema = @import("wire_schema.zig");
     var pc: u32 = 0;
     while (pc < bc.len) {
-        const op: @import("opcodes.zig").OpCode = @enumFromInt(bc[pc]);
+        const op: @import("opcodes.zig").OpCode = @fromBackingInt(@intCast(bc[pc]));
         pc += 1;
         switch (op) {
             .define_control, .write_controls, .exec_if, .exec_skip => return true,
@@ -1588,9 +1588,9 @@ fn buildLimitsFixture(gpa: Allocator, add_limits: bool) ![]u8 {
     try emitter.endFrame(gpa);
 
     if (add_limits) {
-        try builder.addDeviceLimit(gpa, @intCast(@intFromEnum(wg_x)), 512);
+        try builder.addDeviceLimit(gpa, @intCast(@backingInt(wg_x)), 512);
         // A value beyond u32 — proves the u64 channel end to end.
-        try builder.addDeviceLimit(gpa, @intCast(@intFromEnum(buf_sz)), 0x2_0000_0000);
+        try builder.addDeviceLimit(gpa, @intCast(@backingInt(buf_sz)), 0x2_0000_0000);
     }
 
     return builder.finalize(gpa);

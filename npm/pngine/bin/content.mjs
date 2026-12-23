@@ -3,6 +3,7 @@ import {
   lstatSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
 } from 'node:fs';
 import { join, sep } from 'node:path';
@@ -418,6 +419,24 @@ function main() {
   process.exit(report.status === 'ok' ? 0 : classification.exit);
 }
 
-if (process.argv[1] && process.argv[1] === fileURLToPath(import.meta.url)) {
+/**
+ * Is this the module node was asked to run? The two spellings are compared as
+ * the files they name. Node resolves a main module's symbolic links before
+ * `import.meta.url` is formed and leaves `process.argv[1]` as typed, so a
+ * package reached through one (`/var/…` on macOS, where the temporary
+ * directory lives) would otherwise run nothing at all, and exit 0.
+ */
+function invokedAsMain() {
+  if (!process.argv[1]) return false;
+  const typed = fileURLToPath(import.meta.url);
+  if (process.argv[1] === typed) return true;
+  try {
+    return realpathSync(process.argv[1]) === typed;
+  } catch {
+    return false;
+  }
+}
+
+if (invokedAsMain()) {
   main();
 }

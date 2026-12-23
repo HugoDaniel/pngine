@@ -144,7 +144,7 @@ pub const DescriptorEncoder = struct {
     // ========================================================================
 
     pub fn beginDescriptor(self: *Self, gpa: Allocator, desc_type: DescriptorType) !usize {
-        try self.writeByte(gpa, @intFromEnum(desc_type));
+        try self.writeByte(gpa, @backingInt(desc_type));
         const field_count_pos = self.buffer.items.len;
         try self.writeByte(gpa, 0); // Placeholder for field count
         return field_count_pos;
@@ -156,37 +156,37 @@ pub const DescriptorEncoder = struct {
 
     pub fn writeU32Field(self: *Self, gpa: Allocator, field_id: u8, value: u32) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.u32_val));
+        try self.writeByte(gpa, @backingInt(ValueType.u32_val));
         try self.writeU32(gpa, value);
     }
 
     pub fn writeU16Field(self: *Self, gpa: Allocator, field_id: u8, value: u16) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.u16_val));
+        try self.writeByte(gpa, @backingInt(ValueType.u16_val));
         try self.writeU16(gpa, value);
     }
 
     pub fn writeF32Field(self: *Self, gpa: Allocator, field_id: u8, value: f32) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.f32_val));
+        try self.writeByte(gpa, @backingInt(ValueType.f32_val));
         try self.writeF32(gpa, value);
     }
 
     pub fn writeBoolField(self: *Self, gpa: Allocator, field_id: u8, value: bool) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.bool_val));
+        try self.writeByte(gpa, @backingInt(ValueType.bool_val));
         try self.writeByte(gpa, if (value) 1 else 0);
     }
 
     pub fn writeEnumField(self: *Self, gpa: Allocator, field_id: u8, value: u8) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.enum_val));
+        try self.writeByte(gpa, @backingInt(ValueType.enum_val));
         try self.writeByte(gpa, value);
     }
 
     pub fn writeStringIdField(self: *Self, gpa: Allocator, field_id: u8, string_id: u16) !void {
         try self.writeByte(gpa, field_id);
-        try self.writeByte(gpa, @intFromEnum(ValueType.string_id));
+        try self.writeByte(gpa, @backingInt(ValueType.string_id));
         try self.writeU16(gpa, string_id);
     }
 
@@ -241,52 +241,52 @@ pub const DescriptorEncoder = struct {
             .explicit => |wh| {
                 assert(wh.width > 0);
                 assert(wh.height > 0);
-                try encoder.writeU32Field(gpa, @intFromEnum(TextureField.width), wh.width);
+                try encoder.writeU32Field(gpa, @backingInt(TextureField.width), wh.width);
                 field_count += 1;
-                try encoder.writeU32Field(gpa, @intFromEnum(TextureField.height), wh.height);
+                try encoder.writeU32Field(gpa, @backingInt(TextureField.height), wh.height);
                 field_count += 1;
             },
             .canvas => |c| {
                 // No width/height — the runtime resolves both from the canvas.
                 assert(c.scale > 0.0);
                 if (c.scale != 1.0) {
-                    try encoder.writeF32Field(gpa, @intFromEnum(TextureField.size_canvas_scale), c.scale);
+                    try encoder.writeF32Field(gpa, @backingInt(TextureField.size_canvas_scale), c.scale);
                     field_count += 1;
                 }
             },
             .image_bitmap => |image_bitmap_id| {
-                try encoder.writeByte(gpa, @intFromEnum(TextureField.size_from_image_bitmap));
-                try encoder.writeByte(gpa, @intFromEnum(ValueType.u16_val));
+                try encoder.writeByte(gpa, @backingInt(TextureField.size_from_image_bitmap));
+                try encoder.writeByte(gpa, @backingInt(ValueType.u16_val));
                 try encoder.writeU16(gpa, image_bitmap_id);
                 field_count += 1;
             },
         }
 
         if (opts.depth_or_array_layers > 1) {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureField.depth), opts.depth_or_array_layers);
+            try encoder.writeU32Field(gpa, @backingInt(TextureField.depth), opts.depth_or_array_layers);
             field_count += 1;
         }
 
         if (opts.dimension != 1) { // 0=1d, 1=2d (default), 2=3d
-            try encoder.writeEnumField(gpa, @intFromEnum(TextureField.dimension), opts.dimension);
+            try encoder.writeEnumField(gpa, @backingInt(TextureField.dimension), opts.dimension);
             field_count += 1;
         }
 
         if (opts.mip_level_count > 1) {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureField.mip_level_count), opts.mip_level_count);
+            try encoder.writeU32Field(gpa, @backingInt(TextureField.mip_level_count), opts.mip_level_count);
             field_count += 1;
         }
 
-        try encoder.writeEnumField(gpa, @intFromEnum(TextureField.format), @intFromEnum(opts.format));
+        try encoder.writeEnumField(gpa, @backingInt(TextureField.format), @backingInt(opts.format));
         field_count += 1;
 
-        try encoder.writeByte(gpa, @intFromEnum(TextureField.usage));
-        try encoder.writeByte(gpa, @intFromEnum(ValueType.enum_val));
+        try encoder.writeByte(gpa, @backingInt(TextureField.usage));
+        try encoder.writeByte(gpa, @backingInt(ValueType.enum_val));
         try encoder.writeByte(gpa, @bitCast(opts.usage));
         field_count += 1;
 
         if (opts.sample_count > 1) {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureField.sample_count), opts.sample_count);
+            try encoder.writeU32Field(gpa, @backingInt(TextureField.sample_count), opts.sample_count);
             field_count += 1;
         }
 
@@ -295,7 +295,7 @@ pub const DescriptorEncoder = struct {
         const result = try encoder.toOwnedSlice(gpa);
 
         // Post-condition: output starts with correct type tag.
-        assert(result[0] == @intFromEnum(DescriptorType.texture));
+        assert(result[0] == @backingInt(DescriptorType.texture));
 
         return result;
     }
@@ -393,31 +393,31 @@ pub const DescriptorEncoder = struct {
         var field_count: u8 = 0;
 
         if (opts.format) |f| {
-            try encoder.writeEnumField(gpa, @intFromEnum(TextureViewField.format), f);
+            try encoder.writeEnumField(gpa, @backingInt(TextureViewField.format), f);
             field_count += 1;
         }
         if (opts.dimension) |d| {
-            try encoder.writeEnumField(gpa, @intFromEnum(TextureViewField.dimension), d);
+            try encoder.writeEnumField(gpa, @backingInt(TextureViewField.dimension), d);
             field_count += 1;
         }
         if (opts.aspect) |a| {
-            try encoder.writeEnumField(gpa, @intFromEnum(TextureViewField.aspect), a);
+            try encoder.writeEnumField(gpa, @backingInt(TextureViewField.aspect), a);
             field_count += 1;
         }
         if (opts.base_mip_level > 0) {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureViewField.base_mip_level), opts.base_mip_level);
+            try encoder.writeU32Field(gpa, @backingInt(TextureViewField.base_mip_level), opts.base_mip_level);
             field_count += 1;
         }
         if (opts.mip_level_count) |n| {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureViewField.mip_level_count), n);
+            try encoder.writeU32Field(gpa, @backingInt(TextureViewField.mip_level_count), n);
             field_count += 1;
         }
         if (opts.base_array_layer > 0) {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureViewField.base_array_layer), opts.base_array_layer);
+            try encoder.writeU32Field(gpa, @backingInt(TextureViewField.base_array_layer), opts.base_array_layer);
             field_count += 1;
         }
         if (opts.array_layer_count) |n| {
-            try encoder.writeU32Field(gpa, @intFromEnum(TextureViewField.array_layer_count), n);
+            try encoder.writeU32Field(gpa, @backingInt(TextureViewField.array_layer_count), n);
             field_count += 1;
         }
 
@@ -426,7 +426,7 @@ pub const DescriptorEncoder = struct {
         const result = try encoder.toOwnedSlice(gpa);
 
         // Post-condition: output starts with correct type tag.
-        assert(result[0] == @intFromEnum(DescriptorType.texture_view));
+        assert(result[0] == @backingInt(DescriptorType.texture_view));
 
         return result;
     }
@@ -495,8 +495,8 @@ pub const DescriptorEncoder = struct {
     /// Memory: Caller owns returned slice.
     pub fn encodeSamplerOpts(gpa: Allocator, opts: SamplerOptions) ![]u8 {
         // Pre-condition: filter enum values are valid (enforced by type system).
-        assert(@intFromEnum(opts.mag_filter) <= 1);
-        assert(@intFromEnum(opts.min_filter) <= 1);
+        assert(@backingInt(opts.mag_filter) <= 1);
+        assert(@backingInt(opts.min_filter) <= 1);
 
         var encoder = Self.init();
         errdefer encoder.deinit(gpa);
@@ -504,40 +504,40 @@ pub const DescriptorEncoder = struct {
         const field_count_pos = try encoder.beginDescriptor(gpa, .sampler);
         var field_count: u8 = 0;
 
-        try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.mag_filter), @intFromEnum(opts.mag_filter));
+        try encoder.writeEnumField(gpa, @backingInt(SamplerField.mag_filter), @backingInt(opts.mag_filter));
         field_count += 1;
 
-        try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.min_filter), @intFromEnum(opts.min_filter));
+        try encoder.writeEnumField(gpa, @backingInt(SamplerField.min_filter), @backingInt(opts.min_filter));
         field_count += 1;
 
-        try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.address_mode_u), @intFromEnum(opts.address_mode_u));
+        try encoder.writeEnumField(gpa, @backingInt(SamplerField.address_mode_u), @backingInt(opts.address_mode_u));
         field_count += 1;
 
-        try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.address_mode_v), @intFromEnum(opts.address_mode_v));
+        try encoder.writeEnumField(gpa, @backingInt(SamplerField.address_mode_v), @backingInt(opts.address_mode_v));
         field_count += 1;
 
         if (opts.address_mode_w) |w| {
-            try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.address_mode_w), @intFromEnum(w));
+            try encoder.writeEnumField(gpa, @backingInt(SamplerField.address_mode_w), @backingInt(w));
             field_count += 1;
         }
         if (opts.mipmap_filter) |mf| {
-            try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.mipmap_filter), @intFromEnum(mf));
+            try encoder.writeEnumField(gpa, @backingInt(SamplerField.mipmap_filter), @backingInt(mf));
             field_count += 1;
         }
         if (opts.lod_min_clamp) |lod| {
-            try encoder.writeF32Field(gpa, @intFromEnum(SamplerField.lod_min_clamp), lod);
+            try encoder.writeF32Field(gpa, @backingInt(SamplerField.lod_min_clamp), lod);
             field_count += 1;
         }
         if (opts.lod_max_clamp) |lod| {
-            try encoder.writeF32Field(gpa, @intFromEnum(SamplerField.lod_max_clamp), lod);
+            try encoder.writeF32Field(gpa, @backingInt(SamplerField.lod_max_clamp), lod);
             field_count += 1;
         }
         if (opts.max_anisotropy) |aniso| {
-            try encoder.writeU16Field(gpa, @intFromEnum(SamplerField.max_anisotropy), aniso);
+            try encoder.writeU16Field(gpa, @backingInt(SamplerField.max_anisotropy), aniso);
             field_count += 1;
         }
         if (opts.compare) |cmp| {
-            try encoder.writeEnumField(gpa, @intFromEnum(SamplerField.compare), cmp);
+            try encoder.writeEnumField(gpa, @backingInt(SamplerField.compare), cmp);
             field_count += 1;
         }
 
@@ -546,7 +546,7 @@ pub const DescriptorEncoder = struct {
         const result = try encoder.toOwnedSlice(gpa);
 
         // Post-condition: output starts with correct type tag.
-        assert(result[0] == @intFromEnum(DescriptorType.sampler));
+        assert(result[0] == @backingInt(DescriptorType.sampler));
 
         return result;
     }
@@ -570,19 +570,19 @@ pub const DescriptorEncoder = struct {
         var field_count: u8 = 0;
 
         // Write group index (which slot in the pipeline layout)
-        try encoder.writeEnumField(gpa, @intFromEnum(BindGroupField.layout), group_index);
+        try encoder.writeEnumField(gpa, @backingInt(BindGroupField.layout), group_index);
         field_count += 1;
 
         // Write entries array header
-        try encoder.writeByte(gpa, @intFromEnum(BindGroupField.entries));
-        try encoder.writeByte(gpa, @intFromEnum(ValueType.array));
+        try encoder.writeByte(gpa, @backingInt(BindGroupField.entries));
+        try encoder.writeByte(gpa, @backingInt(ValueType.array));
         try encoder.writeByte(gpa, @intCast(entries.len));
         field_count += 1;
 
         // Write each entry
         for (entries) |entry| {
             try encoder.writeByte(gpa, entry.binding);
-            try encoder.writeByte(gpa, @intFromEnum(entry.resource_type));
+            try encoder.writeByte(gpa, @backingInt(entry.resource_type));
             try encoder.writeU16(gpa, entry.resource_id);
             if (entry.resource_type == .buffer) {
                 try encoder.writeU32(gpa, entry.offset);
@@ -595,7 +595,7 @@ pub const DescriptorEncoder = struct {
         const result = try encoder.toOwnedSlice(gpa);
 
         // Post-condition: output starts with correct type tag.
-        assert(result[0] == @intFromEnum(DescriptorType.bind_group));
+        assert(result[0] == @backingInt(DescriptorType.bind_group));
 
         return result;
     }
@@ -630,17 +630,17 @@ pub const DescriptorEncoder = struct {
         const field_count_pos = try encoder.beginDescriptor(gpa, .render_pass);
 
         // Color attachment (simplified: single attachment)
-        try encoder.writeByte(gpa, @intFromEnum(RenderPassField.color_attachments));
-        try encoder.writeByte(gpa, @intFromEnum(ValueType.array));
+        try encoder.writeByte(gpa, @backingInt(RenderPassField.color_attachments));
+        try encoder.writeByte(gpa, @backingInt(ValueType.array));
         try encoder.writeByte(gpa, 1); // 1 color attachment
 
         // Attachment fields
-        try encoder.writeEnumField(gpa, @intFromEnum(ColorAttachmentField.load_op), @intFromEnum(color_load_op));
-        try encoder.writeEnumField(gpa, @intFromEnum(ColorAttachmentField.store_op), @intFromEnum(color_store_op));
+        try encoder.writeEnumField(gpa, @backingInt(ColorAttachmentField.load_op), @backingInt(color_load_op));
+        try encoder.writeEnumField(gpa, @backingInt(ColorAttachmentField.store_op), @backingInt(color_store_op));
 
         // Clear value (4 floats)
-        try encoder.writeByte(gpa, @intFromEnum(ColorAttachmentField.clear_value));
-        try encoder.writeByte(gpa, @intFromEnum(ValueType.array));
+        try encoder.writeByte(gpa, @backingInt(ColorAttachmentField.clear_value));
+        try encoder.writeByte(gpa, @backingInt(ValueType.array));
         try encoder.writeByte(gpa, 4);
         for (clear_color) |c| {
             try encoder.writeF32(gpa, c);
@@ -651,7 +651,7 @@ pub const DescriptorEncoder = struct {
         const result = try encoder.toOwnedSlice(gpa);
 
         // Post-condition: output starts with correct type tag.
-        assert(result[0] == @intFromEnum(DescriptorType.render_pass));
+        assert(result[0] == @backingInt(DescriptorType.render_pass));
 
         return result;
     }

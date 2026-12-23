@@ -385,7 +385,7 @@ pub fn run(
             case.name,
             capture.texture,
             capture.mip_level,
-            @intFromEnum(capture.format),
+            @backingInt(capture.format),
         ) catch |err| {
             failure_case = case_index;
             failure_capture = capture;

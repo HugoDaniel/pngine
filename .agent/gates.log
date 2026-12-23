@@ -1,0 +1,45 @@
+=== zig fmt
+src/verify/suite.zig
+fmt exit=1
+=== zig build test
+   |     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+   |     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+   +- run sh (shared-write.pngb) cached
+      +- compile exe pngine Debug native (+16 more reused dependencies)
+      +- WriteFile pngine-core.wasm (+8 more reused dependencies)
+
+error: the following build command failed with exit code 1:
+/var/tmp/zigcache-pngine/o/a8eb5e8e02ed948148db21911acb221b/build /Users/hugo/.local/share/zigup/0.16.0/files/zig /Users/hugo/.local/share/zigup/0.16.0/files/lib /Users/hugo/Dev/pngine /var/tmp/zigcache-pngine /Users/hugo/.cache/zig --seed 0x21a9e43e -Z594909472d849b46 test --summary all
+test exit=
+=== test-standalone
++- run test init-parity 3 pass (3 total) 183ms MaxRSS:2M
+|  +- compile test init-parity ReleaseFast native success 7s MaxRSS:387M
+|     +- options (reused)
++- run test wasm-compiler-io 11 pass (11 total) 206ms MaxRSS:2M
+|  +- compile test wasm-compiler-io ReleaseFast native success 4s MaxRSS:335M
++- run test ancillary 4 pass (4 total) 182ms MaxRSS:2M
+   +- compile test ancillary ReleaseFast native success 4s MaxRSS:321M
+
+standalone exit=
+=== types
+
+> test:types:declarations
+> node tests/types/run.mjs
+
+snapshots: 11 families match
+type declarations: 6 sidecars generated, 45 agreement cases, tsc clean, snapshots current
+types exit=
+=== npm
+  899 !== 1119
+  
+      at TestContext.<anonymous> (file:///Users/hugo/Dev/pngine/tests/npm/wasm-compiler-limits.test.js:750:14)
+      at async Test.run (node:internal/test_runner/test:1409:7)
+      at async Suite.processPendingSubtests (node:internal/test_runner/test:974:7) {
+    generatedMessage: false,
+    code: 'ERR_ASSERTION',
+    actual: 899,
+    expected: 1119,
+    operator: 'strictEqual',
+    diff: 'simple'
+  }
+npm exit=

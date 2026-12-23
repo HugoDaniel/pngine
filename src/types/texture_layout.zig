@@ -311,7 +311,7 @@ pub const FormatFeature = struct {
 };
 
 pub fn formatFeature(format: TextureFormat) FormatFeature {
-    const row = compressedRow(@intFromEnum(format)) orelse
+    const row = compressedRow(@backingInt(format)) orelse
         return .{ .family = .none, .sliced_3d = false };
     return .{ .family = row.family, .sliced_3d = row.sliced_3d };
 }
@@ -419,8 +419,8 @@ const format_rows = [_]FormatRow{
 /// index is the enum's u8 tag, so no hostile byte can trap a cast; the row
 /// itself is fetched only after a non-null hit.
 const row_index_by_byte: [256]?u8 = blk: {
-    var table = [_]?u8{null} ** 256;
-    for (format_rows, 0..) |row, index| table[@intFromEnum(row.format)] = @as(u8, index);
+    var table: [256]?u8 = @splat(null);
+    for (format_rows, 0..) |row, index| table[@backingInt(row.format)] = @as(u8, index);
     break :blk table;
 };
 
@@ -430,8 +430,8 @@ const row_index_by_byte: [256]?u8 = blk: {
 /// ordinary-format array.
 pub const format_row_count: usize = blk: {
     var count: usize = 0;
-    for (std.meta.fields(TextureFormat)) |field| {
-        const format: TextureFormat = @field(TextureFormat, field.name);
+    for (@typeInfo(TextureFormat).@"enum".field_names) |field_name| {
+        const format: TextureFormat = @field(TextureFormat, field_name);
         if (format == .preferred_canvas_format or format == .invalid) continue;
         count += 1;
     }
@@ -440,7 +440,7 @@ pub const format_row_count: usize = blk: {
 
 /// True when this enum byte has a format row. Sentinels and unknown bytes do not.
 pub fn hasFormatRow(format: TextureFormat) bool {
-    const byte = @intFromEnum(format);
+    const byte = @backingInt(format);
     return row_index_by_byte[byte] != null or compressedRow(byte) != null;
 }
 
@@ -454,7 +454,7 @@ fn refusal(code: Code, field: Field) Refusal {
 /// one legal aspect and apply D6's destination policy before exposing a
 /// footprint; plain colour formats accept only the `all` tag.
 pub fn formatInfo(format: TextureFormat, aspect: Aspect) FormatInfoResult {
-    const byte = @intFromEnum(format);
+    const byte = @backingInt(format);
     const row_index = row_index_by_byte[byte] orelse {
         // Compressed formats are colour-only: exactly one legal aspect, `all`.
         const compressed = compressedRow(byte) orelse
@@ -596,7 +596,7 @@ pub fn mipExtent(
 }
 
 fn formatHasDepthOrStencil(format: TextureFormat) bool {
-    const row_index = row_index_by_byte[@intFromEnum(format)] orelse return false;
+    const row_index = row_index_by_byte[@backingInt(format)] orelse return false;
     const row = format_rows[row_index];
     return row.has_depth or row.has_stencil;
 }
@@ -654,12 +654,12 @@ fn validateDescriptor(descriptor: TextureDescriptor) ?Refusal {
     // relaxation, so the strict rule is the calculator's rule. Mip levels below
     // the base may reduce to a partial logical block; their physical extent is
     // block-rounded by `mipExtent`, which is why only the base is checked here.
-    if (compressedRow(@intFromEnum(descriptor.format))) |row| {
+    if (compressedRow(@backingInt(descriptor.format))) |row| {
         if (descriptor.dimension == .d1) {
-            return valueRefusal(.invalid_texture_descriptor, .format, @intFromEnum(descriptor.format), 0);
+            return valueRefusal(.invalid_texture_descriptor, .format, @backingInt(descriptor.format), 0);
         }
         if (descriptor.dimension == .d3 and !row.sliced_3d) {
-            return valueRefusal(.invalid_texture_descriptor, .format, @intFromEnum(descriptor.format), 0);
+            return valueRefusal(.invalid_texture_descriptor, .format, @backingInt(descriptor.format), 0);
         }
         if (descriptor.size.width % row.block_width != 0) {
             return valueRefusal(.invalid_texture_descriptor, .size_width, descriptor.size.width, row.block_width);
@@ -672,7 +672,7 @@ fn validateDescriptor(descriptor: TextureDescriptor) ?Refusal {
     // Plain colour formats support 1D, 2D and 3D; depth/stencil formats do not
     // support 1D or 3D. Unknown formats fall through to `formatInfo`.
     if ((descriptor.dimension == .d1 or descriptor.dimension == .d3) and formatHasDepthOrStencil(descriptor.format)) {
-        return valueRefusal(.invalid_texture_descriptor, .format, @intFromEnum(descriptor.format), 0);
+        return valueRefusal(.invalid_texture_descriptor, .format, @backingInt(descriptor.format), 0);
     }
     return null;
 }
@@ -1061,7 +1061,7 @@ pub fn calculateWrite(
 /// A format's texel-block size, independent of aspect. `null` for a sentinel or
 /// an unknown format byte — the copy refuses rather than inventing a footprint.
 fn copyBlock(format: TextureFormat) ?struct { width: u32, height: u32 } {
-    const byte = @intFromEnum(format);
+    const byte = @backingInt(format);
     if (row_index_by_byte[byte]) |row_index| {
         const row = format_rows[row_index];
         return .{ .width = row.block_width, .height = row.block_height };
@@ -1075,12 +1075,12 @@ fn copyBlock(format: TextureFormat) ?struct { width: u32, height: u32 } {
 /// `index.bs:11192-11195`) — deliberately the opposite of plan 02's write path,
 /// which requires one aspect. A colour format accepts only `all` too.
 pub fn copyAspectRefusal(format: TextureFormat, aspect: Aspect) ?Refusal {
-    const byte = @intFromEnum(format);
+    const byte = @backingInt(format);
     if (row_index_by_byte[byte] == null and compressedRow(byte) == null) {
         return refusal(.invalid_format, .format);
     }
     if (aspect != .all) {
-        return valueRefusal(.invalid_aspect, .aspect, @intFromEnum(aspect), @intFromEnum(Aspect.all));
+        return valueRefusal(.invalid_aspect, .aspect, @backingInt(aspect), @backingInt(Aspect.all));
     }
     return null;
 }
@@ -1090,8 +1090,8 @@ pub fn copyAspectRefusal(format: TextureFormat, aspect: Aspect) ?Refusal {
 /// order), so a pair sharing `byte & 0xfe` is the same format modulo sRGB.
 pub fn copyCompatible(source: TextureFormat, destination: TextureFormat) bool {
     if (source == destination) return true;
-    const source_byte = @intFromEnum(source);
-    const destination_byte = @intFromEnum(destination);
+    const source_byte = @backingInt(source);
+    const destination_byte = @backingInt(destination);
     if (compressedRow(source_byte) != null and compressedRow(destination_byte) != null) {
         return (source_byte | 1) == (destination_byte | 1);
     }
@@ -1120,7 +1120,7 @@ const CopyEndpointRole = enum { source, destination };
 /// `copyAspectRefusal`'s `invalid-aspect` before reaching a footprint lookup —
 /// never as a downstream extent/range error from a zero-size aspect.
 fn copyFormatRefusal(format: TextureFormat, role: CopyEndpointRole) ?Refusal {
-    const byte = @intFromEnum(format);
+    const byte = @backingInt(format);
     const row_index = row_index_by_byte[byte] orelse {
         if (compressedRow(byte) != null) return null;
         return refusal(.invalid_format, .format);
@@ -1225,8 +1225,8 @@ pub fn calculateTextureCopy(
         return .{ .refuse = valueRefusal(
             .invalid_format,
             .format,
-            @intFromEnum(source_descriptor.format),
-            @intFromEnum(destination_descriptor.format),
+            @backingInt(source_descriptor.format),
+            @backingInt(destination_descriptor.format),
         ) };
     }
     // Each endpoint's format must be copyable on its side BEFORE any extent is

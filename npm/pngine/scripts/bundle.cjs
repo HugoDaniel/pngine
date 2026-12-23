@@ -244,6 +244,7 @@ function buildInlinedProfileBundle(config) {
     workerFile,
     initFile,
     includeLoader,
+    includePassProfile,
     exportBlock,
   } = config;
 
@@ -263,6 +264,12 @@ function buildInlinedProfileBundle(config) {
   const workerErrorsCode = fs.readFileSync(path.join(SRC_DIR, 'worker-errors.js'), 'utf-8');
   const initCoreCode = fs.readFileSync(path.join(SRC_DIR, 'init-core.js'), 'utf-8');
   const initCode = fs.readFileSync(path.join(SRC_DIR, initFile), 'utf-8');
+  // The host half of pass profiling (Clock plan §4): dev only. The collector
+  // itself reaches the viewer through no path at all — worker-viewer.js never
+  // imports pass-profile.js — so the default viewer stays free of it (VGPU-18).
+  const passProfileCode = includePassProfile
+    ? fs.readFileSync(path.join(SRC_DIR, 'pass-profile-host.js'), 'utf-8')
+    : '';
   const loaderCode = includeLoader
     ? fs.readFileSync(path.join(SRC_DIR, 'loader.js'), 'utf-8')
     : '';
@@ -284,6 +291,7 @@ function buildInlinedProfileBundle(config) {
     'init-core.js': initCoreCode,
     [initFile]: initCode,
     ...(includeLoader ? { 'loader.js': loaderCode } : {}),
+    ...(includePassProfile ? { 'pass-profile-host.js': passProfileCode } : {}),
   });
 
   const source = `
@@ -352,6 +360,7 @@ ${stripImports(stripExports(initCoreCode))}
 // === ${initFile} ===
 ${inlineWorkerInit(initCode)}
 
+${includePassProfile ? `// === pass-profile-host.js ===\n${stripImports(stripExports(passProfileCode))}\n` : ''}
 // === Exports ===
 ${exportBlock}
 `;
@@ -440,6 +449,7 @@ module.exports = {
   getStats: browserOnly,
   restart: browserOnly,
   restartSettled: browserOnly,
+  captureFrame: browserOnly,
   extractBytecode: browserOnly,
   isPng,
   isZip,
@@ -487,6 +497,7 @@ export const getTextures = browserOnly;
 export const getStats = browserOnly;
 export const restart = browserOnly;
 export const restartSettled = browserOnly;
+export const captureFrame = browserOnly;
 export const extractBytecode = browserOnly;
 `;
 
@@ -523,7 +534,7 @@ const viewerOut = buildInlinedProfileBundle({
   includeLoader: false,
   exportBlock: `
 export { pngine, destroy };
-export { draw, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
+export { draw, captureFrame, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
 export { extractBytecode, detectFormat, isPng, isZip, isPngb };
 export { PngineError, PngineCapabilityError, PngineReadbackError, PngineBackpressureError, PngineBeforeDrawError, PngineGPUError, PngineInitError, PngineRestartError, PngineShaderError };
 export { payloadsOf };`,
@@ -537,9 +548,11 @@ const devOut = buildInlinedProfileBundle({
   workerFile: 'worker.js',
   initFile: 'init.js',
   includeLoader: true,
+  includePassProfile: true,
   exportBlock: `
 export { pngine, destroy };
-export { draw, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
+export { draw, captureFrame, play, pause, stop, seek, setFrame, setUniform, setUniforms, getUniforms, writeBuffer, setPointer, getBuffers, writeTexture, getTextures, getStats, restart, restartSettled };
+export { setPassProfile, getPassProfile };
 export { extractBytecode, detectFormat, isPng, isZip, isPngb };
 export { parsePayload, preflightPayload, createExecutor, getExecutorImports, getExecutorVariantName };
 export { PngineError, PngineCapabilityError, PngineReadbackError, PngineBackpressureError, PngineBeforeDrawError, PngineGPUError, PngineInitError, PngineRestartError, PngineShaderError };
@@ -1088,9 +1101,45 @@ if (!DEBUG) {
     // consumer can import and `instanceof` what the runtime has always named;
     // the six former string-only identities keep their old name/code/source
     // and extras. Exact final measured raw sizes.
-    'viewer.mjs': 145385,
-    'dev.mjs': 151293,
-    'core.mjs': 96615,
+    // 2026-12-08, Clock production-fixture plan §4 (pass-level performance
+    // evidence): dev 151293 → 169636 (+18,343 measured; gzip 46,895 →
+    // 54,121 B), viewer 145385 → 145428 (+43) and core 96615 → 96618 (+3);
+    // executor and mini untouched. What the dev bytes buy: pass-profile.js
+    // (the opt-in collector — per-submission, per-pass rows, bounded timestamp
+    // batches with expiry and device loss), frame-program.js (the host-side
+    // reader it matches command streams against), the worker hook, and the
+    // setPassProfile / getPassProfile verbs. It is a DEV capability and off by
+    // default (VGPU-18): under EMBEDDED_ONLY the dispatcher's seam is a
+    // module-level factory that esbuild drops whole, and tests/npm/
+    // pass-profile.test.js pins that viewer, core and mini carry none of its
+    // marks. The viewer's +43 is therefore no feature: 17 B of minifier rename
+    // ordering plus 26 B for the inert `makePassProfile = null` default in the
+    // spine's capability destructuring (tests/npm/profile-contract.test.js
+    // pins that key list); core's +3 is the same rename ordering (compared
+    // token by token with the baseline build, core differs only in
+    // esbuild-assigned names, viewer only in those names and that default).
+    // CPU encode overhead of the collector, measured in Node on a silent
+    // device (real dispatcher, real Clock payload, WebGPU calls as no-ops; 7
+    // interleaved runs x 30,000 three-pass frames, medians): 1.76 µs/frame
+    // with collection disabled, +0.37 µs in "summary", +1.28 µs in "cpu",
+    // +3.08 µs in "gpu" — the last WITHOUT the GPU-side cost of the timestamp
+    // writes, which only a real device can show. dev.mjs is also the committed
+    // play runtime, so every `pngine play` page grows by the same +18,343 B.
+    // Exact final measured raw sizes; `play`'s mirrored MAX_BYTES follows the
+    // final dev size.
+    // 2026-12-08, captureFrame (fixed-time browser canvas capture): viewer
+    // 145428 → 148504 (+3,076 measured; 44.8 KB gzipped), dev 169636 → 172725
+    // (+3,089 measured; 53.7 KB gzipped); core, executor, mini, mini-no-audio
+    // and src/gpu.js untouched. What the bytes buy: the worker's MSG.CAPTURE /
+    // MSG.CAPTURE_DONE path (shared locked host-state apply + render, same-task
+    // copyTextureToBuffer into a 256-aligned staging buffer, mapAsync + row
+    // trim + staging cleanup in finally) and anim.js's captureFrame(p, opts)
+    // (rid-correlated request/reply with 10 s timeout, backing-shape check,
+    // destroy/crash abandonment, and PngineReadbackError refusals). Exact final
+    // measured raw sizes; the committed play runtime follows dev.
+    'viewer.mjs': 148504,
+    'dev.mjs': 172725,
+    'core.mjs': 96618,
     'executor.mjs': 2861,
     'mini.mjs': 7766,
     'mini-no-audio.mjs': 7071,
@@ -1210,7 +1259,18 @@ if (!DEBUG) {
   // size. The layout fallback's guard and the forwarded refusal code cost the
   // source a few bytes; the comment explaining the guard was tightened by
   // more, so the cap moves down with it.
-  const GPU_SOURCE_BUDGET = 70501;
+  // 2026-12-08, Clock production-fixture plan §4: 70501 → 76221, the EXACT
+  // measured final source size (+5,720): the dispatcher's pass-profile seam —
+  // createPassProfileSeam (the collector slot, the dispatcher's generation and
+  // the hooks the execute loop and the pass begin functions call),
+  // passProfileMethods, the EMBEDDED_ONLY fallback, and the guarded call sites
+  // in the three begin-pass functions, the execute loop, destroy and (in
+  // gpu-queue-commands.js) submit. A module-level factory on purpose: the
+  // EMBEDDED_ONLY bundles drop it whole, so viewer and core ship none of it.
+  // What was tried: the same state as closure `let`s inside
+  // createCommandDispatcher — esbuild 0.24.2 keeps a function's unused
+  // locals, and about 680 B of inert hook rode in the viewer and 392 B in core.
+  const GPU_SOURCE_BUDGET = 76221;
 
   const violations = [];
   for (const [label, file] of files) {

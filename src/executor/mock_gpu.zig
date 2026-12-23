@@ -99,14 +99,14 @@ fn describeTextureBufferCopy(buf: []u8, comptime name: []const u8, p: TextureBuf
     const wl = p.write;
     if (wl.size) |s| {
         return std.fmt.bufPrint(buf, name ++ "(texture={d}, buffer={d}, offset={d}, bpr={?d}, rpi={?d}, mip={d}, origin=[{d},{d},{d}], aspect={d}, size=[{d},{d},{d}])", .{
-            p.texture_id,            p.buffer_id, wl.offset,   wl.bytes_per_row,        wl.rows_per_image, wl.mip_level,
-            wl.origin.x,             wl.origin.y, wl.origin.z, @intFromEnum(wl.aspect), s.width,           s.height,
+            p.texture_id,            p.buffer_id, wl.offset,   wl.bytes_per_row,       wl.rows_per_image, wl.mip_level,
+            wl.origin.x,             wl.origin.y, wl.origin.z, @backingInt(wl.aspect), s.width,           s.height,
             s.depth_or_array_layers,
         }) catch "texture_buffer_copy(...)";
     }
     return std.fmt.bufPrint(buf, name ++ "(texture={d}, buffer={d}, offset={d}, bpr={?d}, rpi={?d}, mip={d}, origin=[{d},{d},{d}], aspect={d}, size=null)", .{
-        p.texture_id, p.buffer_id, wl.offset,   wl.bytes_per_row,        wl.rows_per_image, wl.mip_level,
-        wl.origin.x,  wl.origin.y, wl.origin.z, @intFromEnum(wl.aspect),
+        p.texture_id, p.buffer_id, wl.offset,   wl.bytes_per_row,       wl.rows_per_image, wl.mip_level,
+        wl.origin.x,  wl.origin.y, wl.origin.z, @backingInt(wl.aspect),
     }) catch "texture_buffer_copy(...)";
 }
 
@@ -119,9 +119,9 @@ fn describeSubresourceCopy(buf: []u8, p: texture_layout.SubresourceCopy) []const
             buf,
             "copy_texture_subresource(src={d}, src_mip={d}, src_origin=[{d},{d},{d}], src_aspect={d}, dst={d}, dst_mip={d}, dst_origin=[{d},{d},{d}], dst_aspect={d}, size=[{d},{d},{d}])",
             .{
-                p.source.texture_id,           p.source.mip_level,                 p.source.origin.x,       p.source.origin.y,      p.source.origin.z,
-                @intFromEnum(p.source.aspect), p.destination.texture_id,           p.destination.mip_level, p.destination.origin.x, p.destination.origin.y,
-                p.destination.origin.z,        @intFromEnum(p.destination.aspect), s.width,                 s.height,               s.depth_or_array_layers,
+                p.source.texture_id,          p.source.mip_level,                p.source.origin.x,       p.source.origin.y,      p.source.origin.z,
+                @backingInt(p.source.aspect), p.destination.texture_id,          p.destination.mip_level, p.destination.origin.x, p.destination.origin.y,
+                p.destination.origin.z,       @backingInt(p.destination.aspect), s.width,                 s.height,               s.depth_or_array_layers,
             },
         ) catch "copy_texture_subresource(...)";
     }
@@ -129,9 +129,9 @@ fn describeSubresourceCopy(buf: []u8, p: texture_layout.SubresourceCopy) []const
         buf,
         "copy_texture_subresource(src={d}, src_mip={d}, src_origin=[{d},{d},{d}], src_aspect={d}, dst={d}, dst_mip={d}, dst_origin=[{d},{d},{d}], dst_aspect={d}, size=null)",
         .{
-            p.source.texture_id,           p.source.mip_level,                 p.source.origin.x,       p.source.origin.y,      p.source.origin.z,
-            @intFromEnum(p.source.aspect), p.destination.texture_id,           p.destination.mip_level, p.destination.origin.x, p.destination.origin.y,
-            p.destination.origin.z,        @intFromEnum(p.destination.aspect),
+            p.source.texture_id,          p.source.mip_level,                p.source.origin.x,       p.source.origin.y,      p.source.origin.z,
+            @backingInt(p.source.aspect), p.destination.texture_id,          p.destination.mip_level, p.destination.origin.x, p.destination.origin.y,
+            p.destination.origin.z,       @backingInt(p.destination.aspect),
         },
     ) catch "copy_texture_subresource(...)";
 }
@@ -590,14 +590,14 @@ pub const Call = struct {
                 const wl = p.write;
                 if (wl.size) |s| {
                     break :blk std.fmt.bufPrint(buf, "write_texture(id={d}, data={d}, offset={d}, bpr={?d}, rpi={?d}, mip={d}, origin=[{d},{d},{d}], aspect={d}, size=[{d},{d},{d}])", .{
-                        p.texture_id,            p.data_id,   wl.offset,   wl.bytes_per_row,        wl.rows_per_image, wl.mip_level,
-                        wl.origin.x,             wl.origin.y, wl.origin.z, @intFromEnum(wl.aspect), s.width,           s.height,
+                        p.texture_id,            p.data_id,   wl.offset,   wl.bytes_per_row,       wl.rows_per_image, wl.mip_level,
+                        wl.origin.x,             wl.origin.y, wl.origin.z, @backingInt(wl.aspect), s.width,           s.height,
                         s.depth_or_array_layers,
                     }) catch "write_texture(...)";
                 }
                 break :blk std.fmt.bufPrint(buf, "write_texture(id={d}, data={d}, offset={d}, bpr={?d}, rpi={?d}, mip={d}, origin=[{d},{d},{d}], aspect={d}, size=null)", .{
-                    p.texture_id, p.data_id,   wl.offset,   wl.bytes_per_row,        wl.rows_per_image, wl.mip_level,
-                    wl.origin.x,  wl.origin.y, wl.origin.z, @intFromEnum(wl.aspect),
+                    p.texture_id, p.data_id,   wl.offset,   wl.bytes_per_row,       wl.rows_per_image, wl.mip_level,
+                    wl.origin.x,  wl.origin.y, wl.origin.z, @backingInt(wl.aspect),
                 }) catch "write_texture(...)";
             },
             .copy_buffer_to_texture => describeTextureBufferCopy(buf, "copy_buffer_to_texture", self.params.copy_buffer_to_texture),
@@ -827,11 +827,11 @@ pub const MockGPU = struct {
         .captures = .empty,
         .capture_failure_case = null,
         .capture_seed = 0xA5,
-        .buffers_created = std.StaticBitSet(MAX_BUFFERS).initEmpty(),
-        .textures_created = std.StaticBitSet(MAX_TEXTURES).initEmpty(),
-        .shaders_created = std.StaticBitSet(MAX_SHADERS).initEmpty(),
-        .pipelines_created = std.StaticBitSet(MAX_PIPELINES).initEmpty(),
-        .bind_groups_created = std.StaticBitSet(MAX_BIND_GROUPS).initEmpty(),
+        .buffers_created = std.StaticBitSet(MAX_BUFFERS).empty,
+        .textures_created = std.StaticBitSet(MAX_TEXTURES).empty,
+        .shaders_created = std.StaticBitSet(MAX_SHADERS).empty,
+        .pipelines_created = std.StaticBitSet(MAX_PIPELINES).empty,
+        .bind_groups_created = std.StaticBitSet(MAX_BIND_GROUPS).empty,
         .in_render_pass = false,
         .in_compute_pass = false,
         .current_pipeline = null,
@@ -894,11 +894,11 @@ pub const MockGPU = struct {
         self.frame_counter = 0;
         self.record_patches = false;
         self.capture_failure_case = null;
-        self.buffers_created = std.StaticBitSet(MAX_BUFFERS).initEmpty();
-        self.textures_created = std.StaticBitSet(MAX_TEXTURES).initEmpty();
-        self.shaders_created = std.StaticBitSet(MAX_SHADERS).initEmpty();
-        self.pipelines_created = std.StaticBitSet(MAX_PIPELINES).initEmpty();
-        self.bind_groups_created = std.StaticBitSet(MAX_BIND_GROUPS).initEmpty();
+        self.buffers_created = std.StaticBitSet(MAX_BUFFERS).empty;
+        self.textures_created = std.StaticBitSet(MAX_TEXTURES).empty;
+        self.shaders_created = std.StaticBitSet(MAX_SHADERS).empty;
+        self.pipelines_created = std.StaticBitSet(MAX_PIPELINES).empty;
+        self.bind_groups_created = std.StaticBitSet(MAX_BIND_GROUPS).empty;
         self.in_render_pass = false;
         self.in_compute_pass = false;
         self.current_pipeline = null;
@@ -1631,7 +1631,7 @@ pub const MockGPU = struct {
 
         // The same 20-byte staging `wgpu_native_gpu.write_time_uniform` and
         // `gpu.js` use: time, width, height, aspect, then the u32 counter.
-        var bytes = [_]u8{0} ** 48;
+        var bytes: [48]u8 = @splat(0);
         const width_f: f32 = @floatFromInt(self.width);
         const height_f: f32 = @floatFromInt(self.height);
         const aspect: f32 = width_f / height_f;
@@ -1656,7 +1656,7 @@ pub const MockGPU = struct {
         try self.uniform_writes.append(gpa, .{ .kind = .pointer, .buffer_id = buffer_id, .offset = buffer_offset, .size = size });
         if (!self.record_patches) return;
 
-        const bytes = [_]u8{0} ** 48;
+        const bytes: [48]u8 = @splat(0);
         const len: u16 = @min(size, 48);
         try self.patches.append(gpa, .{
             .kind = .pointer,
@@ -1708,7 +1708,7 @@ pub const MockGPU = struct {
                 .after_patches = after_patches,
                 .success = false,
                 .len = 0,
-                .bytes = [_]u8{0} ** 16,
+                .bytes = @splat(0),
             });
             return error.ReadbackUnavailable;
         }
@@ -1734,7 +1734,7 @@ pub const MockGPU = struct {
             .after_patches = after_patches,
             .success = true,
             .len = bytes.len,
-            .bytes = [_]u8{0} ** 16,
+            .bytes = @splat(0),
         };
         @memcpy(capture_record.bytes[0..bytes.len], bytes);
         try self.captures.append(gpa, capture_record);

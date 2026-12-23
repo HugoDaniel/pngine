@@ -5,11 +5,13 @@
 
 import { browserEnv, createWorkerHandlers } from "./worker-core.js";
 import { createPrefetch } from "./worker-prefetch.js";
+import { createPassProfile } from "./pass-profile.js";
 
 const { dispatch } = createWorkerHandlers(browserEnv(), {
   allowWasmUrl: true,
   selfRecover: false,
   makePrefetch: createPrefetch,
+  makePassProfile: createPassProfile,
 });
 
 onmessage = (e) => dispatch(e.data);

@@ -37,6 +37,10 @@ const printUnknownTarget = target_verdicts.printUnknownTarget;
 /// two renderings of one type, not two re-imports.
 const identity = pngine.dsl_sjon.identity;
 const IdentityTable = identity.Table;
+/// The compile-time frame-program table (the Clock production-fixture plan, §1
+/// item 4), and the one module that renders it for both output modes.
+const frame_program = pngine.dsl_sjon.frame_program;
+const frame_program_report = @import("frame_program_report.zig");
 
 /// Execute the validate command.
 ///
@@ -164,6 +168,12 @@ fn runSjonValidation(gpa: Allocator, io: std.Io, opts: Options, source: [:0]cons
     var diag: pngine.dsl_sjon.Compiler.Diag = .{};
     var info: pngine.dsl_sjon.Compiler.CompileInfo = .{};
     defer info.deinit(gpa);
+    // The frame-program reflection is asked for only by the two modes that
+    // print it; `--target` alone reads the payload's requirements instead, and
+    // a plain human run compiles exactly as it did before this table existed.
+    const wants_program = opts.json_output or opts.verbose;
+    var program: frame_program.Table = .{};
+    defer program.deinit();
     const bytecode = pngine.dsl_sjon.Compiler.compileWithOptions(gpa, source, .{
         .base_dir = base_dir,
         .validate_shaders = true,
@@ -174,6 +184,7 @@ fn runSjonValidation(gpa: Allocator, io: std.Io, opts: Options, source: [:0]cons
         .io = io,
         .diag = &diag,
         .compile_info = if (wants_details) &info else null,
+        .frame_program = if (wants_program) &program else null,
     }) catch |err| return reportFailure(gpa, io, opts, &diag, err);
     defer gpa.free(bytecode);
 
@@ -193,12 +204,58 @@ fn runSjonValidation(gpa: Allocator, io: std.Io, opts: Options, source: [:0]cons
     for (0..limit_count) |i| {
         const entry = module.limits.entries.items[i];
         limits[i] = .{
-            .name = module.strings.get(@enumFromInt(entry.name_string_id)),
+            .name = module.strings.get(@fromBackingInt(@intCast(entry.name_string_id))),
             .value = entry.value,
         };
     }
 
-    return reportSuccess(gpa, io, opts, &diag, .{ .info = &info, .limits = limits[0..limit_count] });
+    return reportSuccess(gpa, io, opts, &diag, .{
+        .info = &info,
+        .limits = limits[0..limit_count],
+        .frame_program = if (wants_program) &program else null,
+    });
+}
+
+/// `uniformIdentity.destinations`: one row per identity row, with the facts
+/// the bare `rows` list of names leaves out. This is a reflected field's
+/// BINDING RANGE and its WGSL type — the half a host compares with a viewer's
+/// `getUniforms()` — kept apart from the control table, which has no range,
+/// and from the qualified-name grammar above. Provenance a host cannot act on
+/// (the layout hash, the internal buffer id) is left out on purpose; the type
+/// is the wire tag's own name, which is how WGSL and the runtime both spell it.
+fn writeDestinationsJson(w: *std.Io.Writer, gpa: Allocator, table: *const IdentityTable) !void {
+    try w.writeAll("[");
+    for (table.rows, 0..) |row, i| {
+        if (i > 0) try w.writeByte(',');
+        // A tag the compiler never writes reads as `unknown`, the wire's own
+        // word for a type it could not reflect — never an unchecked cast.
+        const leaf_type = std.enums.fromInt(pngine.uniform_table.UniformType, row.uniform_type) orelse .unknown;
+        try w.writeAll("{\"qualifiedName\":");
+        try writeQuoted(w, gpa, row.qualified_name);
+        try w.writeAll(",\"legacyName\":");
+        try writeQuoted(w, gpa, row.legacy_name);
+        try w.writeAll(",\"buffer\":");
+        try writeQuoted(w, gpa, row.buffer_name);
+        try w.writeAll(",\"path\":");
+        try writeQuoted(w, gpa, row.path);
+        try w.writeAll(",\"type\":");
+        try writeQuoted(w, gpa, @tagName(leaf_type));
+        try w.print(",\"elemCount\":{d},\"offset\":{d},\"size\":{d},\"sliceOffset\":{d},\"sliceSize\":{d},\"pool\":", .{
+            row.elem_count, row.offset, row.size, row.slice_offset, row.slice_size,
+        });
+        switch (row.pool) {
+            .none => try w.writeAll("null"),
+            .pooled => |members| try w.print("{{\"kind\":\"pooled\",\"members\":{d}}}", .{members}),
+        }
+        try w.writeAll(",\"lowerer\":");
+        try writeQuoted(w, gpa, @tagName(row.lowerer));
+        try w.writeAll(",\"module\":");
+        try writeQuoted(w, gpa, row.module);
+        try w.writeAll(",\"bindingVariable\":");
+        try writeQuoted(w, gpa, row.binding_variable);
+        try w.print(",\"group\":{d},\"binding\":{d}}}", .{ row.group, row.binding });
+    }
+    try w.writeByte(']');
 }
 
 /// The compiler just produced these bytes, so an unreadable payload is a
@@ -250,6 +307,9 @@ fn printPackages(list: pngine.dsl_sjon.Compiler.PackageList) void {
 const Details = struct {
     info: *const pngine.dsl_sjon.Compiler.CompileInfo,
     limits: []const LimitView,
+    /// The frame-program table, when the caller asked `--json` or `--verbose`
+    /// (the two modes that print it); null for a `--target`-only run.
+    frame_program: ?*const frame_program.Table = null,
 };
 
 /// The class of a compile failure, for the JSON envelope's `message`.
@@ -446,6 +506,7 @@ fn reportSuccess(
             // deterministic last-parsed-wins behaviour stays visible instead
             // of silent. These lines report facts; they make no routing claim.
             printUniformIdentity(&d.info.identity);
+            if (d.frame_program) |program| frame_program_report.printHuman(program);
         }
         if (opts.target_count > 0) {
             const bits = reachedRows(d);
@@ -675,7 +736,9 @@ fn writeUniformIdentityJson(
         try writeIdentityRowJson(w, gpa, &conflict.right);
         try w.writeByte('}');
     }
-    try w.writeAll("]}");
+    try w.writeAll("],\"destinations\":");
+    try writeDestinationsJson(w, gpa, table);
+    try w.writeByte('}');
 }
 
 /// `--verbose`'s one-line-each rendering of the same table.
@@ -764,6 +827,13 @@ fn writeSuccessJson(
         try writeQuoted(w, gpa, @tagName(dep.kind));
         try w.writeAll(",\"path\":");
         try writeQuoted(w, gpa, dep.path);
+        // The digest of the bytes this read handed over, recorded at the read
+        // seam — the same value the manifest carries, so a host can name a
+        // document's input revision BEFORE baking (the Tide plan's step 1)
+        // instead of hashing the files again and maybe seeing a later state.
+        try w.writeAll(",\"sha256\":\"");
+        for (dep.sha256) |byte| try w.print("{x:0>2}", .{byte});
+        try w.print("\",\"size\":{d}", .{dep.size});
         if (dep.package_name) |pn| {
             try w.writeAll(",\"package\":{\"name\":");
             try writeQuoted(w, gpa, pn);
@@ -777,7 +847,12 @@ fn writeSuccessJson(
         }
         try w.writeByte('}');
     }
-    try w.writeAll("],\"packages\":[");
+    // One name for the document and everything it read (the Tide plan's step
+    // 1): a host records it with a description and compares it on a later run,
+    // so a description made before an input moved cannot pass for a current one.
+    try w.writeAll("],\"inputRevision\":\"");
+    for (try details.info.dependencies.revision(gpa, details.info.document_sha256)) |byte| try w.print("{x:0>2}", .{byte});
+    try w.writeAll("\",\"packages\":[");
     for (details.info.packages.items.items, 0..) |pkg, i| {
         if (i > 0) try w.writeByte(',');
         try w.writeAll("{\"name\":");
@@ -794,6 +869,12 @@ fn writeSuccessJson(
 
     try w.writeAll(",\"uniformIdentity\":");
     try writeUniformIdentityJson(w, gpa, &details.info.identity);
+
+    // The frame program (Clock production-fixture plan, §1 item 4): controls
+    // with slot and default, guards with the work each arm selects, and each
+    // frame's ordered steps — read off the document, nothing executed. It sits
+    // beside the identity table it complements and never inside it.
+    if (details.frame_program) |program| try frame_program_report.writeJson(w, gpa, program);
 
     if (opts.target_count > 0) {
         try w.writeAll(",\"targets\":[");
@@ -900,7 +981,7 @@ fn printHelp() void {
     const surface_names = comptime blk: {
         var names: []const u8 = "";
         for (0..capabilities.surface_count) |i| {
-            const surface: capabilities.Surface = @enumFromInt(i);
+            const surface: capabilities.Surface = @fromBackingInt(@intCast(i));
             if (i > 0) names = names ++ ", ";
             names = names ++ capabilities.surfaceName(surface);
         }

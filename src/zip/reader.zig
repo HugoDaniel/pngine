@@ -198,7 +198,7 @@ pub const ZipReader = struct {
 
         // Decompress based on method
         const result = switch (entry.compression) {
-            @intFromEnum(format.Compression.store) => blk: {
+            @backingInt(format.Compression.store) => blk: {
                 // A stored entry IS its bytes: the two sizes must agree, or the
                 // central directory is lying — `alloc(uncompressed_size)` +
                 // `@memcpy(compressed_size)` was a length-mismatch trap, and at
@@ -208,7 +208,7 @@ pub const ZipReader = struct {
                     return Error.OutOfMemory;
                 break :blk copy;
             },
-            @intFromEnum(format.Compression.deflate) => blk: {
+            @backingInt(format.Compression.deflate) => blk: {
                 break :blk decompressDeflate(self.gpa, compressed_data, entry.uncompressed_size) catch
                     return Error.DecompressionFailed;
             },

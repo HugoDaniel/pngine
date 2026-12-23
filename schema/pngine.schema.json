@@ -1165,6 +1165,20 @@
       "kind": "select-section"
     },
     {
+      "code": "cross_ref_unenforceable",
+      "severity": "warn",
+      "message": "value-kind `activatable-step` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator",
+      "plugin": "pngine",
+      "kind": "activatable-step"
+    },
+    {
+      "code": "cross_ref_annotation_only",
+      "severity": "info",
+      "message": "value-kind `activatable-step` cross-ref annotation surfaces target-form=`render-pass | compute-pass` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema",
+      "plugin": "pngine",
+      "kind": "activatable-step"
+    },
+    {
       "code": "head_set_emitted_via_oneof_refs",
       "severity": "info",
       "message": "value-kind `pass-section` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`",
@@ -17233,6 +17247,274 @@
         ]
       }
     },
+    "form.pngine.activate": {
+      "type": "object",
+      "description": "An activation request: work a host makes conditional without editing the document. Each pass in :perform runs at its existing reference sites only when every comparison on :when holds — emitted as a (step-group :when …) around that step. The compiler refuses a request whose skipped pass leaves a later reader without a producer, and leaves a pass it cannot decide about unconditional.",
+      "properties": {
+        "$form": {
+          "const": "activate"
+        },
+        "$ns": {
+          "const": "pngine"
+        },
+        "above": {
+          "description": "Holds when the control is greater than this value. Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "at-least": {
+          "description": "Holds when the control is greater than or equal to this value. Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "at-most": {
+          "description": "Holds when the control is less than or equal to this value. Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "below": {
+          "description": "Holds when the control is less than this value. Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "is": {
+          "description": "Holds when the control equals this value (an exact f32 comparison). Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "is-not": {
+          "description": "Holds when the control does not equal this value. Written beside another comparison key, both must hold — two keys make a window.",
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "define",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "real-value",
+            "define-ref"
+          ]
+        },
+        "name": {
+          "description": "Request name, unique in the document's one namespace: it identifies the request in diagnostics and in the frame program.",
+          "type": "object",
+          "properties": {
+            "$sym": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "$sym"
+          ],
+          "additionalProperties": false
+        },
+        "perform": {
+          "description": "The passes the request makes conditional, by the names the frames perform them under. Every frame site of each is wrapped; a pass no frame performs outside :init is refused, because one-time work is unconditional.",
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "$sym": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "$sym"
+            ],
+            "additionalProperties": false,
+            "x-sjon-cross-ref": {
+              "target-forms": [
+                "render-pass",
+                "compute-pass"
+              ],
+              "name-key": "name",
+              "acyclic": false
+            }
+          },
+          "minItems": 1,
+          "maxItems": 64
+        },
+        "when": {
+          "description": "The request's subject: the builtin control time, or a (control …) name. The named passes run only when every comparison key holds. Required: a request with no condition selects nothing.",
+          "anyOf": [
+            {
+              "oneOf": [
+                {
+                  "const": {
+                    "$sym": "time"
+                  },
+                  "description": "The built-in control the engine sets every frame: seconds since the frame program started. Needs no (control …) declaration; the compiler reserves the name, so a declared control cannot shadow it."
+                }
+              ]
+            },
+            {
+              "type": "object",
+              "properties": {
+                "$sym": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "$sym"
+              ],
+              "additionalProperties": false,
+              "x-sjon-cross-ref": {
+                "target-form": "pngine/control",
+                "name-key": "name",
+                "acyclic": false
+              }
+            }
+          ],
+          "x-sjon-union-alternatives": [
+            "builtin-control",
+            "control-ref"
+          ]
+        }
+      },
+      "required": [
+        "$form",
+        "name",
+        "when",
+        "perform"
+      ],
+      "additionalProperties": false
+    },
     "form.pngine.mip-chain": {
       "type": "object",
       "description": "Generate a (texture …)'s mip levels from level 0 with a named step-group of ordinary render passes. Sugar: pngine/mips-v1.",
@@ -19133,6 +19415,9 @@
     },
     {
       "$ref": "#/$defs/form.pngine.select"
+    },
+    {
+      "$ref": "#/$defs/form.pngine.activate"
     },
     {
       "$ref": "#/$defs/form.pngine.mip-chain"

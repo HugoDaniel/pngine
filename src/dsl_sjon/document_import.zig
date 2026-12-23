@@ -159,6 +159,10 @@ pub const Options = struct {
     /// dependency list for the whole compile. Null on every caller that does
     /// not ask.
     dependencies: ?*file_resolver.DependencyList = null,
+    /// Optional caller-owned list of the imports this composition TRIED to read
+    /// and could not — the Emitter's `unresolved` sink, for documents. The
+    /// importer that named each one is its referrer. Null when not asked.
+    unresolved: ?*file_resolver.UnresolvedList = null,
     /// The root document's own path RELATIVE TO THE RESOLVER'S ROOT, when the
     /// caller knows it. Supplying it is what lets a document that imports
     /// ITSELF, directly or through a chain, be reported as the cycle it is;
@@ -493,6 +497,10 @@ fn resolveImport(b: *Builder, importer: u32, tree: *const Tree, imp: ImportForm)
     try b.docs.ensureUnusedCapacity(b.gpa, 1);
     const bytes = r.read(b.gpa, imp.file, MAX_DOCUMENT_BYTES) catch |err| {
         if (b.options.needs) |n| n.add(imp.file, err);
+        // The attempt is recorded from THIS read's error, before the refusal.
+        if (file_resolver.UnresolvedReason.fromReadError(err) != null) {
+            recordUnresolved(b, importer, tree, imp.file_node, imp.file, err) catch return error.OutOfMemory;
+        }
         reportRead(b, importer, tree, imp.file_node, imp.file, err);
         return error.ImportError;
     };
@@ -570,7 +578,7 @@ fn rebind(b: *Builder, importer_doc: u32, importer: *const Tree, doc_index: u32,
 /// has been emitted is a cycle, which is the whole cycle check.
 fn postOrder(b: *Builder) Error![]const u32 {
     const State = enum { unseen, entered, emitted };
-    var state = [_]State{.unseen} ** MAX_DOCUMENTS;
+    var state: [MAX_DOCUMENTS]State = @splat(.unseen);
     const Frame = struct { doc: u32, exit: bool };
 
     var stack: std.ArrayList(Frame) = .empty;
@@ -712,6 +720,42 @@ fn report(options: Options, comptime fmt: []const u8, args: anytype, loc: ?Diag.
     if (options.diag) |d| d.reportAt(.sjon, loc, "", fmt, args);
 }
 
+/// `report` for a refusal ABOUT a file an import names. The stderr line is
+/// `report`'s, word for word; a sink's entry additionally carries the code and
+/// the requested path as structure.
+fn reportRequested(
+    options: Options,
+    code: []const u8,
+    requested: []const u8,
+    comptime fmt: []const u8,
+    args: anytype,
+    loc: ?Diag.Located,
+) void {
+    comptime std.debug.assert(fmt.len > 0);
+    std.debug.assert(requested.len > 0);
+    if (builtin.target.os.tag != .freestanding and options.diag == null)
+        std.debug.print("error: " ++ fmt ++ "\n", args);
+    if (options.diag) |d| d.reportAtCodeRequested(.sjon, loc, code, requested, "", fmt, args);
+}
+
+/// Record one import the composition tried and could not read: the path, the
+/// reason this read returned, and the importing document as the referrer.
+fn recordUnresolved(
+    b: *Builder,
+    importer: u32,
+    tree: *const Tree,
+    node: NodeIndex,
+    path: []const u8,
+    err: file_resolver.ReadError,
+) error{OutOfMemory}!void {
+    const list = b.options.unresolved orelse return;
+    const reason = file_resolver.UnresolvedReason.fromReadError(err) orelse return;
+    std.debug.assert(importer < b.docs.items.len);
+    const doc = b.docs.items[importer];
+    const lc = Diag.lineColOf(doc.text, tree.spanOf(node).start);
+    try list.add(b.gpa, .import, path, reason, lc.line, lc.col, b.pathOf(doc));
+}
+
 /// Report against a node of the IMPORTING document, with that document's own
 /// line and column.
 ///
@@ -744,6 +788,35 @@ fn reportAt(
     report(b.options, fmt, args, .{ .line = lc.line, .col = lc.col, .file = b.pathOf(doc) });
 }
 
+/// `reportAt` for a read refusal, which is about the requested file: the entry
+/// carries that file's code and path beside the importer's position.
+fn reportAtRequested(
+    b: *Builder,
+    importer: u32,
+    tree: *const Tree,
+    node: NodeIndex,
+    path: []const u8,
+    err: file_resolver.ReadError,
+    comptime fmt: []const u8,
+    args: anytype,
+) void {
+    std.debug.assert(importer < b.docs.items.len);
+    // A caller with no file fact to report gets the plain located entry.
+    const reason = file_resolver.UnresolvedReason.fromReadError(err) orelse {
+        reportAt(b, importer, tree, node, fmt, args);
+        return;
+    };
+    const doc = b.docs.items[importer];
+    const lc = Diag.lineColOf(doc.text, tree.spanOf(node).start);
+    // The same spelling the attempt record reports for this path.
+    var display_buf: [file_resolver.MAX_PATH]u8 = undefined;
+    reportRequested(b.options, reason.code(), file_resolver.displayPath(path, &display_buf), fmt, args, .{
+        .line = lc.line,
+        .col = lc.col,
+        .file = b.pathOf(doc),
+    });
+}
+
 fn reportCycle(b: *Builder, doc_index: u32) void {
     const path = b.pathOf(b.docs.items[doc_index]);
     const named = if (path.len == 0) "the root document" else path;
@@ -767,14 +840,14 @@ fn reportRead(
 ) void {
     switch (err) {
         error.NotFound => if (b.options.injected) {
-            reportAt(b, importer, tree, node, "cannot read '{s}': it is not in the file table given to the compiler — a host with no filesystem must supply every document an import names", .{path});
+            reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': it is not in the file table given to the compiler — a host with no filesystem must supply every document an import names", .{path});
         } else {
-            reportAt(b, importer, tree, node, "cannot read '{s}': no such file — the path is resolved against the document's directory (the cwd for piped source)", .{path});
+            reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': no such file — the path is resolved against the document's directory (the cwd for piped source)", .{path});
         },
-        error.InvalidPath => reportAt(b, importer, tree, node, "cannot read '{s}': the path must be relative and stay inside the document's directory — no leading '/', no drive letter, no '..' that climbs out", .{path}),
-        error.Symlink => reportAt(b, importer, tree, node, "cannot read '{s}': a directory or file on that path is a symbolic link — the path rules are text-only, so a link is refused rather than followed out of the document's directory", .{path}),
-        error.TooLarge => reportAt(b, importer, tree, node, "cannot read '{s}': the document reaches the {d} byte limit for a referenced file", .{ path, MAX_DOCUMENT_BYTES }),
-        error.ReadFailed => reportAt(b, importer, tree, node, "cannot read '{s}': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all", .{path}),
+        error.InvalidPath => reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': the path must be relative and stay inside the document's directory — no leading '/', no drive letter, no '..' that climbs out", .{path}),
+        error.Symlink => reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': a directory or file on that path is a symbolic link — the path rules are text-only, so a link is refused rather than followed out of the document's directory", .{path}),
+        error.TooLarge => reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': the document reaches the {d} byte limit for a referenced file", .{ path, MAX_DOCUMENT_BYTES }),
+        error.ReadFailed => reportAtRequested(b, importer, tree, node, path, err, "cannot read '{s}': the host would not hand the bytes over — a permission bit, a directory named as a file, or a host with no IO at all", .{path}),
         error.OutOfMemory => report(b.options, "out of memory reading '{s}'", .{path}, null),
     }
 }

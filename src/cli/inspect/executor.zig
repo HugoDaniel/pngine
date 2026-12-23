@@ -127,8 +127,8 @@ const ModuleRequirements = struct {
 
 /// One instruction-stream fact a requirement row is reached by.
 const BytecodeScan = struct {
-    bits: RequirementBits = .initEmpty(),
-    facts: selection_facts.SelectionFactSet = selection_facts.SelectionFactSet.initEmpty(),
+    bits: RequirementBits = .empty,
+    facts: selection_facts.SelectionFactSet = selection_facts.SelectionFactSet.empty,
     unknown: ?UnknownInstruction = null,
 };
 
@@ -196,7 +196,7 @@ fn moduleRequirements(arena: Allocator, module: *const format.Module) !ModuleReq
     if (scan.bits.isSet(capabilities.resource_shader_index)) {
         for (0..module.wgsl.count()) |wi| {
             const entry = module.wgsl.get(@intCast(wi)) orelse continue;
-            const code = module.data.get(@enumFromInt(entry.data_id));
+            const code = module.data.get(@fromBackingInt(@intCast(entry.data_id)));
             pngine.dsl_sjon.scanWgslFeatures(arena, code, &features) catch return error.OutOfMemory;
         }
         if (features.items.items.len > 0) {
@@ -253,7 +253,7 @@ fn scanBytecode(arena: Allocator, module: *const format.Module) !BytecodeScan {
             scan.unknown = .{ .offset = pc, .byte = byte };
             break;
         }
-        const op: pngine.opcodes.OpCode = @enumFromInt(byte);
+        const op: pngine.opcodes.OpCode = @fromBackingInt(@intCast(byte));
         const skip = pngine.wire_schema.skipParamsChecked(bc, pc + 1, op);
         if (skip.unknown_wasm_arg) |arg| {
             // An unnamed argument tag has no value width, so the rest of the
@@ -276,7 +276,7 @@ fn scanBytecode(arena: Allocator, module: *const format.Module) !BytecodeScan {
                 if (decodeOperands(.create_texture, operands)) |p| {
                     if (std.math.cast(u16, p.v0)) |texture_id| {
                         const descriptor = js_descriptors.parseExplicitTextureDescriptor(
-                            module.data.get(@enumFromInt(std.math.cast(u16, p.v1) orelse 0xFFFF)),
+                            module.data.get(@fromBackingInt(@intCast(std.math.cast(u16, p.v1) orelse 0xFFFF))),
                         );
                         creates.put(arena, texture_id, descriptor) catch return error.OutOfMemory;
                     }
@@ -306,11 +306,11 @@ fn scanBytecode(arena: Allocator, module: *const format.Module) !BytecodeScan {
                             .rows_per_image = if ((p.flags & (1 << 1)) != 0) p.rows_per_image else null,
                             .origin = .{ .x = p.origin_x, .y = p.origin_y, .z = p.origin_z },
                             .mip_level = p.mip_level,
-                            .aspect = @enumFromInt(p.aspect),
+                            .aspect = @fromBackingInt(@intCast(p.aspect)),
                             .size = null,
                         };
                         const data_len: u64 = if (std.math.cast(u16, p.data_id)) |data_id|
-                            module.data.get(@enumFromInt(data_id)).len
+                            module.data.get(@fromBackingInt(@intCast(data_id))).len
                         else
                             0;
                         pending.append(arena, .{
@@ -397,8 +397,8 @@ fn decodeOperands(
 /// the enum is non-exhaustive (it has a `_` member), so `fromInt` hands back an
 /// unnamed tag for any byte and `@tagName` panics on it.
 fn isNamedOpcode(byte: u8) bool {
-    inline for (@typeInfo(pngine.opcodes.OpCode).@"enum".fields) |field| {
-        if (field.value == byte) return true;
+    inline for (@typeInfo(pngine.opcodes.OpCode).@"enum".field_values) |field_value| {
+        if (field_value == byte) return true;
     }
     return false;
 }
@@ -431,7 +431,7 @@ fn requirementForRow(
                 };
             }
             built[i] = .{
-                .name = try arena.dupe(u8, module.strings.get(@enumFromInt(entry.name_string_id))),
+                .name = try arena.dupe(u8, module.strings.get(@fromBackingInt(@intCast(entry.name_string_id)))),
                 .value = entry.value,
             };
         }
@@ -523,7 +523,7 @@ fn collectPayloadReports(
 /// container whose payloads all report nothing fails closed with the pseudo
 /// requirement rather than an empty array.
 fn aggregateRequirements(arena: Allocator, payloads: []const types.PayloadInfo) ![]const types.RequirementInfo {
-    var bits: RequirementBits = .initEmpty();
+    var bits: RequirementBits = .empty;
     var undecodable: ?[]const u8 = null;
     for (payloads) |payload| {
         for (payload.requirements) |requirement| {

@@ -1098,7 +1098,7 @@ pub fn skipValue(data: []const u8, pos: usize, vt: u8) usize {
 // to "rgba8unorm"; the exhaustive enums use intToEnum with the same defaults
 // the old tables carried in their `else` arms.
 fn textureFormatStr(val: u8) []const u8 {
-    return @as(descriptors.TextureFormat, @enumFromInt(val)).toWebGPU();
+    return @as(descriptors.TextureFormat, @fromBackingInt(@intCast(val))).toWebGPU();
 }
 
 fn filterModeStr(val: u8) []const u8 {

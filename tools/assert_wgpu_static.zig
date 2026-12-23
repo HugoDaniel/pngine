@@ -32,11 +32,11 @@ const Allocator = std.mem.Allocator;
 /// The dylib load commands (plus their common supertype), by std.macho's
 /// spellings — every way a Mach-O binary can name a dynamic dependency.
 const macho_dylib_cmds = [_]u32{
-    @intFromEnum(std.macho.LC.LOAD_DYLIB),
-    @intFromEnum(std.macho.LC.LOAD_WEAK_DYLIB),
-    @intFromEnum(std.macho.LC.REEXPORT_DYLIB),
-    @intFromEnum(std.macho.LC.LAZY_LOAD_DYLIB),
-    @intFromEnum(std.macho.LC.LOAD_UPWARD_DYLIB),
+    @backingInt(std.macho.LC.LOAD_DYLIB),
+    @backingInt(std.macho.LC.LOAD_WEAK_DYLIB),
+    @backingInt(std.macho.LC.REEXPORT_DYLIB),
+    @backingInt(std.macho.LC.LAZY_LOAD_DYLIB),
+    @backingInt(std.macho.LC.LOAD_UPWARD_DYLIB),
 };
 
 pub fn main(init: std.process.Init) !u8 {

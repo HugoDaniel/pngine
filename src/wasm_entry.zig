@@ -186,7 +186,7 @@ const PassRange = struct {
     start: u32,
     end: u32,
 };
-var pass_ranges: [MAX_PASSES]PassRange = [_]PassRange{.{ .start = 0, .end = 0 }} ** MAX_PASSES;
+var pass_ranges: [MAX_PASSES]PassRange = @splat(.{ .start = 0, .end = 0 });
 var pass_count: u32 = 0;
 
 /// Which passes an `exec_pass_once` has already run, per pass id, for the life
@@ -391,7 +391,7 @@ pub export fn init() u32 {
     frame_counter = 0;
     resources_created = false;
     pass_count = 0;
-    pass_ranges = [_]PassRange{.{ .start = 0, .end = 0 }} ** MAX_PASSES;
+    pass_ranges = @splat(.{ .start = 0, .end = 0 });
     pass_executed_once = @splat(false);
     frame_count = 0;
     pinned_frame = NO_FRAME;
@@ -659,12 +659,12 @@ fn executeResourceCreation(cmds: *CommandBuffer) void {
     for (0..MAX_EXEC_ITERATIONS) |_| {
         if (pc >= bytecode.len) break;
 
-        const op: OpCode = @enumFromInt(bytecode[pc]);
+        const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         pc += 1;
         op_count += 1;
 
         // Debug: log each opcode
-        dbg("op[{d}]=0x{x:0>2} pc={d}", .{ op_count, @intFromEnum(op), pc });
+        dbg("op[{d}]=0x{x:0>2} pc={d}", .{ op_count, @backingInt(op), pc });
 
         // Stop at first frame definition
         if (op == .define_frame) break;
@@ -681,7 +681,7 @@ fn executeResourceCreation(cmds: *CommandBuffer) void {
             // Scan for end_pass_def to find pass body end
             for (0..MAX_EXEC_ITERATIONS) |_| {
                 if (pc >= bytecode.len) break;
-                const inner_op: OpCode = @enumFromInt(bytecode[pc]);
+                const inner_op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
                 pc += 1;
                 if (inner_op == .end_pass_def) break;
                 skipOpcodeParams(bytecode, &pc, inner_op);
@@ -795,7 +795,7 @@ fn executeFrame(cmds: *CommandBuffer, width: u32, height: u32) void {
     for (0..MAX_EXEC_ITERATIONS) |_| {
         if (pc >= bytecode.len) break;
 
-        const op: OpCode = @enumFromInt(bytecode[pc]);
+        const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         pc += 1;
 
         if (op == .end_frame) break;
@@ -892,7 +892,7 @@ fn executeFrame(cmds: *CommandBuffer, width: u32, height: u32) void {
             var holds = false;
             if (op == .exec_if) {
                 const slot = bytecode[instr + 1];
-                const comparison: opcodes.ControlComparison = @enumFromInt(bytecode[instr + 2]);
+                const comparison: opcodes.ControlComparison = @fromBackingInt(@intCast(bytecode[instr + 2]));
                 // In bounds by the min_len check. An align(1) load: the
                 // wire carries the f32's bits little-endian at an
                 // unaligned offset, and one i32.load is the whole read.
@@ -914,7 +914,7 @@ fn executeFrame(cmds: *CommandBuffer, width: u32, height: u32) void {
                         .above => value > constant,
                         .at_least => value >= constant,
                         .at_most => value <= constant,
-                        // The enum is non-exhaustive so @enumFromInt is
+                        // The enum is non-exhaustive so @fromBackingInt is
                         // not UB; an unknown tag is malformed input.
                         // Refuse, never guess a comparison.
                         _ => b: {
@@ -953,7 +953,7 @@ fn executePassBody(cmds: *CommandBuffer, bytecode: []const u8, start: u32, end: 
     for (0..MAX_EXEC_ITERATIONS) |_| {
         if (pc >= end_pc or pc >= bytecode.len) break;
 
-        const op: OpCode = @enumFromInt(bytecode[pc]);
+        const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         pc += 1;
 
         // Skip pass structure opcodes (we're inside the pass body)
@@ -1306,8 +1306,8 @@ fn execRenderPass(cmds: *CommandBuffer, bytecode: []const u8, pc: *usize, op: Op
                     const h = readAttachmentHead(bytecode, pc);
                     attachments[i] = .{
                         .texture_id = h.target,
-                        .load_op = @enumFromInt(h.load_op),
-                        .store_op = @enumFromInt(h.store_op),
+                        .load_op = @fromBackingInt(@intCast(h.load_op)),
+                        .store_op = @fromBackingInt(@intCast(h.store_op)),
                         .clear_r_bits = h.clear_r_bits,
                         .clear_g_bits = h.clear_g_bits,
                         .clear_b_bits = h.clear_b_bits,
@@ -1337,8 +1337,8 @@ fn execRenderPass(cmds: *CommandBuffer, bytecode: []const u8, pc: *usize, op: Op
                     const resolve_target = read_varint(bytecode, pc);
                     attachments[i] = .{
                         .target = h.target,
-                        .load_op = @enumFromInt(h.load_op),
-                        .store_op = @enumFromInt(h.store_op),
+                        .load_op = @fromBackingInt(@intCast(h.load_op)),
+                        .store_op = @fromBackingInt(@intCast(h.store_op)),
                         .clear_r_bits = h.clear_r_bits,
                         .clear_g_bits = h.clear_g_bits,
                         .clear_b_bits = h.clear_b_bits,
@@ -1638,13 +1638,13 @@ fn execTexture(cmds: *CommandBuffer, bytecode: []const u8, pc: *usize, op: OpCod
                             .texture_id = source_id,
                             .mip_level = o.source_mip,
                             .origin = .{ .x = o.source_origin_x, .y = o.source_origin_y, .z = o.source_origin_z },
-                            .aspect = @enumFromInt(o.source_aspect),
+                            .aspect = @fromBackingInt(@intCast(o.source_aspect)),
                         },
                         .destination = .{
                             .texture_id = destination_id,
                             .mip_level = o.destination_mip,
                             .origin = .{ .x = o.destination_origin_x, .y = o.destination_origin_y, .z = o.destination_origin_z },
-                            .aspect = @enumFromInt(o.destination_aspect),
+                            .aspect = @fromBackingInt(@intCast(o.destination_aspect)),
                         },
                         .size = if (has_size) texture_layout.Extent{
                             .width = o.size_width,
@@ -1736,7 +1736,7 @@ fn execWasm(cmds: *CommandBuffer, bytecode: []const u8, pc: *usize, op: OpCode) 
                 // Args start at current pc, format: [arg_type:u8][value?:0-4 bytes]...
                 const args_start = pc.*;
                 for (0..arg_count) |_| {
-                    const arg_type: opcodes.WasmArgType = @enumFromInt(readByteClamped(bytecode, pc));
+                    const arg_type: opcodes.WasmArgType = @fromBackingInt(@intCast(readByteClamped(bytecode, pc)));
                     pc.* = @min(pc.* + arg_type.valueByteSize(), bytecode.len);
                 }
                 const args_end = pc.*;
@@ -1837,7 +1837,7 @@ fn scanFrameDefinitions() void {
         if (pc >= bytecode.len) break;
         if (frame_count >= MAX_FRAMES) break;
 
-        const op: OpCode = @enumFromInt(bytecode[pc]);
+        const op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         pc += 1;
 
         if (op == .define_frame) {
@@ -1864,7 +1864,7 @@ fn scanFrameDefinitions() void {
             // own pc IS the frame end the guard-skip check needs (§7.3).
             for (0..MAX_EXEC_ITERATIONS) |_| {
                 if (pc >= bytecode.len) break;
-                const inner_op: OpCode = @enumFromInt(bytecode[pc]);
+                const inner_op: OpCode = @fromBackingInt(@intCast(bytecode[pc]));
                 pc += 1;
                 if (inner_op == .end_frame) {
                     frame_entries[frame_count - 1].end_pc = @intCast(pc - 1);
@@ -2016,7 +2016,7 @@ fn writeLayoutFrom(o: anytype) texture_layout.WriteLayout {
         .rows_per_image = if (has_rows_per_image) o.rows_per_image else null,
         .origin = .{ .x = o.origin_x, .y = o.origin_y, .z = o.origin_z },
         .mip_level = o.mip_level,
-        .aspect = @enumFromInt(o.aspect),
+        .aspect = @fromBackingInt(@intCast(o.aspect)),
         .size = if (has_size) .{
             .width = o.size_width,
             .height = o.size_height,
@@ -2058,7 +2058,7 @@ fn execTextureBufferCopy(cmds: *CommandBuffer, bytecode: []const u8, pc: *usize,
         .rows_per_image = if (has_rows_per_image) rows_per_image else null,
         .origin = .{ .x = origin_x, .y = origin_y, .z = origin_z },
         .mip_level = mip_level,
-        .aspect = @enumFromInt(aspect),
+        .aspect = @fromBackingInt(@intCast(aspect)),
         .size = if (has_size) .{
             .width = size_width,
             .height = size_height,

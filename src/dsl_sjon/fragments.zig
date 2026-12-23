@@ -1060,7 +1060,7 @@ pub fn refuseUnreachedCycles(
 
     // Reachability from every declared root, unioned. A fragment a root imports
     // is reachable, and so is everything its `:imports` transitively names.
-    var reachable = [_]bool{false} ** MAX_FRAGMENTS;
+    var reachable: [MAX_FRAGMENTS]bool = @splat(false);
     var pending: [MAX_FRAGMENTS]u32 = undefined;
     var pending_len: u32 = 0;
     for (root_imports) |name| {
@@ -1084,7 +1084,7 @@ pub fn refuseUnreachedCycles(
     }
 
     const Visit = enum(u2) { unseen, on_path, done };
-    var state: [MAX_FRAGMENTS]Visit = [_]Visit{.unseen} ** MAX_FRAGMENTS;
+    var state: [MAX_FRAGMENTS]Visit = @splat(.unseen);
     var stack: [MAX_FRAGMENTS]GraphFrame = undefined;
 
     var start: u32 = 0;

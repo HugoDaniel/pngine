@@ -228,7 +228,7 @@ const c = wgpu.c;
 // 256 B then truncated even that: naga's message carries a source snippet, and
 // the sentence naming the unsupported extension was cut mid-word.
 var oracle_error: Atomic(bool) = Atomic(bool).init(false);
-var oracle_msg_buf: [1024]u8 = [_]u8{0} ** 1024;
+var oracle_msg_buf: [1024]u8 = @splat(0);
 var oracle_msg_len: Atomic(u32) = Atomic(u32).init(0);
 
 fn oracleErrorCallback(
@@ -305,7 +305,7 @@ var stub_warned: [32][]const u8 = undefined;
 var stub_warned_count: usize = 0;
 
 /// Once-per-byte dedup for the decodeTextureFormat fallback warning (spec/05).
-var warned_format_bytes = std.StaticBitSet(256).initEmpty();
+var warned_format_bytes: std.StaticBitSet(256) = .empty;
 
 /// Native-stub honesty state. render.zig consults `anyHit()` in strict mode
 /// (the coverage gate) to reclassify an OK-via-no-op render as `stub`.
@@ -392,22 +392,22 @@ pub const RequiredLimits = c.WGPULimits;
 pub fn buildRequiredLimits(module: *const Module) c.WGPULimits {
     var lim: c.WGPULimits = undefined;
     lim.nextInChain = null;
-    inline for (@typeInfo(c.WGPULimits).@"struct".fields) |f| {
-        if (comptime std.mem.eql(u8, f.name, "nextInChain")) continue;
-        @field(lim, f.name) = switch (@typeInfo(f.type).int.bits) {
+    inline for (@typeInfo(c.WGPULimits).@"struct".field_names, @typeInfo(c.WGPULimits).@"struct".field_types) |field_name, field_type| {
+        if (comptime std.mem.eql(u8, field_name, "nextInChain")) continue;
+        @field(lim, field_name) = switch (@typeInfo(field_type).int.bits) {
             32 => c.WGPU_LIMIT_U32_UNDEFINED,
             64 => c.WGPU_LIMIT_U64_UNDEFINED,
             else => comptime unreachable,
         };
     }
     for (module.limits.entries.items) |entry| {
-        const name = module.strings.get(@enumFromInt(entry.name_string_id));
-        inline for (@typeInfo(c.WGPULimits).@"struct".fields) |f| {
-            if (comptime std.mem.eql(u8, f.name, "nextInChain")) continue;
-            if (std.mem.eql(u8, f.name, name)) {
+        const name = module.strings.get(@fromBackingInt(@intCast(entry.name_string_id)));
+        inline for (@typeInfo(c.WGPULimits).@"struct".field_names, @typeInfo(c.WGPULimits).@"struct".field_types) |field_name, field_type| {
+            if (comptime std.mem.eql(u8, field_name, "nextInChain")) continue;
+            if (std.mem.eql(u8, field_name, name)) {
                 // Authored values fit u32 (schema repr); a value that doesn't fit
                 // the field keeps the sentinel rather than trapping.
-                @field(lim, f.name) = std.math.cast(f.type, entry.value) orelse @field(lim, f.name);
+                @field(lim, field_name) = std.math.cast(field_type, entry.value) orelse @field(lim, field_name);
             }
         }
     }
@@ -938,34 +938,34 @@ pub const WgpuNativeGPU = struct {
             .current_surface_texture = null,
             .offscreen_texture = offscreen_texture,
             .offscreen_view = offscreen_view,
-            .buffers = [_]?wgpu.Buffer{null} ** MAX_BUFFERS,
-            .textures = [_]?wgpu.Texture{null} ** MAX_TEXTURES,
-            .texture_views = [_]?wgpu.TextureView{null} ** MAX_TEXTURE_VIEWS,
-            .explicit_texture_views = [_]?wgpu.TextureView{null} ** MAX_TEXTURE_VIEWS,
-            .explicit_view_texture_ids = [_]u16{0xFFFF} ** MAX_TEXTURE_VIEWS,
-            .explicit_view_aspects = [_]u8{0} ** MAX_TEXTURE_VIEWS,
-            .samplers = [_]?wgpu.Sampler{null} ** MAX_SAMPLERS,
-            .shaders = [_]?wgpu.ShaderModule{null} ** MAX_SHADERS,
-            .render_pipelines = [_]?wgpu.RenderPipeline{null} ** MAX_RENDER_PIPELINES,
-            .compute_pipelines = [_]?wgpu.ComputePipeline{null} ** MAX_COMPUTE_PIPELINES,
-            .bind_groups = [_]?wgpu.BindGroup{null} ** MAX_BIND_GROUPS,
-            .bind_group_layouts = [_]?wgpu.BindGroupLayout{null} ** MAX_BIND_GROUP_LAYOUTS,
-            .pipeline_layouts = [_]?wgpu.PipelineLayout{null} ** MAX_PIPELINE_LAYOUTS,
+            .buffers = @splat(null),
+            .textures = @splat(null),
+            .texture_views = @splat(null),
+            .explicit_texture_views = @splat(null),
+            .explicit_view_texture_ids = @splat(0xFFFF),
+            .explicit_view_aspects = @splat(0),
+            .samplers = @splat(null),
+            .shaders = @splat(null),
+            .render_pipelines = @splat(null),
+            .compute_pipelines = @splat(null),
+            .bind_groups = @splat(null),
+            .bind_group_layouts = @splat(null),
+            .pipeline_layouts = @splat(null),
             .encoder = null,
             .render_pass = null,
             .compute_pass = null,
             .current_depth_view = null,
-            .pending_depth_load_op = @intFromEnum(LoadOp.clear),
-            .pending_depth_store_op = @intFromEnum(StoreOp.store),
-            .pending_stencil_load_op = @intFromEnum(LoadOp.clear),
-            .pending_stencil_store_op = @intFromEnum(StoreOp.store),
+            .pending_depth_load_op = @backingInt(LoadOp.clear),
+            .pending_depth_store_op = @backingInt(StoreOp.store),
+            .pending_stencil_load_op = @backingInt(LoadOp.clear),
+            .pending_stencil_store_op = @backingInt(StoreOp.store),
             .pending_depth_clear_value = 1.0,
             .pending_stencil_clear_value = 0,
             .module = null,
             .width = width,
             .height = height,
-            .texture_formats = [_]c_uint{c.WGPUTextureFormat_BGRA8Unorm} ** MAX_TEXTURES,
-            .texture_descriptors = [_]?texture_layout.TextureDescriptor{null} ** MAX_TEXTURES,
+            .texture_formats = @splat(c.WGPUTextureFormat_BGRA8Unorm),
+            .texture_descriptors = @splat(null),
             .time = 0.0,
             .frame_counter = 0,
         };
@@ -1229,7 +1229,7 @@ pub const WgpuNativeGPU = struct {
                     },
                     .enum_val => switch (tf) {
                         .format => {
-                            tex_format_code = @enumFromInt(tlvByte(field.scalar));
+                            tex_format_code = @fromBackingInt(@intCast(tlvByte(field.scalar)));
                             tex_format = decodeTextureFormat(tlvByte(field.scalar));
                         },
                         .usage => tex_usage = decodeTextureUsage(tlvByte(field.scalar)),
@@ -2626,10 +2626,10 @@ pub const WgpuNativeGPU = struct {
     /// begin_render_pass{,_mrt} after `setupDepthAttachment` has consumed them, so
     /// a following pass that emits no `set_pass_depth_stencil_ops` sees defaults.
     fn resetPendingDepthStencilOps(self: *Self) void {
-        self.pending_depth_load_op = @intFromEnum(LoadOp.clear);
-        self.pending_depth_store_op = @intFromEnum(StoreOp.store);
-        self.pending_stencil_load_op = @intFromEnum(LoadOp.clear);
-        self.pending_stencil_store_op = @intFromEnum(StoreOp.store);
+        self.pending_depth_load_op = @backingInt(LoadOp.clear);
+        self.pending_depth_store_op = @backingInt(StoreOp.store);
+        self.pending_stencil_load_op = @backingInt(LoadOp.clear);
+        self.pending_stencil_store_op = @backingInt(StoreOp.store);
         self.pending_depth_clear_value = 1.0;
         self.pending_stencil_clear_value = 0;
         assert(self.pending_depth_load_op == 1 and self.pending_stencil_load_op == 1);
@@ -3647,7 +3647,7 @@ pub const WgpuNativeGPU = struct {
                 .y = write.origin.y,
                 .z = write.origin.z,
             },
-            .aspect = decodeTextureAspect(@intFromEnum(write.aspect)),
+            .aspect = decodeTextureAspect(@backingInt(write.aspect)),
         };
         // `offset` stays relative to the data entry's first byte; the source is
         // the full entry, as the command decoder's window is.
@@ -3824,7 +3824,7 @@ pub const WgpuNativeGPU = struct {
                 .y = copy.source.origin.y,
                 .z = copy.source.origin.z,
             },
-            .aspect = decodeTextureAspect(@intFromEnum(copy.source.aspect)),
+            .aspect = decodeTextureAspect(@backingInt(copy.source.aspect)),
         };
         const destination_info = c.WGPUTexelCopyTextureInfo{
             .texture = destination.texture,
@@ -3834,7 +3834,7 @@ pub const WgpuNativeGPU = struct {
                 .y = copy.destination.origin.y,
                 .z = copy.destination.origin.z,
             },
-            .aspect = decodeTextureAspect(@intFromEnum(copy.destination.aspect)),
+            .aspect = decodeTextureAspect(@backingInt(copy.destination.aspect)),
         };
         const copy_size = c.WGPUExtent3D{
             .width = layout.copy_extent.width,
@@ -3881,7 +3881,7 @@ pub const WgpuNativeGPU = struct {
             .texture = texture,
             .mipLevel = write.mip_level,
             .origin = .{ .x = write.origin.x, .y = write.origin.y, .z = write.origin.z },
-            .aspect = decodeTextureAspect(@intFromEnum(write.aspect)),
+            .aspect = decodeTextureAspect(@backingInt(write.aspect)),
         };
         const copy_size = c.WGPUExtent3D{
             .width = extent.width,
@@ -3915,7 +3915,7 @@ pub const WgpuNativeGPU = struct {
             .texture = texture,
             .mipLevel = write.mip_level,
             .origin = .{ .x = write.origin.x, .y = write.origin.y, .z = write.origin.z },
-            .aspect = decodeTextureAspect(@intFromEnum(write.aspect)),
+            .aspect = decodeTextureAspect(@backingInt(write.aspect)),
         };
         const destination = c.WGPUTexelCopyBufferInfo{
             .layout = .{
@@ -4225,7 +4225,7 @@ pub const WgpuNativeGPU = struct {
 
         if (buffer_id >= MAX_BUFFERS) return; // untrusted id, same as an empty slot
         const buffer = self.buffers[buffer_id] orelse return;
-        const at_rest = [_]u8{0} ** 48;
+        const at_rest: [48]u8 = @splat(0);
         const write_size = @min(size, at_rest.len);
         if (write_size == 0) return;
         wgpu.queueWriteBuffer(self.ctx.queue, buffer, buffer_offset, at_rest[0..write_size]);
@@ -4265,8 +4265,8 @@ pub const WgpuNativeGPU = struct {
         for (attachments, 0..) |a, i| {
             const cv = try getColorTargetView(self, a.texture_id);
             if (cv.is_surface) self.latchSurfaceView(cv.view);
-            const wgpu_load_op: c_uint = if (@intFromEnum(a.load_op) == 0) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
-            const wgpu_store_op: c_uint = if (@intFromEnum(a.store_op) == 0) c.WGPUStoreOp_Store else c.WGPUStoreOp_Discard;
+            const wgpu_load_op: c_uint = if (@backingInt(a.load_op) == 0) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
+            const wgpu_store_op: c_uint = if (@backingInt(a.store_op) == 0) c.WGPUStoreOp_Store else c.WGPUStoreOp_Discard;
             color_attachments[i] = std.mem.zeroes(c.WGPURenderPassColorAttachment);
             color_attachments[i].view = cv.view;
             color_attachments[i].depthSlice = c.WGPU_DEPTH_SLICE_UNDEFINED;
@@ -4331,8 +4331,8 @@ pub const WgpuNativeGPU = struct {
             color_attachments[i] = std.mem.zeroes(c.WGPURenderPassColorAttachment);
             color_attachments[i].view = cv.view;
             color_attachments[i].depthSlice = c.WGPU_DEPTH_SLICE_UNDEFINED;
-            color_attachments[i].loadOp = if (@intFromEnum(a.load_op) == 0) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
-            color_attachments[i].storeOp = if (@intFromEnum(a.store_op) == 0) c.WGPUStoreOp_Store else c.WGPUStoreOp_Discard;
+            color_attachments[i].loadOp = if (@backingInt(a.load_op) == 0) c.WGPULoadOp_Load else c.WGPULoadOp_Clear;
+            color_attachments[i].storeOp = if (@backingInt(a.store_op) == 0) c.WGPUStoreOp_Store else c.WGPUStoreOp_Discard;
             color_attachments[i].clearValue = clearColor(a.clear_r_bits, a.clear_g_bits, a.clear_b_bits, a.clear_a_bits);
             if (a.resolve_target != opcodes.ATTACHMENT_NONE) {
                 const rv = try attachmentColorView(self, a.resolve_target);

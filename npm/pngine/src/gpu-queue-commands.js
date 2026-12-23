@@ -21,6 +21,9 @@ import {
 // gpu.js's copy having run first: that import-side-effect coupling is what left
 // AUDIO and EMBEDDED_ONLY undefined in some contexts.
 if (typeof DEBUG === "undefined") globalThis.DEBUG = false;
+// And the same for the profile flag: the pass-profile seam at submit is
+// compiled out of the EMBEDDED_ONLY bundles (viewer, core).
+if (typeof EMBEDDED_ONLY === "undefined") globalThis.EMBEDDED_ONLY = false;
 
 /** Sentinel texture id meaning "the canvas", not an entry in the texture table. */
 const CANVAS = 0xfffe;
@@ -640,7 +643,16 @@ export function dispatchQueueCommand(cmd, view, pos, ops) {
     case 0xF0: { // submit
       const enc = ops.takeEnc();
       DEBUG && ops.debug() && console.log(`[GPU] submit enc=${!!enc}`);
-      if (enc) ops.device.queue.submit([enc.finish()]);
+      // With a pass-profile collector: it resolves its open timestamp batches
+      // into this encoder before the finish, and times the finish-and-submit
+      // call. A submit with no encoder submits nothing and reports nothing.
+      // `ops.profile` exists in the dev profile only, and each hook names the
+      // build-time test too, so none of this is in the EMBEDDED_ONLY bundles.
+      if (enc) {
+        if (!EMBEDDED_ONLY) ops.profile?.()?.beforeFinish(enc);
+        ops.device.queue.submit([enc.finish()]);
+        if (!EMBEDDED_ONLY) ops.profile?.()?.submitted();
+      }
       // Readback MAP_READ buffers after submit (query numbers and texture
       // bytes are distinct consumers; the record's `kind` keeps them apart).
       const onQueryResult = ops.getOnQueryResult();

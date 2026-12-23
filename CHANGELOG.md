@@ -5,6 +5,131 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/), and
 this project adheres to [Semantic Versioning](https://semver.org/).
 
+## [Unreleased]
+
+## [4.7.0] - 2026-12-22
+
+### Changed
+
+- **The whole engine is Zig 0.17.1 code now.** Building from source requires
+  Zig 0.17.1 (`build.zig` refuses older compilers with a clear message; the
+  manifest's `minimum_zig_version` field alone enforces nothing). The npm
+  packages are unaffected at runtime — the PNG wire format, the executor ABI
+  and the v1 manifest reader are byte-for-byte what 4.6.0 shipped, pinned by
+  the golden-trace, wire-conformance and bytecode-identity suites — but every
+  artifact is rebuilt by the new toolchain:
+  - `npm/pngine/wasm/pngine.wasm` (the committed runtime-fallback executor)
+    is 15810 B (was 15801): Zig 0.17 exports the executor's stack-pointer
+    global, an extra *export* no host has to provide.
+  - The eight executor variants moved with 0.17 codegen: `core` and `compute`
+    grew ~546 B each (their budgets are re-based accordingly), the render
+    family shrank slightly, `full` is 15810 B against its 15823 B cap.
+- **Dependencies are on the 0.17.1 line**: wgslender 1.7.0 (URL-pinned to the
+  tag commit — the 0.17.1-line release of the validator every compiler
+  shares), SJON 1.9.0 (sibling path dep), and the official `translate-c`
+  2.0.2, which now translates the vendored wgpu headers at build time where
+  `@cImport` used to be (the WAMR surface is declared by hand instead).
+- **Every removed 0.16 spelling is gone** and the tree carries no deprecated
+  aliases on the hot paths: `@splat` for array repetition, parallel-slice
+  reflection, lowercase optimization modes with `runtimeSafety()` for the
+  schema-invariant guards, `.empty` set literals, `dupeSentinel`,
+  `addPassthruArgs`, `Cache.Path` build-root probes — and `@fromBackingInt` /
+  `@backingInt` throughout.
+- **Warm test runs execute again**: Zig 0.17 reuses an earlier test run when
+  nothing changed, so every test, verdict and regenerate step in `build.zig`
+  is marked `has_side_effects` — a cached `zig build test` can no longer
+  report success without testing anything.
+
+### Fixed
+
+- **Wire byte order is stated, no longer implied.** The three places that
+  reached the little-endian wire through `@bitCast` (inline float32 arrays in
+  the emitter, `emitRawU32`, the JS generator's Float32Array reader) now use
+  explicit `readInt`/`writeInt` with `.little` — identical bytes on every
+  platform pngine ships, and unambiguous on any other.
+
+### Internal
+
+- Measured gates re-based with dated attribution, not estimates: the
+  arena-at-entry ceiling (4.0 → 5.5; the 0.17 stdlib allocates 10–20% more
+  per compile, worst gated ratio 4.92× with every invariant intact) and the
+  two executor budgets above. Both re-measurements are recorded in comments
+  at the gates themselves.
+
+## [4.6.0] - 2026-12-13
+
+### Added
+
+- **Activation requests (`(activate …)`).** A host asks for a pass to run
+  only under a condition without rewriting the authored file: it sends
+  `(activate :name … :when <control> <keys…> :perform [passes…])` in a document
+  of its own, after the import. Every frame site of each named pass is wrapped
+  exactly as a hand-written guarded step group would wrap it, so the request
+  bakes to the hand-written artifact byte for byte. Whether a frame may skip
+  the passes is judged against the resource graph before anything is baked: a
+  request that would leave a reader without a producer is refused with a
+  located diagnostic naming both, and one the description cannot decide is
+  kept unconditional with a warning. `validate --json` reports each request
+  under `frameProgram.activations`.
+- **The work a frame performs, in `validate --json`.** `frameProgram` now
+  describes the work itself beside the controls and guards: `work` (every
+  pass and queue with its commands, attachments, bindings and what it does to
+  each resource), `occurrences` (the frame as submitted, each site with the
+  groups expanded to reach it and the guard arm it sits under), `resources`,
+  `modules` and `origins`, and — for every pass — whether a frame may skip it.
+  Each `dependencies` row carries the `sha256` and `size` the compile read,
+  and `inputRevision` names the document and every input as one digest, so a
+  host can tell a stale description from a current one.
+- **Failed-attempt records (`--manifest`).** When `compile --manifest` or
+  `render --manifest` fails, the on-disk manifest is left untouched and the CLI
+  writes one machine-readable JSON attempt record on stdout (`status:
+  "failed"`, `read[]` in the manifest's row shape, and `unresolved[]` with each
+  attempted absolute `path`, `displayPath`, `code`, and `referrer`).
+  `validate --json` carries the same `code` and `requestedPath` fields on
+  unreadable-file diagnostics, plus `controls`, `guards`, and `frames`
+  metadata.
+- **`@pngine/wgsl-std` reviewed WGSL package.** Ships reviewed pure-WGSL
+  `affine2d` and `surface` helpers with `pngine.package.json`, offline packed
+  install tests, and real-WebGPU verification against migrated Clock fragments.
+- **Opt-in pass-level profiling (`dev` profile).** `pngine/dev` exports
+  `setPassProfile` and `getPassProfile` for opt-in per-submission, per-pass CPU
+  and bounded GPU-timestamp reporting with zero default-viewer footprint.
+- **First-compile recovery in `vite-plugin-pngine`.** The plugin parses the
+  `--manifest` failed-attempt record from stdout, watches both read inputs and
+  unresolved paths, clears awaited paths on success, and reacts to Vite
+  `watchChange` `create`/`delete` events. Real Vite dev-server tests
+  (`__tests__/dev-server-recovery.spec.ts`) verify in-place HMR, full reloads,
+  delete/recreate restoration, and zero rebuilds when unrelated traces are
+  written beside the show.
+- **Fixed-time canvas capture (`captureFrame`).** `pngine` and `pngine/dev`
+  now export `captureFrame(p, opts?)`, the awaited counterpart of `draw(p,
+  opts?)`. It applies the same per-frame overrides inside the render lock,
+  copies the canvas texture into a 256-byte-aligned staging buffer in the same
+  worker task, trims rows to `width * 4` bytes, and resolves `{ width, height,
+  format, alphaMode, data }` (or rejects with `PngineReadbackError`). `core`,
+  `executor`, `mini`, and WASM executors are untouched.
+- **Clock production fixture & guard/reflection evidence.** Added
+  `scripts/clock-fixture.mjs`, `tests/fixtures/clock-production-fixture.json`,
+  `tests/fixtures/guard_capture_contract.sjon`,
+  `tests/fixtures/guard-capture-evidence.json`, and real-browser hardware-GPU
+  specs (`tests/e2e/clock-guards.spec.js`, `tests/e2e/capture-and-guards.spec.js`,
+  `tests/e2e/pass-profile.spec.js`, `tests/e2e/wgsl-std.spec.js`).
+
+### Fixed
+
+- `vite-plugin-pngine` now resolves `?png` imports in its `enforce: "pre"`
+  plugin relative to the importer, before Vite's own resolver maps them to
+  `.sjon` as JavaScript.
+- An edit of an installed package fragment under `node_modules` on macOS (which
+  FSEvents reports as a rename/add) now triggers recompilation through
+  `watchChange`.
+- Canonicalized `process.argv[1]` / `import.meta.url` comparisons via
+  `realpathSync` in `npm/pngine/bin/content.mjs`,
+  `npm/pngine/scripts/package-content.mjs`, and
+  `scripts/report-pngine-metrics.mjs`, and canonicalized temp directories in
+  `tests/npm/manifest.test.js` and `tests/npm/render-manifest.test.js`, clearing
+  all 14 macOS symlink failures in `tests/npm/`.
+
 ## [4.5.0] - 2026-12-04
 
 The VGPU arc: the artifact stays the unit of correctness, and every surface now

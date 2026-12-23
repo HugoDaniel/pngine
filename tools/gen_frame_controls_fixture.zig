@@ -156,10 +156,10 @@ fn checkGuarded(gpa: Allocator, pngb: []u8) !void {
     defer module.deinit(gpa);
 
     const bc = module.bytecode;
-    if (std.mem.indexOfScalar(u8, bc, @intFromEnum(OpCode.define_control)) == null) return fail("guarded: no define_control");
-    if (std.mem.indexOfScalar(u8, bc, @intFromEnum(OpCode.write_controls)) == null) return fail("guarded: no write_controls");
-    if (std.mem.indexOfScalar(u8, bc, @intFromEnum(OpCode.exec_if)) == null) return fail("guarded: no exec_if");
-    if (std.mem.indexOfScalar(u8, bc, @intFromEnum(OpCode.exec_skip)) == null) return fail("guarded: no exec_skip");
+    if (std.mem.indexOfScalar(u8, bc, @backingInt(OpCode.define_control)) == null) return fail("guarded: no define_control");
+    if (std.mem.indexOfScalar(u8, bc, @backingInt(OpCode.write_controls)) == null) return fail("guarded: no write_controls");
+    if (std.mem.indexOfScalar(u8, bc, @backingInt(OpCode.exec_if)) == null) return fail("guarded: no exec_if");
+    if (std.mem.indexOfScalar(u8, bc, @backingInt(OpCode.exec_skip)) == null) return fail("guarded: no exec_skip");
     // The public name block, in declaration order — the CLI's `--control` and
     // the listing both start here, so the committed bytes must carry it.
     if ((module.uniforms.controlSlotByName(&module.strings, "scene") orelse 0) != 1) return fail("guarded: scene is not slot 1");
@@ -172,7 +172,7 @@ fn checkBadSkip(gpa: Allocator, pngb: []u8) !void {
     // The skip must overshoot a frame boundary: at least two end_frames.
     var ends: usize = 0;
     for (module.bytecode) |b| {
-        if (b == @intFromEnum(OpCode.end_frame)) ends += 1;
+        if (b == @backingInt(OpCode.end_frame)) ends += 1;
     }
     if (ends < 2) return fail("bad-skip: expected two frames");
 }

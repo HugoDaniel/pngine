@@ -90,7 +90,7 @@ pub const DataSection = struct {
             return error.TooManyDataEntries;
         }
 
-        const id: DataId = @enumFromInt(@as(u16, @intCast(self.blobs.items.len)));
+        const id: DataId = @fromBackingInt(@intCast(@as(u16, @intCast(self.blobs.items.len))));
 
         // Make owned copy of data
         const owned = try gpa.dupe(u8, data);
@@ -115,7 +115,7 @@ pub const DataSection = struct {
     /// Get data blob by ID. An id past the end yields an EMPTY slice.
     ///
     /// Total, not asserting. Every one of this function's ~50 call sites feeds
-    /// it an id read straight out of bytecode — `module.data.get(@enumFromInt(
+    /// it an id read straight out of bytecode — `module.data.get(@fromBackingInt(
     /// descriptor_data_id))` and friends — so "the id is in range" is a claim
     /// about UNTRUSTED INPUT, not an invariant the callers establish. As an
     /// `assert` it was a Debug panic in `pngine inspect`/the native viewer and,

@@ -181,7 +181,7 @@ node -e 'const p=require("./npm/pngine/package.json"), m=require("./npm/pngine/c
 ```
 
 ```text
-{ package: '4.5.0', manifest: '4.5.0', docs: 13, examples: 10, exampleFiles: 15 }
+{ package: '4.7.0', manifest: '4.7.0', docs: 13, examples: 10, exampleFiles: 15 }
 ```
 
 The important invariant is `package === manifest`, and the checker fails any

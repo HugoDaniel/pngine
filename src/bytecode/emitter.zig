@@ -115,7 +115,12 @@ pub const Emitter = struct {
 
     /// Emit a raw u32 (4 bytes, little-endian). Used for f32 bit patterns.
     fn emitRawU32(self: *Self, gpa: Allocator, value: u32) !void {
-        const bytes: [4]u8 = @bitCast(std.mem.nativeToLittle(u32, value));
+        // Explicit little-endian encode: on 0.17 @bitCast is a logical
+        // (endian-independent) reinterpretation, so the old
+        // nativeToLittle-then-bitcast spelling no longer states the wire
+        // order (mapping row L12).
+        var bytes: [4]u8 = undefined;
+        std.mem.writeInt(u32, &bytes, value, .little);
         try self.bytes.appendSlice(gpa, &bytes);
     }
 
@@ -136,7 +141,7 @@ pub const Emitter = struct {
     fn emitOpcode(self: *Self, gpa: Allocator, op: OpCode) !void {
         if (opcodes.pluginForOpcode(op)) |p| self.plugins_used.enable(p);
         self.opcodes_used.insert(op);
-        try self.emitByte(gpa, @intFromEnum(op));
+        try self.emitByte(gpa, @backingInt(op));
     }
 
     // ========================================================================
@@ -420,8 +425,8 @@ pub const Emitter = struct {
         const start_len = self.bytes.items.len;
         try self.emitOpcode(gpa, .begin_render_pass);
         try self.emitVarint(gpa, color_texture_id);
-        try self.emitByte(gpa, @intFromEnum(load_op));
-        try self.emitByte(gpa, @intFromEnum(store_op));
+        try self.emitByte(gpa, @backingInt(load_op));
+        try self.emitByte(gpa, @backingInt(store_op));
         try self.emitVarint(gpa, depth_texture_id);
         try self.emitClearBits(gpa, clear_r_bits, clear_g_bits, clear_b_bits, clear_a_bits);
         try self.emitVarint(gpa, resolve_texture_id);
@@ -457,8 +462,8 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, base_texture_id);
         try self.emitByte(gpa, pool_size);
         try self.emitByte(gpa, offset);
-        try self.emitByte(gpa, @intFromEnum(load_op));
-        try self.emitByte(gpa, @intFromEnum(store_op));
+        try self.emitByte(gpa, @backingInt(load_op));
+        try self.emitByte(gpa, @backingInt(store_op));
         try self.emitVarint(gpa, depth_texture_id);
         try self.emitClearBits(gpa, clear_r_bits, clear_g_bits, clear_b_bits, clear_a_bits);
         // Post-condition: opcode + 2 varints (≥1 each) + 4 op/pool bytes + 16
@@ -495,8 +500,8 @@ pub const Emitter = struct {
 
         for (attachments) |att| {
             try self.emitVarint(gpa, att.texture_id);
-            try self.emitByte(gpa, @intFromEnum(att.load_op));
-            try self.emitByte(gpa, @intFromEnum(att.store_op));
+            try self.emitByte(gpa, @backingInt(att.load_op));
+            try self.emitByte(gpa, @backingInt(att.store_op));
             try self.emitClearBits(gpa, att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
         }
 
@@ -545,8 +550,8 @@ pub const Emitter = struct {
 
         for (attachments) |att| {
             try self.emitVarint(gpa, att.target);
-            try self.emitByte(gpa, @intFromEnum(att.load_op));
-            try self.emitByte(gpa, @intFromEnum(att.store_op));
+            try self.emitByte(gpa, @backingInt(att.load_op));
+            try self.emitByte(gpa, @backingInt(att.store_op));
             try self.emitClearBits(gpa, att.clear_r_bits, att.clear_g_bits, att.clear_b_bits, att.clear_a_bits);
             try self.emitVarint(gpa, att.resolve_target);
         }
@@ -690,7 +695,7 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, first_instance);
 
         // Post-conditions: the opcode landed, then at least four varint bytes.
-        assert(self.bytes.items[start_len] == @intFromEnum(OpCode.draw));
+        assert(self.bytes.items[start_len] == @backingInt(OpCode.draw));
         assert(self.bytes.items.len >= start_len + 5);
     }
 
@@ -715,7 +720,7 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, first_instance);
 
         // Post-conditions: the opcode landed, then at least five varint bytes.
-        assert(self.bytes.items[start_len] == @intFromEnum(OpCode.draw_indexed));
+        assert(self.bytes.items[start_len] == @backingInt(OpCode.draw_indexed));
         assert(self.bytes.items.len >= start_len + 6);
     }
 
@@ -736,7 +741,7 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, z);
 
         // Post-conditions: the opcode landed, then at least three varint bytes.
-        assert(self.bytes.items[start_len] == @intFromEnum(OpCode.dispatch));
+        assert(self.bytes.items[start_len] == @backingInt(OpCode.dispatch));
         assert(self.bytes.items.len >= start_len + 4);
     }
 
@@ -834,10 +839,10 @@ pub const Emitter = struct {
     pub fn setPassDepthStencilOps(self: *Self, gpa: Allocator, depth_load_op: LoadOp, depth_store_op: StoreOp, stencil_load_op: LoadOp, stencil_store_op: StoreOp) !void {
         const start_len = self.bytes.items.len;
         try self.emitOpcode(gpa, .set_pass_depth_stencil_ops);
-        try self.emitByte(gpa, @intFromEnum(depth_load_op));
-        try self.emitByte(gpa, @intFromEnum(depth_store_op));
-        try self.emitByte(gpa, @intFromEnum(stencil_load_op));
-        try self.emitByte(gpa, @intFromEnum(stencil_store_op));
+        try self.emitByte(gpa, @backingInt(depth_load_op));
+        try self.emitByte(gpa, @backingInt(depth_store_op));
+        try self.emitByte(gpa, @backingInt(stencil_load_op));
+        try self.emitByte(gpa, @backingInt(stencil_store_op));
         // Post-condition: exactly 5 bytes emitted (opcode + 4 op bytes).
         assert(self.bytes.items.len == start_len + 5);
     }
@@ -1027,7 +1032,7 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, write.origin.x);
         try self.emitVarint(gpa, write.origin.y);
         try self.emitVarint(gpa, write.origin.z);
-        try self.emitByte(gpa, @intFromEnum(write.aspect));
+        try self.emitByte(gpa, @backingInt(write.aspect));
 
         const zero_size: texture_layout.Extent = .{ .width = 0, .height = 0, .depth_or_array_layers = 0 };
         const size = write.size orelse zero_size;
@@ -1075,7 +1080,7 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, write.origin.x);
         try self.emitVarint(gpa, write.origin.y);
         try self.emitVarint(gpa, write.origin.z);
-        try self.emitByte(gpa, @intFromEnum(write.aspect));
+        try self.emitByte(gpa, @backingInt(write.aspect));
 
         const zero_size: texture_layout.Extent = .{ .width = 0, .height = 0, .depth_or_array_layers = 0 };
         const size = write.size orelse zero_size;
@@ -1200,14 +1205,14 @@ pub const Emitter = struct {
         try self.emitVarint(gpa, copy.source.origin.x);
         try self.emitVarint(gpa, copy.source.origin.y);
         try self.emitVarint(gpa, copy.source.origin.z);
-        try self.emitByte(gpa, @intFromEnum(copy.source.aspect));
+        try self.emitByte(gpa, @backingInt(copy.source.aspect));
 
         try self.emitVarint(gpa, destination_id);
         try self.emitVarint(gpa, copy.destination.mip_level);
         try self.emitVarint(gpa, copy.destination.origin.x);
         try self.emitVarint(gpa, copy.destination.origin.y);
         try self.emitVarint(gpa, copy.destination.origin.z);
-        try self.emitByte(gpa, @intFromEnum(copy.destination.aspect));
+        try self.emitByte(gpa, @backingInt(copy.destination.aspect));
 
         const zero_size: texture_layout.Extent = .{ .width = 0, .height = 0, .depth_or_array_layers = 0 };
         const size = copy.size orelse zero_size;
@@ -1385,7 +1390,7 @@ pub const Emitter = struct {
         const start_len = self.bytes.items.len;
         try self.emitOpcode(gpa, .define_pass);
         try self.emitVarint(gpa, pass_id);
-        try self.emitByte(gpa, @intFromEnum(pass_type));
+        try self.emitByte(gpa, @backingInt(pass_type));
         try self.emitVarint(gpa, descriptor_data_id);
         // Post-condition: opcode + 2 varints (≥1 each) + pass_type byte = at least 4.
         assert(self.bytes.items.len >= start_len + 4);
@@ -1450,7 +1455,7 @@ pub const Emitter = struct {
         const start_len = self.bytes.items.len;
         try self.emitOpcode(gpa, .exec_if);
         try self.emitVarint(gpa, slot);
-        try self.emitByte(gpa, @intFromEnum(comparison));
+        try self.emitByte(gpa, @backingInt(comparison));
         try self.emitRawU32(gpa, @bitCast(constant));
         const skip_lo_pos = self.bytes.items.len;
         try self.emitByte(gpa, 0); // skip_lo — placeholder until patchSkip

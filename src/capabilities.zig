@@ -52,7 +52,7 @@ pub const REGISTRY_VERSION = "1";
 
 pub const Surface = enum { viewer, dev, core, mini, html, play, inspect, deep_inspect, native, node };
 
-pub const surface_count: usize = @typeInfo(Surface).@"enum".fields.len;
+pub const surface_count: usize = @typeInfo(Surface).@"enum".field_names.len;
 
 pub const Support = enum { supported, unsupported, unknown };
 
@@ -70,13 +70,13 @@ pub const Requirement = struct {
     /// This row's verdict for one surface, read exactly as the generated
     /// matrix projects it.
     pub fn support(self: Requirement, surface: Surface) Support {
-        return self.surfaces[@intFromEnum(surface)];
+        return self.surfaces[@backingInt(surface)];
     }
 
     /// The sentence explaining a non-supported cell. Empty iff supported
     /// (asserted by the test below).
     pub fn reason(self: Requirement, surface: Surface) []const u8 {
-        return self.reason_by_surface[@intFromEnum(surface)];
+        return self.reason_by_surface[@backingInt(surface)];
     }
 };
 
@@ -104,8 +104,8 @@ pub fn surfaceName(surface: Surface) []const u8 {
 /// Parse a `validate --target` name. Returns null for anything that is not one
 /// of the ten CLI names; the caller exits 1 and lists the valid set.
 pub fn surfaceFromName(name: []const u8) ?Surface {
-    inline for (@typeInfo(Surface).@"enum".fields) |field| {
-        const surface: Surface = @field(Surface, field.name);
+    inline for (@typeInfo(Surface).@"enum".field_names) |field_name| {
+        const surface: Surface = @field(Surface, field_name);
         if (std.mem.eql(u8, name, surfaceName(surface))) return surface;
     }
     return null;
@@ -137,9 +137,9 @@ pub fn requirementIndexForOpcode(op: opcodes.OpCode) ?usize {
 /// *reachable* command, so an empty answer here is a bug the call-type test in
 /// `flat.zig` names rather than a normal path.
 pub fn requirementIdForOpcodeName(name: []const u8) []const u8 {
-    inline for (@typeInfo(opcodes.OpCode).@"enum".fields) |field| {
-        if (std.mem.eql(u8, field.name, name)) {
-            const op: opcodes.OpCode = @field(opcodes.OpCode, field.name);
+    inline for (@typeInfo(opcodes.OpCode).@"enum".field_names) |field_name| {
+        if (std.mem.eql(u8, field_name, name)) {
+            const op: opcodes.OpCode = @field(opcodes.OpCode, field_name);
             if (requirementIndexForOpcode(op)) |row_index| return REQUIREMENTS[row_index].id;
             return EMPTY_REQUIREMENT_ID;
         }
@@ -217,8 +217,8 @@ pub const REQUIREMENTS = [_]Requirement{
     },
     .{
         .id = "frame.controls",
-        .summary = "Frame-program controls and guards: declared slots, the controls write, and the skip guards.",
-        .forms = &.{ "control", "step-group" },
+        .summary = "Frame-program controls and guards: declared slots, the controls write, and the skip guards. An (activate …) request wraps each site of the passes it names in the same guards.",
+        .forms = &.{ "control", "step-group", "activate" },
         .opcodes = &.{ "define_control", "write_controls", "exec_if", "exec_skip" },
         .plugins = &.{"core"},
         .abi_requirements = &.{"getControlPtr"},
@@ -804,9 +804,9 @@ fn countNotEmitted(name: []const u8) usize {
 /// when the opcode is ungated (a `core` requirement). Unknown names return
 /// null too; the enum-membership test above owns that error.
 fn pluginNameForOpcode(name: []const u8) ?[]const u8 {
-    inline for (@typeInfo(opcodes.OpCode).@"enum".fields) |field| {
-        if (std.mem.eql(u8, field.name, name)) {
-            return if (opcodes.pluginForOpcode(@enumFromInt(field.value))) |plugin| @tagName(plugin) else null;
+    inline for (@typeInfo(opcodes.OpCode).@"enum".field_names, @typeInfo(opcodes.OpCode).@"enum".field_values) |field_name, field_value| {
+        if (std.mem.eql(u8, field_name, name)) {
+            return if (opcodes.pluginForOpcode(@fromBackingInt(@intCast(field_value)))) |plugin| @tagName(plugin) else null;
         }
     }
     return null;

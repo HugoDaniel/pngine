@@ -321,16 +321,16 @@ comptime {
     // rep groups that carried `MAX_GROUP = 50_000` were wrong, and one of them
     // desynced the pipeline for two releases. Spell `COUNT_BYTE_MAX` when a
     // byte-counted group genuinely has no limit beyond its encoding.
-    for (@typeInfo(OpCode).@"enum".fields) |f| {
-        const op: OpCode = @enumFromInt(f.value);
+    for (@typeInfo(OpCode).@"enum".field_names, @typeInfo(OpCode).@"enum".field_values) |field_name, field_value| {
+        const op: OpCode = @fromBackingInt(@intCast(field_value));
         const layout = layoutOf(op);
         if (layout.rep) |rep| {
             if (rep.count == .byte and rep.max > COUNT_BYTE_MAX) @compileError(
-                "wire_schema: ." ++ f.name ++ " has a byte-encoded count with max " ++
+                "wire_schema: ." ++ field_name ++ " has a byte-encoded count with max " ++
                     std.fmt.comptimePrint("{d}", .{rep.max}) ++
                     " — unreachable above 255; use COUNT_BYTE_MAX for 'no cap'",
             );
-            if (rep.max == 0) @compileError("wire_schema: ." ++ f.name ++ " has rep.max = 0");
+            if (rep.max == 0) @compileError("wire_schema: ." ++ field_name ++ " has rep.max = 0");
         }
     }
 }
@@ -487,9 +487,9 @@ const skip_layout_count: u8 = blk: {
     @setEvalBranchQuota(100_000);
     var seen: [MAX_SKIP_LAYOUTS]Layout = undefined;
     var n: u8 = 0;
-    for (@typeInfo(OpCode).@"enum".fields) |f| {
-        if (f.value >= 256) @compileError("wire_schema: opcode value does not fit the [256]u8 skip map");
-        const layout = layoutOf(@enumFromInt(f.value));
+    for (@typeInfo(OpCode).@"enum".field_values) |field_value| {
+        if (field_value >= 256) @compileError("wire_schema: opcode value does not fit the [256]u8 skip map");
+        const layout = layoutOf(@fromBackingInt(@intCast(field_value)));
         var found = false;
         for (seen[0..n]) |s| {
             if (layoutSkipEql(s, layout)) {
@@ -512,8 +512,8 @@ fn buildSkipLayouts(comptime n: u8) [n]Layout {
     var seen: [MAX_SKIP_LAYOUTS]Layout = undefined;
     var out: [n]Layout = undefined;
     var count: u8 = 0;
-    for (@typeInfo(OpCode).@"enum".fields) |f| {
-        const layout = layoutOf(@enumFromInt(f.value));
+    for (@typeInfo(OpCode).@"enum".field_values) |field_value| {
+        const layout = layoutOf(@fromBackingInt(@intCast(field_value)));
         var found = false;
         for (seen[0..count]) |s| {
             if (layoutSkipEql(s, layout)) {
@@ -604,18 +604,18 @@ const skip_descriptors = buildSkipDescriptors(skip_layout_count);
 /// Every named opcode must find its row; a miss would silently skip nothing.
 const skip_op_row: [256]u8 = blk: {
     @setEvalBranchQuota(100_000);
-    var map = [_]u8{SKIP_NO_ROW} ** 256;
-    for (@typeInfo(OpCode).@"enum".fields) |f| {
-        const layout = layoutOf(@enumFromInt(f.value));
+    var map: [256]u8 = @splat(SKIP_NO_ROW);
+    for (@typeInfo(OpCode).@"enum".field_names, @typeInfo(OpCode).@"enum".field_values) |field_name, field_value| {
+        const layout = layoutOf(@fromBackingInt(@intCast(field_value)));
         var found = false;
         for (skip_layouts, 0..) |candidate, row| {
             if (layoutSkipEql(candidate, layout)) {
-                map[f.value] = @intCast(row);
+                map[field_value] = @intCast(row);
                 found = true;
                 break;
             }
         }
-        if (!found) @compileError("wire_schema: opcode ." ++ f.name ++ " has no skip row");
+        if (!found) @compileError("wire_schema: opcode ." ++ field_name ++ " has no skip row");
     }
     break :blk map;
 };
@@ -631,7 +631,7 @@ pub fn skipParams(bytecode: []const u8, pc: u32, op: OpCode) u32 {
     // Pre-condition: pc is at or before an operand region.
     assert(pc <= bytecode.len);
 
-    const row = skip_op_row[@intFromEnum(op)];
+    const row = skip_op_row[@backingInt(op)];
     if (row == SKIP_NO_ROW) return pc; // reserved / unknown opcode — skip nothing
     const start: usize = skip_descriptors.starts[row];
     return skipLayoutDesc(skip_descriptors.bytes[start..], bytecode, pc);
@@ -702,7 +702,7 @@ fn skipKindCodeAt(code: u8, bytecode: []const u8, pc: u32) u32 {
         SKIP_KIND_VARINT => pc + @as(u32, opcodes.decode_varint_safe(bytecode[pc..]).len),
         SKIP_KIND_BYTE => pc + 1,
         SKIP_KIND_U32_LE => clampEnd(pc + 4, bytecode.len),
-        SKIP_KIND_WASM_ARG => clampEnd(pc + 1 + @as(u32, @as(WasmArgType, @enumFromInt(bytecode[pc])).valueByteSize()), bytecode.len),
+        SKIP_KIND_WASM_ARG => clampEnd(pc + 1 + @as(u32, @as(WasmArgType, @fromBackingInt(@intCast(bytecode[pc]))).valueByteSize()), bytecode.len),
         else => unreachable, // comptime-built table: only the four codes exist
     };
 }
@@ -747,7 +747,7 @@ pub fn skipParamsChecked(bytecode: []const u8, pc: u32, op: OpCode) Skip {
     // Pre-condition: pc is at or before an operand region.
     assert(pc <= bytecode.len);
 
-    const row = skip_op_row[@intFromEnum(op)];
+    const row = skip_op_row[@backingInt(op)];
     if (row == SKIP_NO_ROW) return .{ .end = pc }; // reserved / unknown opcode — skip nothing
     const start: usize = skip_descriptors.starts[row];
     var state: SkipState = .{};
@@ -812,11 +812,11 @@ fn skipLayoutDescChecked(desc: []const u8, bytecode: []const u8, pc_in: u32, sta
 }
 
 /// True iff `tag` is a NAMED `WasmArgType`. The enum is non-exhaustive, so
-/// `@enumFromInt` accepts every byte; only a named tag has a value width the
+/// `@fromBackingInt` accepts every byte; only a named tag has a value width the
 /// strict walk can trust.
 fn isNamedWasmArgType(tag: u8) bool {
-    inline for (@typeInfo(WasmArgType).@"enum".fields) |field| {
-        if (field.value == tag) return true;
+    inline for (@typeInfo(WasmArgType).@"enum".field_values) |field_value| {
+        if (field_value == tag) return true;
     }
     return false;
 }
@@ -841,7 +841,7 @@ fn skipKindCodeAtChecked(code: u8, bytecode: []const u8, pc: u32, state: *SkipSt
                 state.unknown_wasm_arg = .{ .offset = pc, .tag = tag };
                 break :blk pc; // no width to advance by; the caller stops here
             }
-            break :blk clampEndChecked(pc + 1 + @as(u32, @as(WasmArgType, @enumFromInt(tag)).valueByteSize()), bytecode.len, &state.truncated);
+            break :blk clampEndChecked(pc + 1 + @as(u32, @as(WasmArgType, @fromBackingInt(@intCast(tag))).valueByteSize()), bytecode.len, &state.truncated);
         },
         else => unreachable, // comptime-built table: only the four codes exist
     };
@@ -882,7 +882,7 @@ pub fn Operands(comptime layout: Layout) type {
     if (layout.rep != null) @compileError("wire_schema.Operands: rep-group layout decodes manually, not via readOperands");
     comptime var names: [layout.head.len][]const u8 = undefined;
     comptime var types: [layout.head.len]type = undefined;
-    comptime var attrs: [layout.head.len]std.builtin.Type.StructField.Attributes = undefined;
+    comptime var attrs: [layout.head.len]std.lang.Type.Struct.FieldAttributes = undefined;
     inline for (layout.head, 0..) |field, i| {
         names[i] = field.name;
         types[i] = KindType(field.kind);
@@ -951,7 +951,7 @@ pub fn wasmArgsBlobLen(blob: []const u8) ?usize {
     var pos: usize = 1;
     for (0..count) |_| {
         if (pos >= blob.len) return null;
-        const arg_type: WasmArgType = @enumFromInt(blob[pos]);
+        const arg_type: WasmArgType = @fromBackingInt(@intCast(blob[pos]));
         pos += 1 + arg_type.valueByteSize();
     }
     return if (pos <= blob.len) pos else null;

@@ -115,8 +115,8 @@ const Usage = struct {
     bgls: std.AutoHashMapUnmanaged(u16, void) = .{},
 
     fn deinit(self: *Usage, gpa: Allocator) void {
-        inline for (@typeInfo(Usage).@"struct".fields) |field| {
-            @field(self, field.name).deinit(gpa);
+        inline for (@typeInfo(Usage).@"struct".field_names) |field_name| {
+            @field(self, field_name).deinit(gpa);
         }
     }
 
@@ -199,7 +199,7 @@ const Usage = struct {
                 .create_render_pipeline => {
                     const p = call.params.create_render_pipeline;
                     if (u.pipelines.contains(p.pipeline_id)) {
-                        const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+                        const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
                         try desc.extractRenderPipelineShaders(gpa, data, &u.shaders);
                         if (desc.extractRenderPipelineLayoutId(gpa, data)) |lid|
                             try u.pipeline_layouts.put(gpa, lid, {});
@@ -208,7 +208,7 @@ const Usage = struct {
                 .create_compute_pipeline => {
                     const p = call.params.create_compute_pipeline;
                     if (u.pipelines.contains(p.pipeline_id)) {
-                        const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+                        const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
                         try desc.extractComputePipelineShader(gpa, data, &u.shaders);
                         if (desc.extractComputePipelineLayoutId(data)) |lid|
                             try u.pipeline_layouts.put(gpa, lid, {});
@@ -217,7 +217,7 @@ const Usage = struct {
                 .create_bind_group => {
                     const p = call.params.create_bind_group;
                     if (u.bind_groups.contains(p.group_id)) {
-                        const data = module.data.get(@enumFromInt(p.entry_data_id));
+                        const data = module.data.get(@fromBackingInt(@intCast(p.entry_data_id)));
                         try desc.extractBindGroupResources(gpa, data, &u.buffers, &u.samplers, &u.textures, &u.views);
                     }
                 },
@@ -261,7 +261,7 @@ const Usage = struct {
             if (call.call_type == .create_pipeline_layout) {
                 const p = call.params.create_pipeline_layout;
                 if (u.pipeline_layouts.contains(p.layout_id)) {
-                    const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+                    const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
                     try desc.extractPipelineLayoutBGLs(gpa, data, &u.bgls);
                 }
             }
@@ -491,7 +491,7 @@ fn buildTextureFormats(
     for (calls) |call| {
         if (call.call_type == .create_texture) {
             const p = call.params.create_texture;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             const fmt = desc.parseTextureFormat(data);
             if (fmt) |f| try tex_formats.put(gpa, p.texture_id, f);
         }
@@ -773,7 +773,7 @@ fn buildPayload(
         try payload.appendSlice(gpa, "let L={requiredLimits:{");
         for (module.limits.entries.items, 0..) |entry, i| {
             if (i > 0) try payload.append(gpa, ',');
-            try payload.appendSlice(gpa, module.strings.get(@enumFromInt(entry.name_string_id)));
+            try payload.appendSlice(gpa, module.strings.get(@fromBackingInt(@intCast(entry.name_string_id))));
             try payload.append(gpa, ':');
             try appendInt(&payload, gpa, entry.value);
         }
@@ -1262,7 +1262,7 @@ fn emitResourceCall(
         },
         .create_render_pipeline => {
             const p = call.params.create_render_pipeline;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             const target_fmt = pipeline_formats.get(p.pipeline_id);
             try out.appendSlice(gpa, "let p");
             try appendInt(out, gpa, p.pipeline_id);
@@ -1272,7 +1272,7 @@ fn emitResourceCall(
         },
         .create_compute_pipeline => {
             const p = call.params.create_compute_pipeline;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let p");
             try appendInt(out, gpa, p.pipeline_id);
             try out.appendSlice(gpa, "=d.createComputePipeline(");
@@ -1281,7 +1281,7 @@ fn emitResourceCall(
         },
         .create_bind_group => {
             const p = call.params.create_bind_group;
-            const data = module.data.get(@enumFromInt(p.entry_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.entry_data_id)));
             try out.appendSlice(gpa, "let g");
             try appendInt(out, gpa, p.group_id);
             try out.appendSlice(gpa, "=d.createBindGroup(");
@@ -1290,7 +1290,7 @@ fn emitResourceCall(
         },
         .create_texture => {
             const p = call.params.create_texture;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let T");
             try appendInt(out, gpa, p.texture_id);
             try out.appendSlice(gpa, "=d.createTexture(");
@@ -1312,7 +1312,7 @@ fn emitResourceCall(
         },
         .create_sampler => {
             const p = call.params.create_sampler;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let m");
             try appendInt(out, gpa, p.sampler_id);
             try out.appendSlice(gpa, "=d.createSampler(");
@@ -1321,7 +1321,7 @@ fn emitResourceCall(
         },
         .create_texture_view => {
             const p = call.params.create_texture_view;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let V");
             try appendInt(out, gpa, p.view_id);
             try out.appendSlice(gpa, "=T");
@@ -1332,7 +1332,7 @@ fn emitResourceCall(
         },
         .create_bind_group_layout => {
             const p = call.params.create_bind_group_layout;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let BGL");
             try appendInt(out, gpa, p.layout_id);
             try out.appendSlice(gpa, "=d.createBindGroupLayout(");
@@ -1343,7 +1343,7 @@ fn emitResourceCall(
         },
         .create_pipeline_layout => {
             const p = call.params.create_pipeline_layout;
-            const data = module.data.get(@enumFromInt(p.descriptor_data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id)));
             try out.appendSlice(gpa, "let PL");
             try appendInt(out, gpa, p.layout_id);
             try out.appendSlice(gpa, "=d.createPipelineLayout(");
@@ -1527,7 +1527,7 @@ fn findTextureDescriptor(
         if (p.texture_id != texture_id) continue;
         // A recreate replaces the object the page will write into, so the LAST
         // matching creation is the live one.
-        found = desc.parseExplicitTextureDescriptor(module.data.get(@enumFromInt(p.descriptor_data_id)));
+        found = desc.parseExplicitTextureDescriptor(module.data.get(@fromBackingInt(@intCast(p.descriptor_data_id))));
     }
     return found;
 }
@@ -1583,7 +1583,7 @@ fn emitWriteTexture(
 ) !void {
     std.debug.assert(call.call_type == .write_texture);
     const p = call.params.write_texture;
-    const data = module.data.get(@enumFromInt(p.data_id));
+    const data = module.data.get(@fromBackingInt(@intCast(p.data_id)));
     // Both extent refusals name this call; the locator is set here rather than
     // inside the calculator, which knows the write but not its position.
     const extent = resolveCopyExtent(p.write, p.texture_id, @intCast(data.len), calls, module, diag) catch |err| {
@@ -1673,7 +1673,7 @@ fn emitQueueCall(
         .write_buffer => {
             // Static data write (vertex data, etc.) - inline the data as a typed array
             const p = call.params.write_buffer;
-            const data = module.data.get(@enumFromInt(p.data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(p.data_id)));
             if (data.len > 0) {
                 try out.appendSlice(gpa, "d.queue.writeBuffer(b");
                 try appendInt(out, gpa, p.buffer_id);
@@ -1685,7 +1685,11 @@ fn emitQueueCall(
                 for (0..float_count) |fi| {
                     if (fi > 0) try out.appendSlice(gpa, ",");
                     const bytes = data[fi * 4 ..][0..4];
-                    const val: f32 = @bitCast(bytes.*);
+                    // The payload stores f32 bits little-endian; read the
+                    // order explicitly rather than through the 0.17 logical
+                    // @bitCast, which only coincides with it (mapping row
+                    // L12).
+                    const val: f32 = @bitCast(std.mem.readInt(u32, bytes, .little));
                     try appendCompactFloat(out, gpa, val);
                 }
                 try out.appendSlice(gpa, "]));");
@@ -1707,7 +1711,7 @@ fn emitWasmCall(
     switch (call.call_type) {
         .init_wasm_module => {
             const p = call.params.init_wasm_module;
-            const wasm_bytes = module.data.get(@enumFromInt(p.wasm_data_id));
+            const wasm_bytes = module.data.get(@fromBackingInt(@intCast(p.wasm_data_id)));
             // Emit: let wN=await WebAssembly.instantiate(Uint8Array.from(atob('...'),c=>c.charCodeAt(0)))
             try out.appendSlice(gpa, "let w");
             try appendInt(out, gpa, p.module_id);
@@ -1717,7 +1721,7 @@ fn emitWasmCall(
         },
         .call_wasm_func => {
             const p = call.params.call_wasm_func;
-            const func_name = module.strings.get(@enumFromInt(p.func_name_id));
+            const func_name = module.strings.get(@fromBackingInt(@intCast(p.func_name_id)));
             // Emit: wN.instance.exports.funcName()
             try out.appendSlice(gpa, "w");
             try appendInt(out, gpa, p.module_id);
@@ -1797,7 +1801,7 @@ fn scanRuntimeUniforms(bytecode: []const u8, comptime kind: RuntimeUniformKind, 
     var pc: u32 = 0;
     for (0..MAX_BYTECODE_WALK) |_| {
         if (pc >= bytecode.len) break;
-        const op: pngine.opcodes.OpCode = @enumFromInt(bytecode[pc]);
+        const op: pngine.opcodes.OpCode = @fromBackingInt(@intCast(bytecode[pc]));
         const operands = pc + 1;
         // `skipParams` never advances past the buffer and never below
         // `operands`, so the walk consumes at least the opcode byte and cannot
@@ -1878,7 +1882,7 @@ fn scanDarkUniforms(module: *const format.Module) DarkUniformScanResult {
     for (module.uniforms.bindings.items) |binding| {
         for (binding.fields) |field| {
             if (field.uniform_type != .f32 or field.elem_count != 0) continue;
-            const name = module.strings.get(@enumFromInt(field.name_string_id));
+            const name = module.strings.get(@fromBackingInt(@intCast(field.name_string_id)));
             if (!std.mem.eql(u8, name, "dark")) continue;
             var dup = false;
             for (result.items[0..result.count]) |existing| {
@@ -1932,7 +1936,7 @@ fn resolveWgslCode(gpa: Allocator, code_data_id: u16, module: *const format.Modu
     }
 
     // Fallback: read directly from data section
-    const data = module.data.get(@enumFromInt(code_data_id));
+    const data = module.data.get(@fromBackingInt(@intCast(code_data_id)));
     const result = try gpa.alloc(u8, data.len);
     @memcpy(result, data);
     return result;
@@ -1982,7 +1986,7 @@ fn resolveWgslWithDeps(gpa: Allocator, wgsl_id: u16, module: *const format.Modul
     var total_size: usize = 0;
     for (order.items) |id| {
         if (wgsl_table.get(id)) |entry| {
-            const data = module.data.get(@enumFromInt(entry.data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(entry.data_id)));
             total_size += data.len;
         }
     }
@@ -1991,7 +1995,7 @@ fn resolveWgslWithDeps(gpa: Allocator, wgsl_id: u16, module: *const format.Modul
     var pos: usize = 0;
     for (order.items) |id| {
         if (wgsl_table.get(id)) |entry| {
-            const data = module.data.get(@enumFromInt(entry.data_id));
+            const data = module.data.get(@fromBackingInt(@intCast(entry.data_id)));
             @memcpy(result[pos..][0..data.len], data);
             pos += data.len;
         }

@@ -43,6 +43,35 @@
 //!   the old file or the new one, never a truncation.
 //! - A previous manifest naming a file that has since vanished is a refusal,
 //!   naming that file: silently dropping it would silently stop watching it.
+//!
+//! ## The attempt record
+//!
+//! A compile that FAILS publishes no manifest — the on-disk file stays a
+//! success record bound to its artifact — but a host that asked for
+//! `--manifest` still needs to know which files to watch. So `compile` and
+//! `render` print an attempt record on stdout instead:
+//!
+//! ```json
+//! {
+//!   "version": 1, "status": "failed",
+//!   "compilerVersion": "4.5.0", "root": "/abs/root.sjon",
+//!   "options": { }, "optionsHash": "<sha256 hex>",
+//!   "read": [ { "kind": "wgsl-fragment", "path": "/abs/lib/a.wgsl",
+//!               "displayPath": "lib/a.wgsl", "sha256": "<hex>", "size": 17 } ],
+//!   "unresolved": [ {
+//!     "kind": "wgsl-fragment", "path": "/abs/lib/missing.wgsl",
+//!     "displayPath": "lib/missing.wgsl", "code": "file_not_found",
+//!     "referrer": { "path": "/abs/root.sjon", "displayPath": "root.sjon",
+//!                   "line": 3, "column": 28 } } ],
+//!   "error": "EmitError"
+//! }
+//! ```
+//!
+//! - `read` (not `inputs`) lists the files the attempt DID consume, with the
+//!   hashes the read seam recorded; `unresolved` lists every read that did not
+//!   complete, with its reason and the form that named it. `status` and the
+//!   absence of `output` keep an attempt from reading as a success.
+//! - The record never replaces a manifest on disk and never touches an output.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
@@ -81,8 +110,8 @@ pub const InputKind = enum {
     }
 
     pub fn fromName(s: []const u8) ?InputKind {
-        inline for (std.meta.fields(InputKind)) |f| {
-            const k: InputKind = @enumFromInt(f.value);
+        inline for (@typeInfo(InputKind).@"enum".field_values) |field_value| {
+            const k: InputKind = @fromBackingInt(@intCast(field_value));
             if (std.mem.eql(u8, k.name(), s)) return k;
         }
         return null;
@@ -258,59 +287,18 @@ pub fn build(gpa: Allocator, io: std.Io, spec: Spec) !BuildResult {
     }
 
     for (spec.dependencies) |dep| {
-        const lexical = if (std.fs.path.isAbsolute(dep.path))
-            try gpa.dupe(u8, dep.path)
-        else
-            try std.fs.path.resolve(gpa, &.{ base_abs, dep.path });
-        const canonical = existingAbsolute(gpa, io, lexical) catch |err| switch (err) {
-            error.FileNotFound => {
-                freePartial(gpa, &inputs, root_owned);
-                return .{ .missing_input = .{ .path = lexical } };
-            },
-            else => {
-                gpa.free(lexical);
+        switch (try collectDependency(gpa, io, base_abs, dep, inputs.items)) {
+            .input => |in| inputs.append(gpa, in) catch |err| {
+                if (in.path) |p| gpa.free(p);
+                gpa.free(in.display_path);
                 return err;
             },
-        };
-        gpa.free(lexical);
-
-        const kind: InputKind = if (dep.package != null)
-            .package_fragment
-        else switch (dep.kind) {
-            .import => .document,
-            .wgsl => .wgsl_fragment,
-            .data => if (std.ascii.eqlIgnoreCase(std.fs.path.extension(canonical), ".wasm")) .wasm else .data_blob,
-        };
-
-        var duplicate = false;
-        for (inputs.items) |in| {
-            if (in.kind != kind) continue;
-            const in_path = in.path orelse continue;
-            if (std.mem.eql(u8, in_path, canonical)) {
-                duplicate = true;
-                break;
-            }
+            .duplicate => {},
+            .vanished => |gone| {
+                freePartial(gpa, &inputs, root_owned);
+                return .{ .missing_input = .{ .path = gone.path } };
+            },
         }
-        if (duplicate) {
-            gpa.free(canonical);
-            continue;
-        }
-
-        const display = if (dep.package) |pkg|
-            try std.fmt.allocPrint(gpa, "{s}@{s}:{s}", .{ pkg.name, pkg.version, pkg.path })
-        else
-            try gpa.dupe(u8, dep.path);
-        inputs.append(gpa, .{
-            .kind = kind,
-            .path = canonical,
-            .display_path = display,
-            .sha256 = dep.sha256,
-            .size = dep.size,
-        }) catch |err| {
-            gpa.free(canonical);
-            gpa.free(display);
-            return err;
-        };
     }
 
     const compiler_version = try gpa.dupe(u8, spec.compiler_version);
@@ -350,6 +338,424 @@ pub fn build(gpa: Allocator, io: std.Io, spec: Spec) !BuildResult {
             .size = @intCast(spec.output_bytes.len),
         },
     } };
+}
+
+/// What one dependency row became.
+const Collected = union(enum) {
+    /// A new input, owned by the caller.
+    input: Input,
+    /// Already listed; nothing to add.
+    duplicate,
+    /// The file has vanished since it was read: its lexical path, which a
+    /// refusal names and an attempt record keeps, and the kind it was read as.
+    vanished: struct { path: []u8, kind: InputKind },
+};
+
+/// The input kind a dependency was read as. One rule for a file whether or not
+/// it still exists, so an attempt lists a vanished file under the same kind a
+/// success would have.
+fn inputKindOf(dep: Dependency, path: []const u8) InputKind {
+    return if (dep.package != null)
+        .package_fragment
+    else switch (dep.kind) {
+        .import => .document,
+        .wgsl => .wgsl_fragment,
+        .data => if (std.ascii.eqlIgnoreCase(std.fs.path.extension(path), ".wasm")) .wasm else .data_blob,
+    };
+}
+
+/// One dependency row as a manifest input: canonical path, kind and display
+/// path, deduplicated against `listed`. The single place `build` and
+/// `buildAttempt` agree on what an input row is, so an attempt cannot describe
+/// a file a success would not.
+fn collectDependency(gpa: Allocator, io: std.Io, base_abs: []const u8, dep: Dependency, listed: []const Input) !Collected {
+    const lexical = if (std.fs.path.isAbsolute(dep.path))
+        try gpa.dupe(u8, dep.path)
+    else
+        try std.fs.path.resolve(gpa, &.{ base_abs, dep.path });
+    const canonical = existingAbsolute(gpa, io, lexical) catch |err| switch (err) {
+        error.FileNotFound => return .{ .vanished = .{ .path = lexical, .kind = inputKindOf(dep, lexical) } },
+        else => {
+            gpa.free(lexical);
+            return err;
+        },
+    };
+    gpa.free(lexical);
+    errdefer gpa.free(canonical);
+
+    const kind = inputKindOf(dep, canonical);
+    for (listed) |in| {
+        if (in.kind != kind) continue;
+        const in_path = in.path orelse continue;
+        if (std.mem.eql(u8, in_path, canonical)) {
+            gpa.free(canonical);
+            return .duplicate;
+        }
+    }
+
+    const display = if (dep.package) |pkg|
+        try std.fmt.allocPrint(gpa, "{s}@{s}:{s}", .{ pkg.name, pkg.version, pkg.path })
+    else
+        try gpa.dupe(u8, dep.path);
+    return .{ .input = .{
+        .kind = kind,
+        .path = canonical,
+        .display_path = display,
+        .sha256 = dep.sha256,
+        .size = dep.size,
+    } };
+}
+
+/// The document a naming form was written in.
+pub const Referrer = struct {
+    /// Absolute; null for a root that arrived on a stream.
+    path: ?[]u8,
+    display_path: []u8,
+
+    pub fn deinit(self: *Referrer, gpa: Allocator) void {
+        if (self.path) |p| gpa.free(p);
+        gpa.free(self.display_path);
+        self.* = undefined;
+    }
+};
+
+/// One file a compile TRIED to read and could not. The other half of an
+/// attempt: a watcher adds these to the last good set and recovers when one
+/// appears.
+pub const UnresolvedInput = struct {
+    kind: InputKind,
+    /// Absolute path a watcher can watch.
+    path: []u8,
+    /// The path as the document spelled it, normalised.
+    display_path: []u8,
+    /// `file_not_found`, `file_too_large`, `file_invalid_path`,
+    /// `file_symlink_refused` or `file_unreadable` — the same code the located
+    /// `validate --json` diagnostic carries.
+    code: []const u8,
+    /// The document the naming form was written in; null when the root arrived
+    /// on a stream and nothing else named the file.
+    referrer: ?Referrer,
+    /// 1-based position of the naming form in `referrer` (or the root); 0 when
+    /// the compiler had no location.
+    line: u32,
+    col: u32,
+
+    pub fn deinit(self: *UnresolvedInput, gpa: Allocator) void {
+        gpa.free(self.path);
+        gpa.free(self.display_path);
+        if (self.referrer) |*r| r.deinit(gpa);
+        self.* = undefined;
+    }
+};
+
+/// A FAILED compile's record. It shares the success manifest's envelope —
+/// version, compiler, root, options — and nothing else: `status` is
+/// `"failed"`, there is no `output`, the files read are listed under `read`
+/// (not `inputs`), and every read that did not complete is under
+/// `unresolved`. A consumer can therefore never mistake one for the other, and
+/// the on-disk manifest stays what it was: a success record bound to its
+/// artifact.
+pub const Attempt = struct {
+    compiler_version: []u8,
+    root: ?[]u8,
+    options: Options,
+    options_hash: [32]u8,
+    read: []Input,
+    unresolved: []UnresolvedInput,
+    /// The compiler's error name (`ValidationError`, `EmitError`, …) for a log.
+    error_name: []const u8,
+
+    pub fn deinit(self: *Attempt, gpa: Allocator) void {
+        gpa.free(self.compiler_version);
+        if (self.root) |r| gpa.free(r);
+        if (self.options.executors_dir) |e| gpa.free(e);
+        for (self.read) |in| {
+            if (in.path) |p| gpa.free(p);
+            gpa.free(in.display_path);
+        }
+        gpa.free(self.read);
+        for (self.unresolved) |*u| u.deinit(gpa);
+        gpa.free(self.unresolved);
+        self.* = undefined;
+    }
+
+    pub fn toJson(self: *const Attempt, gpa: Allocator) ![]u8 {
+        return attemptToJsonImpl(self, gpa);
+    }
+};
+
+/// What a failed compile hands `buildAttempt`. `root_bytes` is null when the
+/// root itself could not be read; the hashes of everything else are the ones
+/// the read seam recorded, exactly as for a success.
+pub const AttemptSpec = struct {
+    compiler_version: []const u8,
+    root_path: ?[]const u8,
+    base_dir: []const u8,
+    root_bytes: ?[]const u8,
+    dependencies: []const Dependency,
+    unresolved: []const UnresolvedRequest,
+    options: Options,
+    error_name: []const u8,
+};
+
+/// The compiler-side shape of one unresolved read, before paths are made
+/// absolute. `referrer_path` is empty for the root document.
+pub const UnresolvedRequest = struct {
+    kind: ReadKind,
+    path: []const u8,
+    code: []const u8,
+    referrer_path: []const u8 = "",
+    line: u32 = 0,
+    col: u32 = 0,
+};
+
+/// Assemble the record of a compile that failed. Unlike `build` this never
+/// refuses: a file that has vanished since the attempt read it is still listed
+/// with the hash the read recorded, because "this compile consumed those
+/// bytes" is exactly the fact the host needs.
+///
+/// Complexity: O(read + unresolved) path resolutions.
+pub fn buildAttempt(gpa: Allocator, io: std.Io, spec: AttemptSpec) !Attempt {
+    std.debug.assert(spec.base_dir.len > 0);
+    std.debug.assert(spec.error_name.len > 0);
+
+    const base_abs = try absoluteLexical(gpa, io, spec.base_dir);
+    defer gpa.free(base_abs);
+
+    var read: std.ArrayListUnmanaged(Input) = .empty;
+    errdefer {
+        for (read.items) |in| {
+            if (in.path) |p| gpa.free(p);
+            gpa.free(in.display_path);
+        }
+        read.deinit(gpa);
+    }
+    var root_owned: ?[]u8 = null;
+    errdefer if (root_owned) |r| gpa.free(r);
+
+    if (spec.root_path) |rp| {
+        const lexical = try absoluteLexical(gpa, io, rp);
+        // A root that was read existed; one that has vanished since, or could
+        // not be read at all, keeps its lexical path.
+        root_owned = existingAbsolute(gpa, io, lexical) catch |err| switch (err) {
+            error.FileNotFound => lexical,
+            else => {
+                gpa.free(lexical);
+                return err;
+            },
+        };
+        // An existing root was re-duped; the lexical spelling is spent.
+        if (root_owned.?.ptr != lexical.ptr) gpa.free(lexical);
+    }
+    if (spec.root_bytes) |root_bytes| {
+        const display = try gpa.dupe(u8, spec.root_path orelse "<stdin>");
+        const path_copy: ?[]u8 = if (root_owned) |a| try gpa.dupe(u8, a) else null;
+        read.append(gpa, .{
+            .kind = .sjon_root,
+            .path = path_copy,
+            .display_path = display,
+            .sha256 = sha256(root_bytes),
+            .size = @intCast(root_bytes.len),
+        }) catch |err| {
+            if (path_copy) |p| gpa.free(p);
+            gpa.free(display);
+            return err;
+        };
+    }
+
+    for (spec.dependencies) |dep| {
+        switch (try collectDependency(gpa, io, base_abs, dep, read.items)) {
+            .input => |in| read.append(gpa, in) catch |err| {
+                if (in.path) |p| gpa.free(p);
+                gpa.free(in.display_path);
+                return err;
+            },
+            .duplicate => {},
+            .vanished => |gone| {
+                // Read, then gone: still listed, under the path it was read at
+                // and the kind it was read as.
+                const display = gpa.dupe(u8, dep.path) catch |err| {
+                    gpa.free(gone.path);
+                    return err;
+                };
+                read.append(gpa, .{
+                    .kind = gone.kind,
+                    .path = gone.path,
+                    .display_path = display,
+                    .sha256 = dep.sha256,
+                    .size = dep.size,
+                }) catch |err| {
+                    gpa.free(gone.path);
+                    gpa.free(display);
+                    return err;
+                };
+            },
+        }
+    }
+
+    var unresolved: std.ArrayListUnmanaged(UnresolvedInput) = .empty;
+    errdefer {
+        for (unresolved.items) |*u| u.deinit(gpa);
+        unresolved.deinit(gpa);
+    }
+    for (spec.unresolved) |req| {
+        const request = try unresolvedInput(gpa, io, base_abs, spec.root_path, req);
+        unresolved.append(gpa, request) catch |err| {
+            var r = request;
+            r.deinit(gpa);
+            return err;
+        };
+    }
+
+    const compiler_version = try gpa.dupe(u8, spec.compiler_version);
+    errdefer gpa.free(compiler_version);
+    const executors_dir: ?[]u8 = if (spec.options.executors_dir) |e| try gpa.dupe(u8, e) else null;
+    errdefer if (executors_dir) |e| gpa.free(e);
+    const options = Options{
+        .embed_executor = spec.options.embed_executor,
+        .minify_shaders = spec.options.minify_shaders,
+        .validate_shaders = spec.options.validate_shaders,
+        .executors_dir = executors_dir,
+    };
+    const options_hash = try hashOptions(gpa, options);
+    const owned_read = try read.toOwnedSlice(gpa);
+    errdefer {
+        for (owned_read) |in| {
+            if (in.path) |p| gpa.free(p);
+            gpa.free(in.display_path);
+        }
+        gpa.free(owned_read);
+    }
+    const owned_unresolved = try unresolved.toOwnedSlice(gpa);
+    errdefer {
+        for (owned_unresolved) |*u| u.deinit(gpa);
+        gpa.free(owned_unresolved);
+    }
+
+    return .{
+        .compiler_version = compiler_version,
+        .root = root_owned,
+        .options = options,
+        .options_hash = options_hash,
+        .read = owned_read,
+        .unresolved = owned_unresolved,
+        .error_name = spec.error_name,
+    };
+}
+
+/// One unresolved request as a watchable row: absolute path, the document's
+/// spelling, the code, and the referrer with the naming form's position.
+fn unresolvedInput(gpa: Allocator, io: std.Io, base_abs: []const u8, root_path: ?[]const u8, req: UnresolvedRequest) !UnresolvedInput {
+    std.debug.assert(req.path.len > 0);
+    std.debug.assert(req.code.len > 0);
+    // A root path is absolute and names itself; everything else sits under the
+    // compile root like any other request.
+    const is_root = if (root_path) |rp| std.mem.eql(u8, rp, req.path) else false;
+    const lexical = if (std.fs.path.isAbsolute(req.path))
+        try gpa.dupe(u8, req.path)
+    else
+        try std.fs.path.resolve(gpa, &.{ base_abs, req.path });
+    errdefer gpa.free(lexical);
+    const display = try gpa.dupe(u8, req.path);
+    errdefer gpa.free(display);
+
+    var referrer: ?Referrer = null;
+    errdefer if (referrer) |*r| r.deinit(gpa);
+    if (req.referrer_path.len > 0) {
+        // An imported document named the file. It was composed, so it was
+        // read; resolve it like any other dependency path.
+        const ref_abs = if (std.fs.path.isAbsolute(req.referrer_path))
+            try gpa.dupe(u8, req.referrer_path)
+        else
+            try std.fs.path.resolve(gpa, &.{ base_abs, req.referrer_path });
+        errdefer gpa.free(ref_abs);
+        referrer = .{ .path = ref_abs, .display_path = try gpa.dupe(u8, req.referrer_path) };
+    } else if (root_path) |rp| {
+        // The root document. It need not exist — a missing root is itself an
+        // unresolved read — so its path is lexical, never canonicalised.
+        referrer = .{ .path = try absoluteLexical(gpa, io, rp), .display_path = try gpa.dupe(u8, rp) };
+    }
+
+    return .{
+        .kind = if (is_root) .sjon_root else switch (req.kind) {
+            .import => .document,
+            .wgsl => .wgsl_fragment,
+            .data => if (std.ascii.eqlIgnoreCase(std.fs.path.extension(req.path), ".wasm")) .wasm else .data_blob,
+        },
+        .path = lexical,
+        .display_path = display,
+        .code = req.code,
+        .referrer = referrer,
+        .line = req.line,
+        .col = req.col,
+    };
+}
+
+fn attemptToJsonImpl(a: *const Attempt, gpa: Allocator) ![]u8 {
+    var out: std.Io.Writer.Allocating = .init(gpa);
+    defer out.deinit();
+    const w = &out.writer;
+
+    try w.print("{{\"version\":{d},\"status\":\"failed\",\"compilerVersion\":", .{manifest_version});
+    try std.json.Stringify.value(a.compiler_version, .{}, w);
+    try w.writeAll(",\"root\":");
+    try writeOptionalString(w, a.root);
+    try w.writeAll(",\"options\":{\"embedExecutor\":");
+    try w.writeAll(if (a.options.embed_executor) "true" else "false");
+    try w.writeAll(",\"minifyShaders\":");
+    try w.writeAll(if (a.options.minify_shaders) "true" else "false");
+    try w.writeAll(",\"validateShaders\":");
+    try w.writeAll(if (a.options.validate_shaders) "true" else "false");
+    try w.writeAll(",\"executorsDir\":");
+    try writeOptionalString(w, a.options.executors_dir);
+    try w.writeAll("},\"optionsHash\":");
+    try writeHash(w, a.options_hash);
+    try w.writeAll(",\"read\":[");
+    for (a.read, 0..) |in, i| {
+        if (i > 0) try w.writeByte(',');
+        try writeInput(w, in);
+    }
+    try w.writeAll("],\"unresolved\":[");
+    for (a.unresolved, 0..) |u, i| {
+        if (i > 0) try w.writeByte(',');
+        try w.writeAll("{\"kind\":");
+        try std.json.Stringify.value(u.kind.name(), .{}, w);
+        try w.writeAll(",\"path\":");
+        try writeOptionalString(w, u.path);
+        try w.writeAll(",\"displayPath\":");
+        try std.json.Stringify.value(u.display_path, .{}, w);
+        try w.writeAll(",\"code\":");
+        try std.json.Stringify.value(u.code, .{}, w);
+        try w.writeAll(",\"referrer\":");
+        if (u.referrer) |r| {
+            try w.writeAll("{\"path\":");
+            try writeOptionalString(w, r.path);
+            try w.writeAll(",\"displayPath\":");
+            try std.json.Stringify.value(r.display_path, .{}, w);
+        } else {
+            try w.writeAll("{\"path\":null,\"displayPath\":null");
+        }
+        // Closes the referrer object, then the unresolved row.
+        try w.print(",\"line\":{d},\"column\":{d}}}}}", .{ u.line, u.col });
+    }
+    try w.writeAll("],\"error\":");
+    try std.json.Stringify.value(a.error_name, .{}, w);
+    try w.writeAll("}\n");
+    return out.toOwnedSlice();
+}
+
+/// One input row's object, as both the manifest's `inputs` and an attempt's
+/// `read` spell it.
+fn writeInput(w: *std.Io.Writer, in: Input) !void {
+    try w.writeAll("{\"kind\":");
+    try std.json.Stringify.value(in.kind.name(), .{}, w);
+    try w.writeAll(",\"path\":");
+    try writeOptionalString(w, in.path);
+    try w.writeAll(",\"displayPath\":");
+    try std.json.Stringify.value(in.display_path, .{}, w);
+    try w.writeAll(",\"sha256\":");
+    try writeHash(w, in.sha256);
+    try w.print(",\"size\":{d}}}", .{in.size});
 }
 
 fn freePartial(gpa: Allocator, inputs: *std.ArrayListUnmanaged(Input), root: ?[]u8) void {
@@ -762,6 +1168,13 @@ fn atomicHook(ctx: *anyopaque) void {
     const data = std.Io.Dir.cwd().readFileAlloc(self.io, self.path, testing.allocator, .limited(1 << 20)) catch return;
     defer testing.allocator.free(data);
     self.saw_old = std.mem.eql(u8, data, "old manifest");
+}
+
+fn expectExactKeys(obj: std.json.ObjectMap, expected: []const []const u8) !void {
+    try testing.expectEqual(expected.len, obj.count());
+    for (expected) |key| {
+        try testing.expect(obj.contains(key));
+    }
 }
 
 const SetTimestamp = std.Io.File.SetTimestamp;

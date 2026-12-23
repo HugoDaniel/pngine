@@ -1416,6 +1416,11 @@ manifest: that path is package-root-relative. In the browser there is no
 filesystem: the host supplies the bytes, and the compiler reports every file it
 is missing at once — see `compileWithLoader` in the npm package.
 
+A path the compile cannot read is a located error with a stable `code`, and a
+compile that fails under `--manifest` prints a machine-readable attempt record
+naming the path and the form that asked for it — see
+[A file the compile could not read](#a-file-the-compile-could-not-read).
+
 #### Installed packages (`(wgsl :name … :package "…")`)
 
 A package is a directory with one `pngine.package.json` at its root. The
@@ -3586,6 +3591,226 @@ so pause/resume and `restart()` preserve it. A new payload loaded through a new
 document: one `phase` control, a `control-inputs` write, a guard and two shader
 arms, all static.
 
+#### What a document declares, as data
+
+A host that drives guards needs the document's controls, guards and frames
+without parsing prose. `pngine validate file.sjon --json` states them under
+`frameProgram`, read off the finished compile — nothing is re-parsed, so it is
+the program the artifact runs. Every row carries every key, so a consumer never
+branches on a document's shape. For the first guard of
+`examples/frame_guards.sjon`, which declares one control and two guards:
+
+```json
+{
+  "controls": [{ "name": "scene", "type": "f32", "default": 0, "slot": 1 }],
+  "guards": [
+    {
+      "name": "window", "kind": "step-group", "control": "time", "slot": 0,
+      "when": [{ "op": "at-least", "value": 2 }, { "op": "below", "value": 8 }],
+      "perform": [{ "id": "redPass", "kind": "render-pass" }],
+      "cases": [],
+      "else": [{ "id": "bluePass", "kind": "render-pass" }]
+    }
+  ],
+  "groups": [],
+  "frames": [
+    {
+      "name": "main", "init": [], "before": [],
+      "perform": [
+        { "id": "window", "kind": "step-group" },
+        { "id": "overlay", "kind": "step-group" }
+      ]
+    }
+  ]
+}
+```
+
+- `controls` — one row per `(control …)` in declaration order: `name`, `type`,
+  `default` and `slot`. A control's default and slot are stated here and
+  nowhere else: in `uniformIdentity` it is a name in the `controls` namespace
+  with no binding range, because it is not a uniform field. Slot 0 is the
+  engine's own `time` and has no row.
+- `guards` — one row per guarded step-group, and one per `(select …)`: the
+  `control` it reads and that control's `slot` (`0` for `time`), every
+  comparison key as one `{ "op", "value" }` in `when`, and the steps `perform`
+  and `else` select. The six ops are `is`, `is-not`, `below`, `above`,
+  `at-least` and `at-most`; a bare `:when toggle` is reported as the comparison
+  the payload carries, `is-not 0`. A select fills `cases` — each arm's `when`
+  and `perform` — and leaves `when` and `perform` empty; the continuations its
+  lowering invents are not rows.
+- `groups` — named step groups with no guard: `name`, `kind` and `perform`.
+- `frames` — one row per `(frame …)`: its `name` and, in order, the steps of
+  `:init`, `:before` and `:perform`. A step is the `id` the document names it
+  by and the `kind` of the form that declares it (`render-pass`,
+  `compute-pass`, `queue`, `step-group`, …), as authored: a named group is one
+  id, not the passes it lowers to. Pass names are not carried by the payload,
+  so a host that numbers passes by position is assuming one pass per step.
+
+The block is emitted only for a document that compiled; a failure keeps its
+error envelope, which carries no reflection.
+
+#### The work the frame performs, as data
+
+`frameProgram` also describes the work itself, read off the same compile: what
+a host needs to identify a pass and to see what it touches before anything is
+baked. Nothing in the block is guessed — what the description cannot state
+reads `unknown`, or is named under `uncertain`.
+
+- `work[]` — one row per declared pass and queue: its `id`, `kind` and
+  `origin`, its `pipeline`, its `attachments` (each with its `loadOp` and
+  `storeOp`), its `commands` (each draw or dispatch with its `counts`), the
+  `bindings` it sets, and `accesses` — what it does to each resource (`define`
+  for a clear, `read`, `write`) and `via` what (an `attachment`, a `binding`, a
+  buffer or a `queue` write). `unboundBindings` names a slot its pipeline
+  reaches and no group sets, which the browser refuses when the bind group is
+  created.
+- `occurrences[]` — the frame as it is submitted: every step site in order,
+  with its `frame`, its `list` (`init`, `before` or `perform`), the `path` of
+  the groups expanded to reach it, the guard `under` whose arm holds it and its
+  `order`. A pass a frame names twice is two rows.
+- `resources[]`, `modules[]` and `origins[]` — each resource's format, sample
+  count, extent and scale; each module's bindings, struct layouts and entry
+  points; where each name was declared.
+- `work[].skip` — whether a frame may skip that pass, judged as if a request
+  named it alone. `verdict` is `safe`, `unsafe` or `unknown`; `hazards` groups,
+  by resource, the readers that would be left without a producer, each by its
+  `order` in `occurrences[]`, and its `kind` says why: a missing clear, a stale
+  update, a resolve target, indirect arguments, feedback from before the pass,
+  a cycle, or the canvas being presented. `readers` are the readers that stay
+  covered. A queue, a pass only `:init` performs and a pass no frame performs
+  carry `null`.
+
+`tests/fixtures/tide/README.md` lists every key of every row.
+
+### `(activate …)`: a host asks for a guarded pass
+
+A host that assembles a document can ask for a pass to run only under a
+condition without rewriting the authored file. `(activate …)` is that request,
+sent in a document of the host's own after the import:
+
+```sjon
+(import :file "show.sjon")
+
+(activate :name chorus :when look :is 1 :perform [drawSquare])
+```
+
+The compiler wraps every place a frame performs each named pass with the guard
+a hand-written
+`(step-group :name chorus :when look :is 1 :perform [drawSquare])` would have
+written there, and leaves everything else as it is. Sent through the same
+import, the request bakes to the hand-written artifact, byte for byte.
+
+- `:name` — the request's name, and the name of the guard it becomes, in the
+  frame program's one namespace.
+- `:when` — the control it reads (`time`, or a declared `(control …)`) and the
+  comparison keys from the table above. Required.
+- `:perform` — one to 64 `(render-pass …)` or `(compute-pass …)` names. A
+  queue, a step group and a select are refused.
+- Two requests on one pass are alternatives. A request repeating an earlier
+  one's passes on the same condition folds into it. A pass named at two sites
+  is wrapped at both. A pass that no frame performs outside `:init` is refused.
+
+**Whether a frame may skip the pass is decided before anything is baked**, by
+the rule under `work[].skip`. A request that would leave a reader without a
+producer is refused: the compile fails with a located error at the request
+naming the producer, the consumer, the resource and where each stands. A
+request the description cannot decide — a `read_write` storage binding, a
+module with no reflection, a pooled resource — is kept: it is not applied, the
+pass stays unconditional, and a warning states what was not stated. A request
+safe on its own that loses a producer to another request is kept too. Nothing
+is inferred from a vertex count or from how a frame looks.
+
+The smallest program with a request has a pass that clears a target, the pass
+the request guards, and a pass that presents:
+
+```sjon
+(control :name look)
+
+(texture :name scene :size [256 256] :format rgba8unorm
+  :usage [render-attachment texture-binding])
+
+(shader-module :name m :code """
+@vertex fn vsFull(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@vertex fn vsSquare(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var q = array<vec2f, 6>(vec2f(-0.5, -0.5), vec2f(0.5, -0.5), vec2f(0.5, 0.5),
+                          vec2f(-0.5, -0.5), vec2f(0.5, 0.5), vec2f(-0.5, 0.5));
+  return vec4f(q[i], 0.0, 1.0);
+}
+@fragment fn fsBackdrop() -> @location(0) vec4f { return vec4f(0.1, 0.1, 0.8, 1.0); }
+@fragment fn fsSquare() -> @location(0) vec4f { return vec4f(0.1, 0.8, 0.1, 1.0); }
+""")
+
+(shader-module :name present :code """
+@group(0) @binding(0) var sceneTex: texture_2d<f32>;
+@vertex fn vs(@builtin(vertex_index) i: u32) -> @builtin(position) vec4f {
+  var p = array<vec2f, 3>(vec2f(-1.0, -1.0), vec2f(3.0, -1.0), vec2f(-1.0, 3.0));
+  return vec4f(p[i], 0.0, 1.0);
+}
+@fragment fn fs(@builtin(position) pos: vec4f) -> @location(0) vec4f {
+  return textureLoad(sceneTex, vec2i(pos.xy), 0);
+}
+""")
+
+(render-pipeline :name backdropPipe :layout auto
+  (vertex :module m :entry vsFull)
+  (fragment :module m :entry fsBackdrop (color-target :format rgba8unorm)))
+(render-pass :name backdrop :pipeline backdropPipe
+  (color-attachment :view scene :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(render-pipeline :name squarePipe :layout auto
+  (vertex :module m :entry vsSquare)
+  (fragment :module m :entry fsSquare (color-target :format rgba8unorm)))
+(render-pass :name drawSquare :pipeline squarePipe
+  (color-attachment :view scene :load-op load :store-op store)
+  (draw :vertex-count 6))
+
+(render-pipeline :name presentPipe :layout auto
+  (vertex :module present :entry vs)
+  (fragment :module present :entry fs
+    (color-target :format preferred-canvas-format)))
+(bind-group :name presentBinds :layout presentPipe :group 0
+  (entry :binding 0 :texture scene))
+(render-pass :name finish :pipeline presentPipe :bind-groups [presentBinds]
+  (color-attachment :view context-current-texture :load-op clear :store-op store)
+  (draw :vertex-count 3))
+
+(activate :name squareWhenLook :when look :is 1 :perform [drawSquare])
+
+(frame :name main :perform [backdrop drawSquare finish])
+```
+
+The square is safe to skip because the backdrop defines the scene target and
+the pass that presents reads it. `validate --json` states the request twice:
+as a `guards` row with `kind: "activate"`, and in `activations[]`:
+
+```json
+{
+  "name": "squareWhenLook",
+  "control": "look",
+  "slot": 1,
+  "when": [{ "op": "is", "value": 1 }],
+  "perform": [{ "id": "drawSquare", "kind": "render-pass" }],
+  "applied": true,
+  "verdict": "safe",
+  "sites": [{ "frame": "main", "list": "perform", "order": 1 }],
+  "hazards": [],
+  "foldedInto": null
+}
+```
+
+`applied` and `verdict` say what became of it; `sites` where it wrapped, each
+an `order` in `occurrences[]`; `hazards` why a kept request was not applied,
+each row in full with both sites and their declarations — a refused request
+has no row, because the compile stops; `foldedInto` the earlier request it
+repeated. An authored `(step-group …)` guard is not judged: it compiles as
+written, and only `work[].skip` says what skipping its passes would do.
+`docs/capabilities.md` lists the request with the guarded step group: `mini`
+and direct HTML refuse it.
+
 ### `(select …)`: the first case that holds
 
 A select picks between whole step lists on one control. It is sugar —
@@ -3869,6 +4094,13 @@ conflicts across two *different* names, so
 each qualified spelling still resolves and only the shared bare path is
 ambiguous.
 
+Each `dependencies` row is `{kind, path, sha256, size}`: the digest and the
+byte count of what the compile read, taken once at the read — the same values
+the manifest records. `inputRevision` is one digest over the document and every
+input its compile read, so a host records it with a description and compares it
+on a later run: a description made before an input moved cannot pass for a
+current one.
+
 A bind-group entry's `:offset`/`:size` binds a buffer slice. Each row records
 the slice as `sliceOffset`/`sliceSize`, and its `offset` is the PHYSICAL sum of
 the slice offset and the struct field offset. A single slice is therefore one
@@ -3892,3 +4124,110 @@ unknown `--target` name (the source may still be valid). A refusal and a usage
 error share exit 1, but the JSON separates them: a refusal keeps `status: "ok"`
 and appears in `targets[].refusals`, while a usage error writes no stdout at
 all. `2` is reserved for a file-I/O failure, as in the rest of the CLI.
+
+### A file the compile could not read
+
+A `:file` that produces no bytes is a located error like any other, and its
+evidence is also data a host can act on. `pngine validate x.sjon --json` gives
+the diagnostic a stable `code` and, for a read failure, the `requestedPath` it
+tried:
+
+```json
+{
+  "severity": "error",
+  "line": 1,
+  "column": 28,
+  "endLine": 1,
+  "endColumn": 50,
+  "code": "file_not_found",
+  "requestedPath": "lib/scene_lib.wgsl",
+  "message": "cannot read './lib/scene_lib.wgsl': no such file — the path is resolved against the document's directory (the cwd for piped source)"
+}
+```
+
+| Code | Cause |
+|---|---|
+| `file_not_found` | The path is well formed and nothing is there: a fragment, a data file, or a package's `pngine.package.json` where the locator searched for it. |
+| `file_invalid_path` | Absolute, carrying a drive letter, or climbing out of the document's directory with `..`. |
+| `file_symlink_refused` | A directory or file on the path is a symbolic link. The path rules are text-only, so a link is refused rather than followed. |
+| `file_too_large` | The file is at or over the byte limit for its kind: 1 MiB for a WGSL fragment, 256 KiB for a package manifest, 16 MiB for an imported document. |
+| `file_unreadable` | The host would not hand the bytes over: a permission bit, a directory named as a file, or a browser compiler with no file table. |
+
+`requestedPath` is the path relative to the compile root with a leading `./`
+removed; a refused path keeps the spelling the document used. It is
+best-effort in one way: the diagnostic sink keeps paths in a fixed-size arena,
+and a path it has no room for is left out, never truncated, since a truncated
+path would name a file nobody tried. The `code` is always there. A host that
+must not miss a path reads the failed-attempt record.
+
+**The failed-attempt record.** Every command that compiles — `pngine <input>`,
+`compile` and `render` — writes the `--manifest` file atomically and only when
+the compile succeeded, so a manifest on disk always describes the artifact
+beside it. A failure leaves an existing manifest untouched and — because
+`--manifest` was asked for — prints one JSON object to stdout: the attempt
+record, the files it did read and the one it could not.
+
+```json
+{
+  "version": 1,
+  "status": "failed",
+  "compilerVersion": "<version>",
+  "root": "<tree>/program.sjon",
+  "options": {
+    "embedExecutor": true,
+    "minifyShaders": false,
+    "validateShaders": true,
+    "executorsDir": null
+  },
+  "optionsHash": "c05c66be66307787d5fb84d0034e354c41476167d9f606ee8f50aabbbcc5d67b",
+  "read": [
+    {
+      "kind": "sjon-root",
+      "path": "<tree>/program.sjon",
+      "displayPath": "program.sjon",
+      "sha256": "8802ee3ea64cec42535c5f6bd1ab41bba1ee46a8bdf559e4bb6f7ce00ec598d2",
+      "size": 481
+    }
+  ],
+  "unresolved": [
+    {
+      "kind": "wgsl-fragment",
+      "path": "<tree>/lib/scene_lib.wgsl",
+      "displayPath": "lib/scene_lib.wgsl",
+      "code": "file_not_found",
+      "referrer": {
+        "path": "<tree>/program.sjon",
+        "displayPath": "program.sjon",
+        "line": 1,
+        "column": 28
+      }
+    }
+  ],
+  "error": "EmitError"
+}
+```
+
+`<tree>` and `<version>` stand for the compile root's directory and the
+compiler's own version. The record has no `output`, and `read` where a manifest
+has `inputs`:
+
+- `read[]` — every input the attempt consumed before it failed, in the
+  manifest's own row shape (`kind`, `path`, `displayPath`, `sha256`, `size`).
+- `unresolved[]` — the path that could not be read. `path` is absolute: it is
+  what a watcher watches. `displayPath` is the same path relative to the
+  compile root's directory; `code` is one of the five above; and `referrer` is
+  the form that named the file — its document, and the 1-based line and column
+  of the path inside it. A root names itself, at line 0.
+- `error` — the compiler's error name, for a log. Never branch on it; each
+  row's `code` is the stable part.
+
+The walk stops at the first file it cannot read, so one attempt names one
+unresolved path and a host recovers missing files one creation at a time. A
+failure that is not a read failure — a shader that does not validate, two
+package manifests that disagree — prints an attempt with an empty `unresolved`
+and every file under `read`; its reason is in the located diagnostic. stderr
+and the exit codes do not change: `2` when the root itself could not be read,
+`3` when the compile failed. Without `--manifest` a failure prints nothing on
+stdout, as it always did. Versioned examples of both records, produced by
+`tests/npm/clock-production-fixtures.test.js`, are committed under
+`tests/fixtures/clock-production/examples/`.

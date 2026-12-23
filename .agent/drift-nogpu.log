@@ -1,0 +1,210 @@
+0 of 1288 file(s) would change
+check-sugar-ledger: OK — 10 sugar form(s), 36 key(s), 25 with a hand-written twin and 11 still on the ledger.
+check-bundle-doc: ok (6 bundles: budgets, 2 doc table(s), exports subpaths, 5 metrics block(s))
+  npm/pngine/wasm/pngine.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-core.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-full.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute-anim.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-compute.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render-wasm.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/executors/pngine-render.wasm: no memory.grow, 114 page(s), bytecode 2097152 B, data 4194304 B
+  zig-out/bin/pngine-micro.wasm: no memory.grow, 17 page(s), bytecode 16384 B, data 32768 B
+check-executor-static: 10 executor module(s) cannot grow; capacities and initial pages match the configuration
+package-content: OK — 13 docs, 10 examples, 15 example files at 4.5.0
+shared-context facts are current
+VGPU-13 hygiene measurement is current
+check-doc-fences: OK — 86 sjon fence(s) in 10 file(s) validate (69 fragment diagnostic(s) allowed, 6 negative(s) refused as marked).
+gallery-facts table and gallery index are current; gallery page is attached
+drift
++- run sh (init-parity.pngb) w
+Compiled /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity.sjon -> /var/tmp/zigcache-pngine/o/a8ed58ffdefc790d073846643aa6a2d6/init-parity.pngb (16938 bytes)
+  Plugins: render, compute, texture
+  Executor: pngine-full.wasm (embedded)
+failed command: sh -c "\"\$0\" compile \"\$1\" -o \"\$4\" --embed-executor --executors-dir \"\$3\" || exit 1\ncmp -s \"\$4\" \"\$2\" || {\n  echo \"\$2 is stale (committed \!= fresh compile of \$1).\" >&2\n  echo \"Regenerate with: zig-out/bin/pngine compile \$1 -o \$2 --embed-executor\" >&2\n  exit 1\n}" /var/tmp/zigcache-pngine/o/e8919df7652be63c8e702b678db5a3ba/pngine /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity.sjon /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity.pngb /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd /var/tmp/zigcache-pngine/o/a8ed58ffdefc790d073846643aa6a2d6/init-parity.pngb
+
+drift
++- run sh (init-contract.pngb) w
+Compiled /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-contract/init-contract.sjon -> /var/tmp/zigcache-pngine/o/542ae69b1c04a1140b953f73a0ffb07e/init-contract.pngb (9933 bytes)
+  Plugins: compute
+  Executor: pngine-compute.wasm (embedded)
+failed command: sh -c "\"\$0\" compile \"\$1\" -o \"\$4\" --embed-executor --executors-dir \"\$3\" || exit 1\ncmp -s \"\$4\" \"\$2\" || {\n  echo \"tests/fixtures/vgpu-init-contract/init-contract.pngb is stale (committed \!= fresh compile of init-contract.sjon).\" >&2\n  echo \"Regenerate with: zig-out/bin/pngine compile tests/fixtures/vgpu-init-contract/init-contract.sjon -o tests/fixtures/vgpu-init-contract/init-contract.pngb --embed-executor\" >&2\n  exit 1\n}" /var/tmp/zigcache-pngine/o/e8919df7652be63c8e702b678db5a3ba/pngine /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-contract/init-contract.sjon /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-contract/init-contract.pngb /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd /var/tmp/zigcache-pngine/o/542ae69b1c04a1140b953f73a0ffb07e/init-contract.pngb
+
+drift
++- run sh (init-parity-recurring.pngb) w
+Compiled /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity-recurring.sjon -> /var/tmp/zigcache-pngine/o/18b89c738a04b43529f01e460e4f63c1/init-parity-recurring.pngb (9370 bytes)
+  Plugins: compute
+  Executor: pngine-compute.wasm (embedded)
+failed command: sh -c "\"\$0\" compile \"\$1\" -o \"\$4\" --embed-executor --executors-dir \"\$3\" || exit 1\ncmp -s \"\$4\" \"\$2\" || {\n  echo \"\$2 is stale (committed \!= fresh compile of \$1).\" >&2\n  echo \"Regenerate with: zig-out/bin/pngine compile \$1 -o \$2 --embed-executor\" >&2\n  exit 1\n}" /var/tmp/zigcache-pngine/o/e8919df7652be63c8e702b678db5a3ba/pngine /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity-recurring.sjon /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-parity/init-parity-recurring.pngb /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd /var/tmp/zigcache-pngine/o/18b89c738a04b43529f01e460e4f63c1/init-parity-recurring.pngb
+
+drift
++- run sh (image-failure.pngb) w
+Compiled /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/image-failure.sjon -> /var/tmp/zigcache-pngine/o/7701340e5d0a8972de7b84f2045fe607/image-failure.pngb (16051 bytes)
+  Plugins: compute, texture
+  Executor: pngine-full.wasm (embedded)
+failed command: sh -c "\"\$0\" compile \"\$1\" -o \"\$4\" --embed-executor --executors-dir \"\$3\" || exit 1\ncmp -s \"\$4\" \"\$2\" || {\n  echo \"\$2 is stale (committed \!= fresh compile of \$1).\" >&2\n  echo \"Regenerate with: zig-out/bin/pngine compile \$1 -o \$2 --embed-executor\" >&2\n  exit 1\n}" /var/tmp/zigcache-pngine/o/e8919df7652be63c8e702b678db5a3ba/pngine /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/image-failure.sjon /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/image-failure.pngb /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd /var/tmp/zigcache-pngine/o/7701340e5d0a8972de7b84f2045fe607/image-failure.pngb
+
+all 7 npm packages in sync at 4.5.0
+check-allocator-names: ok (1105 allocator bindings across 175 files)
+wgsl-packages measurement is current
+discoverability facts are current
+performance facts are current
+gen-js-fragments: ok (22 fragments, 4036 B)
+journal-toc: index current (483 sections, §16–§498)
+compile-inference table is current
+check-npm-metadata: ok (8 packages: CC0-1.0, LICENSE text, repository url)
+[webgpu-enums] snapshot up to date: ../gpuweb/spec/index.bs @ d178d9145ab1652ec933e71a8c30e8f6470f00a3
+check-sjon-reference: OK — 83 forms and 306 keys documented (36 keys exempt by rule).
+drift
++- run sh (shared-write.pngb) w
+Compiled /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/shared-write.sjon -> /var/tmp/zigcache-pngine/o/7a036a9603af80662c57fa3c17179228/shared-write.pngb (9429 bytes)
+  Plugins: compute
+  Executor: pngine-compute.wasm (embedded)
+failed command: sh -c "\"\$0\" compile \"\$1\" -o \"\$4\" --embed-executor --executors-dir \"\$3\" || exit 1\ncmp -s \"\$4\" \"\$2\" || {\n  echo \"\$2 is stale (committed \!= fresh compile of \$1).\" >&2\n  echo \"Regenerate with: zig-out/bin/pngine compile \$1 -o \$2 --embed-executor\" >&2\n  exit 1\n}" /var/tmp/zigcache-pngine/o/e8919df7652be63c8e702b678db5a3ba/pngine /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/shared-write.sjon /Users/hugo/Dev/pngine/tests/fixtures/vgpu-init-lifecycle/shared-write.pngb /var/tmp/zigcache-pngine/o/3974cd6efbdf8672fc753db7788fb7dd /var/tmp/zigcache-pngine/o/7a036a9603af80662c57fa3c17179228/shared-write.pngb
+
+check-llms-txt: OK — 7 sjon fence(s) validate clean, 11 fence(s) tagged, 11 raw-GitHub URL(s) name shipped files, no em-dashes.
+upload-recurrence artifact is current (5 documents, frames 1/2/60, 60-frame totals).
+check-cli-flags: ok (47 documented flags across 8 tables)
+check-payload-kinds: 16 kinds agree between docs/payload-kinds.md and src/payload/envelope.zig
+check-wgpu-wrappers: 236 file(s), every wgpu reference goes through src/gpu/wgpu_c.zig
+capabilities: 39 requirements, 72 opcodes, 83 forms, 6 plugins, 28 authoring-only forms, 5 not-emitted opcodes, 27 exporter refusal sites
+Build Summary: 70/70 steps succeeded
+drift success
++- run exe pngine-schema-export success 158ms
+|  +- compile exe pngine-schema-export Debug native cached 113ms MaxRSS:32M
+|     +- options cached
++- run exe pngine-capabilities-export success 13ms
+|  +- compile exe pngine-capabilities-export Debug native cached 47ms MaxRSS:32M
++- run node success 97ms
++- run node success 98ms
++- run node success 94ms
++- run sh success 10ms
+|  +- compile exe pngine ReleaseSmall wasm32-freestanding cached 106ms MaxRSS:32M
+|     +- options cached
+|     +- options cached
++- run node success 90ms
++- run node success 144ms
++- run sh success 32ms
++- run node success 106ms
++- run node success 138ms
++- run sh success 9ms
++- run node success 109ms
++- run node success 91ms
++- run node success 106ms
++- run node success 103ms
++- run node success 96ms
++- run node success 238ms
++- run node success 94ms
++- run node success 1s
+|  +- compile exe pngine Debug native cached 48ms MaxRSS:32M
+|     +- WriteFile cached
+|     +- compile lib wamr Debug native cached 89ms MaxRSS:31M
+|     +- compile lib wamr Debug native (reused)
+|     +- options cached
+|     +- compile exe pngine ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding cached 102ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding cached 104ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding cached 98ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding cached 104ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding cached 105ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding cached 92ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding cached 103ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding cached 104ms MaxRSS:32M
+|     |  +- options cached
+|     |  +- options (reused)
+|     +- options cached
+|     +- options cached
+|     +- options (reused)
++- run node success 12s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 10s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 357ms
++- run node success 1s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 315ms
++- run node success 2s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 15s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 3m
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm cached
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
++- run node success 2s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 41s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
++- run node success 37s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm cached
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
++- run sh (init-contract.pngb) success 3s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm cached
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
++- run sh (init-parity.pngb) success 3s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm cached
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
++- run sh (init-parity-recurring.pngb) success 3s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm (+8 more reused dependencies)
++- run sh (image-failure.pngb) success 3s
+|  +- compile exe pngine Debug native (+16 more reused dependencies)
+|  +- WriteFile pngine-core.wasm cached
+|     +- compile exe pngine-core ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-compute-anim ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-render-wasm ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
+|     +- compile exe pngine-full ReleaseSmall wasm32-freestanding (+2 more reused dependencies)
++- run sh (shared-write.pngb) success 159ms
+   +- compile exe pngine Debug native (+16 more reused dependencies)
+   +- WriteFile pngine-core.wasm (+8 more reused dependencies)
+

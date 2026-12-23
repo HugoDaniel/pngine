@@ -97,6 +97,15 @@ A diagnostic that names a transitive file is surfaced as the Vite error's
 source (`id`/`loc`), not as a failure of the root. Editing an unrelated file in
 the same directory does nothing.
 
+A first compile that fails because a file it names does not exist yet is
+covered too. When `--manifest` is passed and the compile fails, the CLI prints
+the attempt record (`status: "failed"`, `read[]`, `unresolved[]`) on stdout and
+leaves the on-disk manifest untouched. The plugin watches both what the attempt
+read and every unresolved absolute path it tried; when a missing file appears
+(or a read input is deleted), Vite's `watchChange` hook announces an edit of
+the root and rebuilds it. Older CLIs that print nothing on failure fall back to
+watching only the root.
+
 The CLI is resolved once, in this order:
 
 1. `pngineBin` (explicit override; a missing override is an error)

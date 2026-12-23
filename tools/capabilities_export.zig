@@ -124,13 +124,13 @@ fn renderJson(w: *std.Io.Writer) !void {
     try w.writeAll("\",\n");
 
     try w.writeAll("  \"surfaces\": [");
-    inline for (@typeInfo(capabilities.Surface).@"enum".fields, 0..) |field, i| {
-        const surface: capabilities.Surface = @enumFromInt(i);
+    inline for (@typeInfo(capabilities.Surface).@"enum".field_names, 0..) |field_name, i| {
+        const surface: capabilities.Surface = @fromBackingInt(@intCast(i));
         if (i > 0) try w.writeAll(", ");
         try w.writeByte('"');
         try w.writeAll(surfaceJsonName(surface));
         try w.writeByte('"');
-        _ = field;
+        _ = field_name;
     }
     try w.writeAll("],\n");
 
@@ -158,7 +158,7 @@ fn renderJson(w: *std.Io.Writer) !void {
 
         try w.writeAll("      \"surfaces\": {\n");
         for (0..capabilities.surface_count) |i| {
-            const surface: capabilities.Surface = @enumFromInt(i);
+            const surface: capabilities.Surface = @fromBackingInt(@intCast(i));
             try w.writeAll("        \"");
             try w.writeAll(surfaceJsonName(surface));
             try w.writeAll("\": \"");
@@ -171,7 +171,7 @@ fn renderJson(w: *std.Io.Writer) !void {
 
         try w.writeAll("      \"reasonBySurface\": {\n");
         for (0..capabilities.surface_count) |i| {
-            const surface: capabilities.Surface = @enumFromInt(i);
+            const surface: capabilities.Surface = @fromBackingInt(@intCast(i));
             try w.writeAll("        \"");
             try w.writeAll(surfaceJsonName(surface));
             try w.writeAll("\": \"");
@@ -291,17 +291,17 @@ fn renderDoc(w: *std.Io.Writer) !void {
     , .{capabilities.REGISTRY_VERSION});
 
     try w.writeAll("| Requirement |");
-    inline for (@typeInfo(capabilities.Surface).@"enum".fields) |field| {
-        const surface: capabilities.Surface = @enumFromInt(field.value);
+    inline for (@typeInfo(capabilities.Surface).@"enum".field_values) |field_value| {
+        const surface: capabilities.Surface = @fromBackingInt(@intCast(field_value));
         _ = surface;
         try w.writeAll(" ");
-        try w.writeAll(surfaceLabel(@enumFromInt(field.value)));
+        try w.writeAll(surfaceLabel(@fromBackingInt(@intCast(field_value))));
         try w.writeAll(" |");
     }
     try w.writeAll(" Device requirements |\n");
     try w.writeAll("|---|");
-    inline for (@typeInfo(capabilities.Surface).@"enum".fields) |field| {
-        _ = field;
+    inline for (@typeInfo(capabilities.Surface).@"enum".field_names) |field_name| {
+        _ = field_name;
         try w.writeAll("---|");
     }
     try w.writeAll("---|\n");
@@ -337,7 +337,7 @@ fn renderDoc(w: *std.Io.Writer) !void {
         try writeDocList(w, "ABI exports", row.abi_requirements);
         try w.writeAll("\n| Surface | Verdict | Reason |\n|---|---|---|\n");
         for (0..capabilities.surface_count) |i| {
-            const surface: capabilities.Surface = @enumFromInt(i);
+            const surface: capabilities.Surface = @fromBackingInt(@intCast(i));
             try w.writeAll("| ");
             try w.writeAll(surfaceLabel(surface));
             try w.writeAll(" | ");

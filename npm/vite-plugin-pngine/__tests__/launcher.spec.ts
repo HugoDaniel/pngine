@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from "vitest"
-import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 import os from "node:os"
@@ -16,8 +16,11 @@ import { pnginePlugin } from "../src/index.ts"
 const WRITE_MANIFEST = fileURLToPath(new URL("./helpers/write-manifest.mjs", import.meta.url))
 const tempDirs: string[] = []
 
+// The real path: Node resolves a package through the temp directory's
+// physical spelling (`/private/var/…` on macOS), where `os.tmpdir()` says
+// `/var/…`, and the launcher's answer is compared with the path built here.
 function tempDir(prefix = "pngine-launcher-"): string {
-	const dir = mkdtempSync(join(os.tmpdir(), prefix))
+	const dir = realpathSync(mkdtempSync(join(os.tmpdir(), prefix)))
 	tempDirs.push(dir)
 	return dir
 }
@@ -197,6 +200,7 @@ printf 'PNG-FAKE'
 		])
 		expect(argv[5]).toBe("--manifest")
 		expect(argv[6]).toMatch(/pngine-vite-.*\/manifest\.json$/)
+		expect(argv).toHaveLength(7)
 	})
 
 	test("a missing explicit override is the actionable error the author sees", async () => {
@@ -217,5 +221,6 @@ printf 'PNG-FAKE'
 	test("compileArgs is the single spelling of the output contract", () => {
 		expect(compileArgs(INPUT, {})).toEqual([INPUT, "-o", "-"])
 		expect(compileArgs(INPUT, { minify: true })).toEqual([INPUT, "-o", "-", "--minify"])
+		expect(compileArgs(INPUT, {}, "/tmp/manifest.json")).toEqual([INPUT, "-o", "-", "--manifest", "/tmp/manifest.json"])
 	})
 })

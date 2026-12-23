@@ -220,6 +220,13 @@ repeatable; an unknown name or a non-finite value is refused before any
 output. `play(p, { loop: 60 })` repeats a time-only `(select :on time …)`
 timeline in the stock player by wrapping the clock at 60 seconds.
 
+`pngine validate file.sjon --json` also states the document's program as data,
+under `frameProgram`: `controls` (each control's `name`, `type`, `default` and
+`slot`), `guards` (each guarded group's `control`, its `when` comparisons as
+`{op, value}`, and the steps its `perform`, `cases` and `else` select) and
+`frames` (each frame's `init`, `before` and `perform` steps, by id and kind).
+Read it when a host must drive guards without parsing prose.
+
 ## Host-supplied per-draw values
 
 A document stays static while a host supplies values for each draw. Register a
@@ -551,6 +558,16 @@ mini`, destination untouched on refusal) and on `inspect`, which reports a
 verdict per payload plus a container aggregate for a PNG
 (`pngine inspect image.png --target html --json`).
 
+A file the compile cannot read is reported the same way. The diagnostic
+carries a `code` (`file_not_found`, `file_invalid_path`, `file_symlink_refused`,
+`file_too_large` or `file_unreadable`) and a `requestedPath`, the path relative
+to the compile root. With `--manifest`, a compile that fails prints one JSON
+object on stdout, the failed-attempt record: `status: "failed"`, every input it
+did `read`, and each `unresolved` path with its `code` and the `referrer` form
+that named it. A watcher reads `unresolved[].path` (absolute) to learn which
+file to wait for. A failure writes no manifest and no artifact; stderr and the
+exit code do not change.
+
 ## Caps
 
 Compile-time rejections: ≤ 32 passes per document, ≤ 16 bundles per
@@ -574,9 +591,10 @@ pngine shader.sjon --frame -s 512x512    # render an actual frame
 pngine shader.sjon --frame --control scene=1 -o scene1.png   # steer a control guard
 pngine play shader.sjon -o player.html   # offline player (default -o <input>.html, --duration 10)
 pngine compile shader.sjon --minify      # → .pngb, minified WGSL
-pngine validate shader.sjon --json       # structured diagnostics
+pngine validate shader.sjon --json       # structured diagnostics, and the controls/guards/frames as `frameProgram`
 pngine validate x.sjon --target mini     # can the mini surface execute it?
 pngine compile x.sjon --target mini      # check before writing the artifact
+pngine render show.sjon -o show.png --manifest graphics.json   # inputs of the render; a failed compile prints an attempt record on stdout
 pngine inspect image.png --target html --json   # per-payload/container verdicts
 pngine inspect shader.sjon --verbose     # GPU call trace
 pngine inspect shader.sjon --control scene=1   # set a declared control by name

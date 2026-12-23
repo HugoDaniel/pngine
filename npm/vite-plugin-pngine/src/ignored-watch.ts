@@ -37,6 +37,16 @@ interface WatchedDirectory {
  * Watch files by their containing directory, one native watcher per directory.
  * Only the exact registered paths are reported: a sibling file in the same
  * package directory is not a dependency and must not invalidate a root.
+ *
+ * The event is reported as the platform gives it. macOS delivers an edit inside
+ * a watched directory as a rename, which reads here as an `add`; the plugin's
+ * `watchChange` treats the appearance of a file a root already reads as a
+ * change to that root, so the edit still rebuilds.
+ *
+ * One window is left open: a directory's native watcher is armed in the
+ * platform's own time (on macOS, on another thread), so a change made in the
+ * same instant the directory is first watched can go unreported. The next
+ * change is reported.
  */
 export class IgnoredPathWatcher {
 	private readonly watchDirectory: WatchDirectory

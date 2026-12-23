@@ -1,0 +1,23 @@
+{
+  "name": "@pngine/wgsl-std",
+  "version": "0.1.0",
+  "description": "Reviewed plain-WGSL helpers for PNGine documents: 2D affine transforms and premultiplied surface compositing",
+  "license": "CC0-1.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/HugoDaniel/pngine.git"
+  },
+  "homepage": "https://github.com/HugoDaniel/pngine",
+  "author": "Hugo Daniel",
+  "files": [
+    "wgsl/",
+    "pngine.package.json"
+  ],
+  "keywords": [
+    "pngine",
+    "wgsl",
+    "webgpu",
+    "shader",
+    "graphics"
+  ]
+}

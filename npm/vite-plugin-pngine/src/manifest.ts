@@ -6,10 +6,16 @@
  * the filesystem whether those exact bytes are still there. That is the whole
  * content-addressed cache: mtimes are not consulted at all, so touching a file
  * is a hit and a same-mtime content edit is a miss.
+ *
+ * Its counterpart is the failed-attempt record (`parseFailedAttempt`): what a
+ * compile that produced nothing did read, and the paths it tried for what it
+ * could not. A first build that names a shader not yet written learns from it
+ * which file to wait for.
  */
 
 import { createHash } from "node:crypto"
 import { readFileSync } from "node:fs"
+import { isAbsolute } from "node:path"
 
 export interface ManifestInput {
 	kind: string
@@ -40,28 +46,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null
 }
 
-/**
- * Parse and validate the manifest shape the watcher relies on. A malformed
- * manifest is a hard error: treating it as "no dependencies" would silently
- * stop watching a root, which is the defect this slice exists to remove.
- */
-export function parseCompileManifest(text: string): CompileManifest {
-	let raw: unknown
-	try {
-		raw = JSON.parse(text)
-	} catch (err) {
-		return fail(`not JSON (${err instanceof Error ? err.message : String(err)})`)
-	}
-	if (!isRecord(raw)) return fail("not an object")
-	if (raw.version !== 1) return fail(`unsupported version ${String(raw.version)}`)
-	if (typeof raw.compilerVersion !== "string" || raw.compilerVersion.length === 0) {
-		return fail("compilerVersion is missing")
-	}
-	if (raw.root !== null && typeof raw.root !== "string") return fail("root is not a path or null")
-	if (!Array.isArray(raw.inputs)) return fail("inputs is not an array")
-	if (!isRecord(raw.output)) return fail("output is missing")
-
-	const inputs: ManifestInput[] = raw.inputs.map((entry, index) => {
+/** The input rows of a record: the fields the cache hashes and the watcher watches. */
+function parseInputs(raw: unknown): ManifestInput[] {
+	if (!Array.isArray(raw)) return fail("inputs is not an array")
+	return raw.map((entry, index) => {
 		if (!isRecord(entry)) return fail(`inputs[${index}] is not an object`)
 		if (typeof entry.kind !== "string" || entry.kind.length === 0) {
 			return fail(`inputs[${index}].kind is missing`)
@@ -84,6 +72,29 @@ export function parseCompileManifest(text: string): CompileManifest {
 			size: entry.size as number,
 		}
 	})
+}
+
+/**
+ * Parse and validate the manifest shape the watcher relies on. A malformed
+ * manifest is a hard error: treating it as "no dependencies" would silently
+ * stop watching a root, which is the defect this slice exists to remove.
+ */
+export function parseCompileManifest(text: string): CompileManifest {
+	let raw: unknown
+	try {
+		raw = JSON.parse(text)
+	} catch (err) {
+		return fail(`not JSON (${err instanceof Error ? err.message : String(err)})`)
+	}
+	if (!isRecord(raw)) return fail("not an object")
+	if (raw.version !== 1) return fail(`unsupported version ${String(raw.version)}`)
+	if (typeof raw.compilerVersion !== "string" || raw.compilerVersion.length === 0) {
+		return fail("compilerVersion is missing")
+	}
+	if (raw.root !== null && typeof raw.root !== "string") return fail("root is not a path or null")
+	if (!isRecord(raw.output)) return fail("output is missing")
+
+	const inputs = parseInputs(raw.inputs)
 
 	if (typeof raw.output.sha256 !== "string" || !/^[0-9a-f]{64}$/.test(raw.output.sha256)) {
 		return fail("output.sha256 is not a SHA-256")
@@ -105,6 +116,73 @@ export function parseCompileManifest(text: string): CompileManifest {
 			sha256: raw.output.sha256,
 			size: raw.output.size as number,
 		},
+	}
+}
+
+export interface UnresolvedReference {
+	kind: string
+	/** Absolute path the resolver tried and could not read. */
+	path: string
+	displayPath: string
+	code: string
+}
+
+export interface FailedAttempt {
+	version: number
+	compilerVersion: string
+	/** Every file the attempt DID read, in the manifest's own row shape. */
+	read: ManifestInput[]
+	/** Every path it tried and could not read. */
+	unresolved: UnresolvedReference[]
+}
+
+/**
+ * The record a failed `--manifest` compile prints on stdout (`status:
+ * "failed"`), or null when stdout carries no attempt record (an older CLI
+ * prints nothing, or another refusal wrote a different object). Once a
+ * document claims to be a failed-attempt record it is validated as strictly as
+ * a manifest: a path the plugin cannot trust would silently stop a root from
+ * recovering.
+ */
+export function parseFailedAttempt(text: string): FailedAttempt | null {
+	let raw: unknown
+	try {
+		raw = JSON.parse(text)
+	} catch {
+		return null
+	}
+	if (!isRecord(raw) || raw.status !== "failed") return null
+
+	if (raw.version !== 1) return fail(`unsupported attempt version ${String(raw.version)}`)
+	if (typeof raw.compilerVersion !== "string" || raw.compilerVersion.length === 0) {
+		return fail("attempt.compilerVersion is missing")
+	}
+	if (!Array.isArray(raw.unresolved)) return fail("attempt.unresolved is not an array")
+
+	const unresolved: UnresolvedReference[] = raw.unresolved.map((row, index) => {
+		if (!isRecord(row)) return fail(`attempt.unresolved[${index}] is not an object`)
+		if (typeof row.code !== "string" || row.code.length === 0) {
+			return fail(`attempt.unresolved[${index}].code is missing`)
+		}
+		if (typeof row.kind !== "string" || row.kind.length === 0) {
+			return fail(`attempt.unresolved[${index}].kind is missing`)
+		}
+		// A relative spelling would resolve against the server's cwd, not the
+		// project: it names no file the plugin can wait for.
+		if (typeof row.path !== "string" || !isAbsolute(row.path)) {
+			return fail(`attempt.unresolved[${index}].path is not an absolute path`)
+		}
+		if (typeof row.displayPath !== "string") {
+			return fail(`attempt.unresolved[${index}].displayPath is missing`)
+		}
+		return { kind: row.kind, path: row.path, displayPath: row.displayPath, code: row.code }
+	})
+
+	return {
+		version: 1,
+		compilerVersion: raw.compilerVersion,
+		read: parseInputs(raw.read),
+		unresolved,
 	}
 }
 

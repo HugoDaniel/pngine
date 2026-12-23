@@ -1223,6 +1223,18 @@
   (value-kind :name init-step-list
     :description "One-time steps: run once per loaded payload, in order, before the recurring work. A queue write is lowered to a generated one-shot compute pass; a render/compute pass runs through exec_pass_once."
     :underlying vector :vector (vector-shape :element init-step :max-len 2048))
+  ; The work an `(activate …)` makes conditional: a render or compute pass, by
+  ; the name a frame performs it under. A queue, a group and a select are not
+  ; candidates — a request wraps a pass where each frame site names it, and
+  ; none of those is a pass (the Tide plan's step 3).
+  (value-kind :name activatable-step
+    :description "One render-pass or compute-pass name: the work an (activate …) makes conditional. A queue, a step-group or a select is not one."
+    :underlying symbol
+    :cross-ref (cross-ref :target [render-pass compute-pass]))
+  ; At least one, because a request that selects nothing states nothing.
+  (value-kind :name activatable-step-list
+    :description "The passes an activation request makes conditional, by name. At least one."
+    :underlying vector :vector (vector-shape :element activatable-step :min-len 1 :max-len 64))
   ; `:min-len 1` because count 0 is not "no color targets" on the wire — it is
   ; the frozen legacy sentinel meaning "substitute the preferred canvas format"
   ; (docs/abi.md §6.5), which is exactly the fabrication 3.0.0 removes.
@@ -2711,6 +2723,49 @@
       :description "The control every case compares — the builtin time, or a name declared by (control …). Becomes :when on every group the lowering emits.")
     (key :name else :type frame-step-list :optional true
       :description "The steps that run when no case holds. Becomes the last group's :else, so it is the chain's fallback arm."))
+
+  ; =====================================================================
+  ; `(activate …)` — an activation request (the Tide plan's step 3)
+  ; =====================================================================
+  ; Work a HOST makes conditional without editing the document: the guard
+  ; half of a `(step-group …)` with none of the sequence. `:perform` names
+  ; passes the frames already run, and every reference site of each is emitted
+  ; exactly as if the author had wrapped that one step in a
+  ; `(step-group :when …)`. Nothing else moves: a queue, an `:init` step, a
+  ; group and every pass the request does not name stay as written.
+  ;
+  ; `:when` is required — a request with no condition selects nothing — and
+  ; the comparison keys are step-group's, with the same meanings. Requests are
+  ; one namespace with every other named form, so a request cannot be named
+  ; like the work it selects or like another request.
+  ;
+  ; What the schema cannot carry is whether a frame may skip the work: the
+  ; compiler decides that from the work description (`pngine validate --json`,
+  ; `frameProgram.work`). Every later reader of what a skipped pass writes must
+  ; have another producer that still runs; a reader without one refuses the
+  ; request, naming the producer, the consumer, the resource and where each
+  ; stands. A pass the description cannot decide about is left unconditional,
+  ; and the warning says why.
+  (form :name activate
+    :description "An activation request: work a host makes conditional without editing the document. Each pass in :perform runs at its existing reference sites only when every comparison on :when holds — emitted as a (step-group :when …) around that step. The compiler refuses a request whose skipped pass leaves a later reader without a producer, and leaves a pass it cannot decide about unconditional."
+    (key :name name :type symbol
+      :description "Request name, unique in the document's one namespace: it identifies the request in diagnostics and in the frame program.")
+    (key :name when :type control-source
+      :description "The request's subject: the builtin control time, or a (control …) name. The named passes run only when every comparison key holds. Required: a request with no condition selects nothing.")
+    (key :name is :type real :optional true
+      :description "Holds when the control equals this value (an exact f32 comparison). Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name is-not :type real :optional true
+      :description "Holds when the control does not equal this value. Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name below :type real :optional true
+      :description "Holds when the control is less than this value. Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name above :type real :optional true
+      :description "Holds when the control is greater than this value. Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name at-least :type real :optional true
+      :description "Holds when the control is greater than or equal to this value. Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name at-most :type real :optional true
+      :description "Holds when the control is less than or equal to this value. Written beside another comparison key, both must hold — two keys make a window.")
+    (key :name perform :type activatable-step-list
+      :description "The passes the request makes conditional, by the names the frames perform them under. Every frame site of each is wrapped; a pass no frame performs outside :init is refused, because one-time work is unconditional."))
 
   ; =====================================================================
   ; `(mip-chain …)` sugar — lowered to a render-pass chain by

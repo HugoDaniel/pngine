@@ -168,6 +168,8 @@
 //   [warn cross_ref_unenforceable] value-kind `queue-ref` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
 //   [info cross_ref_annotation_only] value-kind `queue-ref` cross-ref annotation surfaces target-form=`queue` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
 //   [info head_set_emitted_via_oneof_refs] value-kind `select-section` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`
+//   [warn cross_ref_unenforceable] value-kind `activatable-step` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator
+//   [info cross_ref_annotation_only] value-kind `activatable-step` cross-ref annotation surfaces target-form=`render-pass | compute-pass` name-key=`name` acyclic=false scope-form=``; none are enforceable by JSON Schema
 //   [info head_set_emitted_via_oneof_refs] value-kind `pass-section` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`
 //   [info head_set_emitted_via_oneof_refs] value-kind `pass-item` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`
 //   [info head_set_emitted_via_oneof_refs] value-kind `draw-stage-section` head-set emitted as a closed `oneOf` — 1 of 6 head(s) resolve to slot-local forms and are emitted inline, the rest as `$ref`s into `#/$defs/form.<plugin>.<head>`
@@ -2223,6 +2225,30 @@ export interface Pngine_Select {
   $children?: Array<{ readonly $form: "case" }>;
 }
 
+/** An activation request: work a host makes conditional without editing the document. Each pass in :perform runs at its existing reference sites only when every comparison on :when holds — emitted as a (step-group :when …) around that step. The compiler refuses a request whose skipped pass leaves a later reader without a producer, and leaves a pass it cannot decide about unconditional. */
+export interface Pngine_Activate {
+  $form: "activate";
+  $ns: "pngine";
+  /** Holds when the control is greater than this value. Written beside another comparison key, both must hold — two keys make a window. */
+  above?: number | CrossRef<"define">;
+  /** Holds when the control is greater than or equal to this value. Written beside another comparison key, both must hold — two keys make a window. */
+  "at-least"?: number | CrossRef<"define">;
+  /** Holds when the control is less than or equal to this value. Written beside another comparison key, both must hold — two keys make a window. */
+  "at-most"?: number | CrossRef<"define">;
+  /** Holds when the control is less than this value. Written beside another comparison key, both must hold — two keys make a window. */
+  below?: number | CrossRef<"define">;
+  /** Holds when the control equals this value (an exact f32 comparison). Written beside another comparison key, both must hold — two keys make a window. */
+  is?: number | CrossRef<"define">;
+  /** Holds when the control does not equal this value. Written beside another comparison key, both must hold — two keys make a window. */
+  "is-not"?: number | CrossRef<"define">;
+  /** Request name, unique in the document's one namespace: it identifies the request in diagnostics and in the frame program. */
+  name: Symbol_;
+  /** The passes the request makes conditional, by the names the frames perform them under. Every frame site of each is wrapped; a pass no frame performs outside :init is refused, because one-time work is unconditional. */
+  perform: Array<CrossRef<"render-pass"> | CrossRef<"compute-pass">>;
+  /** The request's subject: the builtin control time, or a (control …) name. The named passes run only when every comparison key holds. Required: a request with no condition selects nothing. */
+  when: Symbol_<"time"> | CrossRef<"pngine/control">;
+}
+
 /** Generate a (texture …)'s mip levels from level 0 with a named step-group of ordinary render passes. Sugar: pngine/mips-v1. */
 export interface Pngine_MipChain {
   $form: "mip-chain";
@@ -2526,6 +2552,7 @@ export type SjonPngine =
   | Pngine_Frame
   | Pngine_Case
   | Pngine_Select
+  | Pngine_Activate
   | Pngine_MipChain
   | Pngine_Init
   | Pngine_Pass

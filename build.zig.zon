@@ -2,20 +2,28 @@
     .fingerprint = 0xbbb389a5602568d0,
     .name = .pngine,
     .version = "0.1.0",
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .dependencies = .{
+        // 1.7.0 is the Zig 0.17.1 line release: the edge-bounded recursion
+        // walk, parse-first diagnostics, and the 0.17 spellings throughout.
+        // The native, browser and cross compilers must use the same validator.
+        // Pinned by commit-archive URL (the tag is mutable, the commit is not).
         .wgslender = .{
-            .path = "../wgslender",
+            .url = "https://github.com/HugoDaniel/wgslender/archive/3dc66c2e33acb52e51e246ebf3023a7b9342c890.tar.gz",
+            .hash = "wgslender-1.7.0-oDNKU02icQBajpA96sOb7JmyFPIEVpfalQ7BHjJBkGML",
         },
-        // SJON >= 1.7.0 (Zig 0.16.0): schema-driven format + validator + lowering.
-        // Path dependency (sibling repo), like wgslender. PNGine consumes it
-        // with `plugin-exec=false` (see build.zig) so no libwasmtime link.
+        // SJON 1.9.0 (the Zig 0.17.1 line release): schema-driven format +
+        // validator + lowering. Path dependency (sibling repo); required,
+        // not optional — 0.17's configurer compiles every declared
+        // dependency's build.zig, so a 0.16 SJON blocks the whole build.
+        // PNGine consumes it with `plugin-exec=false` (see build.zig) so no
+        // libwasmtime link.
         .sjon = .{
             .path = "../SJON",
         },
-        // zgpu disabled: zpool dependency uses deprecated @Type (incompatible with Zig 0.16)
-        // Use browser-based rendering via: npm run render-frame
-        // Re-enable when zgpu updates zpool for Zig 0.16 compatibility
+        // zgpu disabled: zpool dependency uses deprecated @Type (incompatible
+        // with the Zig line pngine builds on). Use browser-based rendering
+        // via: npm run render-frame
         // .zgpu = .{
         //     .url = "https://github.com/zig-gamedev/zgpu/archive/refs/heads/main.tar.gz",
         //     .hash = "zgpu-0.12.0-dev-nqFT5IChCACWEis11EjrBQGaA0QXEqXfsi1e6cF3_AL3",
@@ -24,6 +32,10 @@
         .wamr = .{
             .path = "../wasm-micro-runtime",
             .lazy = true,
+        },
+        .translate_c = .{
+            .url = "git+https://codeberg.org/ziglang/translate-c#cfac21f3199b2b02ce3fd7db652aa456421fe4ab",
+            .hash = "translate_c-2.0.2-Q_BUWvBNBwDnyehSiuAJmdFcMYHYGA-Jc3KiYdrV2Dqx",
         },
     },
     .paths = .{

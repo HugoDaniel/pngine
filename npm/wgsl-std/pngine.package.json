@@ -1,0 +1,13 @@
+{
+  "format": 1,
+  "name": "@pngine/wgsl-std",
+  "version": "0.1.0",
+  "exports": {
+    "./affine2d": "affine2d",
+    "./surface": "surface"
+  },
+  "fragments": {
+    "affine2d": { "file": "./wgsl/affine2d.wgsl" },
+    "surface": { "file": "./wgsl/surface.wgsl" }
+  }
+}

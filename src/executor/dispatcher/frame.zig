@@ -125,7 +125,7 @@ pub fn handle(
             // NaN. A slot out of range is a payload error, never a zero.
             const p = try wire.readOperands(wire.layoutOf(.exec_if), self);
             if (p.slot > self.declared_controls) return error.InvalidControlSlot;
-            const comparison: opcodes.ControlComparison = @enumFromInt(p.comparison);
+            const comparison: opcodes.ControlComparison = @fromBackingInt(@intCast(p.comparison));
             const value = self.controls[p.slot];
             const constant: f32 = @bitCast(p.constant_bits);
 
@@ -137,7 +137,7 @@ pub fn handle(
                 .at_least => value >= constant,
                 .at_most => value <= constant,
                 // An unknown tag is malformed input (the enum is deliberately
-                // non-exhaustive so @enumFromInt above is not UB): refuse,
+                // non-exhaustive so @fromBackingInt above is not UB): refuse,
                 // never guess a comparison.
                 _ => return error.InvalidControlComparison,
             };
